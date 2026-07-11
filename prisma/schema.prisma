@@ -51,8 +51,11 @@ model AuditJob {
   updatedAt    DateTime      @updatedAt
   startedAt    DateTime?
   completedAt  DateTime?
-  website      Website       @relation(fields: [websiteId], references: [id], onDelete: Cascade)
-  crawledPages CrawledPage[]
+  website         Website          @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+  crawledPages    CrawledPage[]
+  keywordRankings KeywordRanking[]
+  serpCompetitors SerpCompetitor[]
+  report          AuditReport?
 
   @@index([websiteId, createdAt])
   @@index([status, createdAt])
@@ -78,4 +81,56 @@ model CrawledPage {
 
   @@index([auditJobId])
   @@index([url])
+}
+
+model KeywordRanking {
+  id            String   @id @default(uuid())
+  auditJobId    String
+  keyword       String
+  searchVolume  Int      @default(0)
+  competition   Float?
+  cpc           Float?
+  position      Int?
+  url           String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  auditJob      AuditJob @relation(fields: [auditJobId], references: [id], onDelete: Cascade)
+
+  @@index([auditJobId])
+  @@index([keyword])
+}
+
+model SerpCompetitor {
+  id             String   @id @default(uuid())
+  auditJobId     String
+  domain         String
+  visibility     Float?
+  estimatedTraffic BigInt?
+  keywordsCount  Int?
+  relevance      Float?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  auditJob       AuditJob @relation(fields: [auditJobId], references: [id], onDelete: Cascade)
+
+  @@index([auditJobId])
+  @@index([domain])
+}
+
+model AuditReport {
+  id              String   @id @default(uuid())
+  auditJobId      String   @unique
+  overallScore    Int
+  technicalScore  Int
+  contentScore    Int
+  authorityScore  Int
+  uxScore         Int
+  summary         String
+  recommendations String
+  reportJson      Json
+  filePath        String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  auditJob        AuditJob @relation(fields: [auditJobId], references: [id], onDelete: Cascade)
+
+  @@index([auditJobId])
 }

@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma.js";
-import type { AuditJobRecord, CrawledPageRecord, CreateAuditInput } from "../../types/audit.js";
+import type { AuditJobRecord, AuditReportRecord, CrawledPageRecord, CreateAuditInput, KeywordRankingRecord, SerpCompetitorRecord } from "../../types/audit.js";
 
 const auditJobInclude = {
   website: {
@@ -10,6 +10,9 @@ const auditJobInclude = {
     },
   },
   crawledPages: true,
+  keywordRankings: true,
+  serpCompetitors: true,
+  report: true,
 } satisfies Prisma.AuditJobInclude;
 
 type AuditJobWithRelations = Prisma.AuditJobGetPayload<{
@@ -53,6 +56,54 @@ function mapCrawledPage(page: AuditJobWithRelations["crawledPages"][number]): Cr
   };
 }
 
+function mapKeywordRanking(k: AuditJobWithRelations["keywordRankings"][number]): KeywordRankingRecord {
+  return {
+    id: k.id,
+    auditJobId: k.auditJobId,
+    keyword: k.keyword,
+    searchVolume: k.searchVolume,
+    competition: k.competition,
+    cpc: k.cpc,
+    position: k.position,
+    url: k.url,
+    createdAt: k.createdAt.toISOString(),
+    updatedAt: k.updatedAt.toISOString(),
+  };
+}
+
+function mapSerpCompetitor(c: AuditJobWithRelations["serpCompetitors"][number]): SerpCompetitorRecord {
+  return {
+    id: c.id,
+    auditJobId: c.auditJobId,
+    domain: c.domain,
+    visibility: c.visibility,
+    estimatedTraffic: c.estimatedTraffic?.toString() ?? null,
+    keywordsCount: c.keywordsCount,
+    relevance: c.relevance,
+    createdAt: c.createdAt.toISOString(),
+    updatedAt: c.updatedAt.toISOString(),
+  };
+}
+
+function mapReport(r: AuditJobWithRelations["report"]): AuditReportRecord | null {
+  if (!r) return null;
+  return {
+    id: r.id,
+    auditJobId: r.auditJobId,
+    overallScore: r.overallScore,
+    technicalScore: r.technicalScore,
+    contentScore: r.contentScore,
+    authorityScore: r.authorityScore,
+    uxScore: r.uxScore,
+    summary: r.summary,
+    recommendations: r.recommendations,
+    reportJson: r.reportJson as Record<string, unknown>,
+    filePath: r.filePath,
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+  };
+}
+
 function mapAuditJob(job: AuditJobWithRelations): AuditJobRecord {
   return {
     id: job.id,
@@ -72,6 +123,9 @@ function mapAuditJob(job: AuditJobWithRelations): AuditJobRecord {
     createdAt: job.createdAt.toISOString(),
     updatedAt: job.updatedAt.toISOString(),
     crawledPages: job.crawledPages.map(mapCrawledPage),
+    keywordRankings: job.keywordRankings.map(mapKeywordRanking),
+    serpCompetitors: job.serpCompetitors.map(mapSerpCompetitor),
+    report: mapReport(job.report),
   };
 }
 
@@ -183,5 +237,87 @@ export const auditRepository = {
     });
 
     return mapCrawledPage(page);
+  },
+
+  async saveKeywordRankings(
+    auditJobId: string,
+    keywords: Array<{
+      keyword: string;
+      searchVolume: number;
+      competition: number | null;
+      cpc: number | null;
+      position: number | null;
+      url: string | null;
+    }>,
+  ): Promise<void> {
+    if (keywords.length === 0) return;
+
+    await prisma.keywordRanking.createMany({
+      data: keywords.map((k) => ({
+        auditJobId,
+        keyword: k.keyword,
+        searchVolume: k.searchVolume,
+        competition: k.competition,
+        cpc: k.cpc,
+        position: k.position,
+        url: k.url,
+      })),
+    });
+  },
+
+  async saveSerpCompetitors(
+    auditJobId: string,
+    competitors: Array<{
+      domain: string;
+      visibility: number | null;
+      estimatedTraffic: bigint | null;
+      keywordsCount: number | null;
+      relevance: number | null;
+    }>,
+  ): Promise<void> {
+    if (competitors.length === 0) return;
+
+    await prisma.serpCompetitor.createMany({
+      data: competitors.map((c) => ({
+        auditJobId,
+        domain: c.domain,
+        visibility: c.visibility,
+        estimatedTraffic: c.estimatedTraffic,
+        keywordsCount: c.keywordsCount,
+        relevance: c.relevance,
+      })),
+    });
+  },
+
+  async saveReport(
+    auditJobId: string,
+    data: {
+      overallScore: number;
+      technicalScore: number;
+      contentScore: number;
+      authorityScore: number;
+      uxScore: number;
+      summary: string;
+      recommendations: string;
+      reportJson: Record<string, unknown>;
+      filePath: string | null;
+    },
+  ): Promise<AuditReportRecord> {
+    const report = await prisma.auditReport.create({
+      data: {
+        auditJobId,
+        overallScore: data.overallScore,
+        technicalScore: data.technicalScore,
+        contentScore: data.contentScore,
+        authorityScore: data.authorityScore,
+        uxScore: data.uxScore,
+        summary: data.summary,
+        recommendations: data.recommendations,
+        reportJson: data.reportJson as Prisma.InputJsonValue,
+        filePath: data.filePath,
+      },
+    });
+
+    return mapReport(report)!;
   },
 };

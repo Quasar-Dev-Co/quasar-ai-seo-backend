@@ -33,6 +33,47 @@ export interface CrawledPageRecord {
   updatedAt: string;
 }
 
+export interface KeywordRankingRecord {
+  id: string;
+  auditJobId: string;
+  keyword: string;
+  searchVolume: number;
+  competition: number | null;
+  cpc: number | null;
+  position: number | null;
+  url: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SerpCompetitorRecord {
+  id: string;
+  auditJobId: string;
+  domain: string;
+  visibility: number | null;
+  estimatedTraffic: string | null;
+  keywordsCount: number | null;
+  relevance: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuditReportRecord {
+  id: string;
+  auditJobId: string;
+  overallScore: number;
+  technicalScore: number;
+  contentScore: number;
+  authorityScore: number;
+  uxScore: number;
+  summary: string;
+  recommendations: string;
+  reportJson: Record<string, unknown>;
+  filePath: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AuditJobRecord extends CreateAuditInput {
   id: string;
   websiteId: string;
@@ -46,4 +87,7 @@ export interface AuditJobRecord extends CreateAuditInput {
   createdAt: string;
   updatedAt: string;
   crawledPages?: CrawledPageRecord[];
+  keywordRankings?: KeywordRankingRecord[];
+  serpCompetitors?: SerpCompetitorRecord[];
+  report?: AuditReportRecord | null;
 }

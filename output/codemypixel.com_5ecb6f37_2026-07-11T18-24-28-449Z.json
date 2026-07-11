@@ -1,0 +1,17 @@
+{
+  "auditJobId": "5ecb6f37-5f32-4140-b1be-d8409c229206",
+  "targetUrl": "https://codemypixel.com",
+  "generatedAt": "2026-07-11T18:24:28.452Z",
+  "scores": {
+    "overallScore": 95,
+    "technicalScore": 92,
+    "contentScore": 100,
+    "authorityScore": 90,
+    "uxScore": 100
+  },
+  "summary": "SEO audit report generated. See full report for details.",
+  "recommendations": "See full report for recommendations.",
+  "report": {
+    "rawResponse": ""
+  }
+}
