@@ -15,6 +15,24 @@ export interface CreateAuditInput {
   notes?: string;
 }
 
+export interface CrawledPageRecord {
+  id: string;
+  auditJobId: string;
+  url: string;
+  statusCode: number | null;
+  title: string | null;
+  metaDescription: string | null;
+  h1: string | null;
+  canonicalUrl: string | null;
+  htmlLang: string | null;
+  wordCount: number | null;
+  internalLinksCount: number;
+  externalLinksCount: number;
+  indexable: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AuditJobRecord extends CreateAuditInput {
   id: string;
   websiteId: string;
@@ -23,6 +41,9 @@ export interface AuditJobRecord extends CreateAuditInput {
   projectId: string;
   projectName: string;
   status: AuditStatus;
+  startedAt: string | null;
+  completedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  crawledPages?: CrawledPageRecord[];
 }

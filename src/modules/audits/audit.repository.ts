@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma.js";
-import type { AuditJobRecord, CreateAuditInput } from "../../types/audit.js";
+import type { AuditJobRecord, CrawledPageRecord, CreateAuditInput } from "../../types/audit.js";
 
 const auditJobInclude = {
   website: {
@@ -9,6 +9,7 @@ const auditJobInclude = {
       project: true,
     },
   },
+  crawledPages: true,
 } satisfies Prisma.AuditJobInclude;
 
 type AuditJobWithRelations = Prisma.AuditJobGetPayload<{
@@ -32,6 +33,26 @@ function normalizeUrl(input: string) {
   };
 }
 
+function mapCrawledPage(page: AuditJobWithRelations["crawledPages"][number]): CrawledPageRecord {
+  return {
+    id: page.id,
+    auditJobId: page.auditJobId,
+    url: page.url,
+    statusCode: page.statusCode,
+    title: page.title,
+    metaDescription: page.metaDescription,
+    h1: page.h1,
+    canonicalUrl: page.canonicalUrl,
+    htmlLang: page.htmlLang,
+    wordCount: page.wordCount,
+    internalLinksCount: page.internalLinksCount,
+    externalLinksCount: page.externalLinksCount,
+    indexable: page.indexable,
+    createdAt: page.createdAt.toISOString(),
+    updatedAt: page.updatedAt.toISOString(),
+  };
+}
+
 function mapAuditJob(job: AuditJobWithRelations): AuditJobRecord {
   return {
     id: job.id,
@@ -46,8 +67,11 @@ function mapAuditJob(job: AuditJobWithRelations): AuditJobRecord {
     niche: job.niche ?? undefined,
     notes: job.notes ?? undefined,
     status: job.status,
+    startedAt: job.startedAt?.toISOString() ?? null,
+    completedAt: job.completedAt?.toISOString() ?? null,
     createdAt: job.createdAt.toISOString(),
     updatedAt: job.updatedAt.toISOString(),
+    crawledPages: job.crawledPages.map(mapCrawledPage),
   };
 }
 
@@ -100,6 +124,7 @@ export const auditRepository = {
 
     return mapAuditJob(record);
   },
+
   async findById(id: string): Promise<AuditJobRecord | null> {
     const record = await prisma.auditJob.findUnique({
       where: { id },
@@ -108,6 +133,7 @@ export const auditRepository = {
 
     return record ? mapAuditJob(record) : null;
   },
+
   async list(): Promise<AuditJobRecord[]> {
     const records = await prisma.auditJob.findMany({
       include: auditJobInclude,
@@ -117,5 +143,45 @@ export const auditRepository = {
     });
 
     return records.map(mapAuditJob);
+  },
+
+  async updateStatus(id: string, status: AuditJobRecord["status"]): Promise<void> {
+    const data: Prisma.AuditJobUpdateInput = { status };
+
+    if (status === "crawling" || status === "enriching" || status === "analyzing" || status === "reporting") {
+      data.startedAt = new Date();
+    }
+
+    if (status === "completed" || status === "failed") {
+      data.completedAt = new Date();
+    }
+
+    await prisma.auditJob.update({ where: { id }, data });
+  },
+
+  async saveCrawledPage(
+    auditJobId: string,
+    data: {
+      url: string;
+      statusCode: number;
+      title: string | null;
+      metaDescription: string | null;
+      h1: string | null;
+      canonicalUrl: string | null;
+      htmlLang: string | null;
+      wordCount: number;
+      internalLinksCount: number;
+      externalLinksCount: number;
+      indexable: boolean;
+    },
+  ): Promise<CrawledPageRecord> {
+    const page = await prisma.crawledPage.create({
+      data: {
+        auditJobId,
+        ...data,
+      },
+    });
+
+    return mapCrawledPage(page);
   },
 };

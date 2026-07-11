@@ -15,6 +15,10 @@ const envSchema = z.object({
   DATAFORSEO_LOGIN: z.string().optional(),
   DATAFORSEO_PASSWORD: z.string().optional(),
   PAGESPEED_API_KEY: z.string().optional(),
+  CRAWLER_TIMEOUT_MS: z.coerce.number().int().positive().default(30000),
+  CRAWLER_USER_AGENT: z.string().default("QuasarAISEO Audit Bot/1.0"),
+  CRAWLER_MAX_PAGES: z.coerce.number().int().positive().default(500),
+  CRAWLER_MAX_DEPTH: z.coerce.number().int().positive().default(5),
 });
 
 export const env = envSchema.parse(process.env);
