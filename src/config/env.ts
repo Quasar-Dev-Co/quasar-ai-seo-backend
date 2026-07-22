@@ -22,6 +22,9 @@ const envSchema = z.object({
   CRAWLER_USER_AGENT: z.string().default("QuasarAISEO Audit Bot/1.0"),
   CRAWLER_MAX_PAGES: z.coerce.number().int().positive().default(500),
   CRAWLER_MAX_DEPTH: z.coerce.number().int().positive().default(5),
+  JWT_SECRET: z.string().min(16).default("dev-secret-change-in-production"),
+  JWT_EXPIRES_IN: z.string().default("7d"),
+  BCRYPT_ROUNDS: z.coerce.number().int().positive().default(12),
 });
 
 export const env = envSchema.parse(process.env);

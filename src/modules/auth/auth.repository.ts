@@ -1,0 +1,49 @@
+import { prisma } from "../../lib/prisma.js";
+import type { UserRecord } from "../../types/auth.js";
+
+function mapUser(user: {
+  id: string;
+  email: string;
+  name: string;
+  company: string | null;
+  passwordHash: string;
+  createdAt: Date;
+  updatedAt: Date;
+}): UserRecord {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    company: user.company,
+    createdAt: user.createdAt.toISOString(),
+    updatedAt: user.updatedAt.toISOString(),
+  };
+}
+
+export const authRepository = {
+  async findByEmail(email: string) {
+    return prisma.user.findUnique({ where: { email } });
+  },
+
+  async findById(id: string) {
+    return prisma.user.findUnique({ where: { id } });
+  },
+
+  async create(data: {
+    email: string;
+    name: string;
+    company?: string;
+    passwordHash: string;
+  }): Promise<UserRecord> {
+    const user = await prisma.user.create({
+      data: {
+        email: data.email,
+        name: data.name,
+        company: data.company ?? null,
+        passwordHash: data.passwordHash,
+      },
+    });
+
+    return mapUser(user);
+  },
+};

@@ -8,6 +8,7 @@ import { ZodError } from "zod";
 import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
 import { auditRouter } from "./modules/audits/audit.routes.js";
+import { authRouter } from "./modules/auth/auth.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
 
 const require = createRequire(import.meta.url);
@@ -36,12 +37,14 @@ export function createApp() {
       status: "ready",
       docs: {
         health: "/health",
+        auth: "/api/auth",
         audits: "/api/audits",
       },
     });
   });
 
   app.use("/health", healthRouter);
+  app.use("/api/auth", authRouter);
   app.use("/api/audits", auditRouter);
 
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {

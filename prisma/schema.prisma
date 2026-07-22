@@ -17,14 +17,27 @@ enum AuditStatus {
   failed
 }
 
+model User {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  name         String
+  company      String?
+  passwordHash String
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  projects     Project[]
+}
+
 model Project {
   id          String    @id @default(uuid())
   name        String
   slug        String    @unique
   description String?
+  userId      String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   websites    Website[]
+  user        User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
 }
 
 model Website {
