@@ -9,7 +9,10 @@ import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
 import { auditRouter } from "./modules/audits/audit.routes.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
+import { googleRouter } from "./modules/google/google.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
+import { securityRouter } from "./modules/security/security.routes.js";
+import { taskRouter } from "./modules/tasks/task.routes.js";
 
 const require = createRequire(import.meta.url);
 const pinoHttp = require("pino-http") as typeof import("pino-http").default;
@@ -46,6 +49,9 @@ export function createApp() {
   app.use("/health", healthRouter);
   app.use("/api/auth", authRouter);
   app.use("/api/audits", auditRouter);
+  app.use("/api/google", googleRouter);
+  app.use("/api/security", securityRouter);
+  app.use("/api/tasks", taskRouter);
 
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (error instanceof ZodError) {

@@ -29,6 +29,12 @@ export interface CrawledPageRecord {
   internalLinksCount: number;
   externalLinksCount: number;
   indexable: boolean;
+  httpsEnabled: boolean;
+  loadTimeMs: number;
+  isMobileFriendly: boolean | null;
+  schemaTypes: string[];
+  robotsTxtContent: string | null;
+  aiCrawlerAccess: { crawler: string; owner: string; purpose: string; status: string }[];
   createdAt: string;
   updatedAt: string;
 }

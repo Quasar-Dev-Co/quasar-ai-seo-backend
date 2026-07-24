@@ -26,6 +26,11 @@ model User {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   projects     Project[]
+  googleConnection GoogleConnection?
+  deviceSessions   DeviceSession[]
+  twoFASettings    TwoFASettings?
+  seoTasks         SeoTask[]
+  googleSheets     GoogleSheetRecord[]
 }
 
 model Project {
@@ -88,6 +93,12 @@ model CrawledPage {
   internalLinksCount Int     @default(0)
   externalLinksCount Int     @default(0)
   indexable         Boolean  @default(true)
+  httpsEnabled      Boolean  @default(false)
+  loadTimeMs        Int      @default(0)
+  isMobileFriendly  Boolean?
+  schemaTypes       Json?
+  robotsTxtContent  String?
+  aiCrawlerAccess   Json?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
   auditJob          AuditJob @relation(fields: [auditJobId], references: [id], onDelete: Cascade)
@@ -146,4 +157,109 @@ model AuditReport {
   auditJob        AuditJob @relation(fields: [auditJobId], references: [id], onDelete: Cascade)
 
   @@index([auditJobId])
+}
+
+model GoogleConnection {
+  id           String   @id @default(uuid())
+  userId       String   @unique
+  email        String
+  accessToken  String
+  refreshToken String
+  tokenExpiry  DateTime
+  scope        String
+  connectedAt  DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model DeviceSession {
+  id          String   @id @default(uuid())
+  userId      String
+  deviceName  String
+  deviceType  String   @default("desktop")
+  location    String   @default("Unknown")
+  ip          String   @default("0.0.0.0")
+  userAgent   String?
+  lastActive  DateTime @default(now())
+  isCurrent   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model TwoFASettings {
+  id          String   @id @default(uuid())
+  userId      String   @unique
+  enabled     Boolean  @default(false)
+  method      String?
+  secretHash  String?
+  backupCodes String[]
+  enabledAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum TaskPriority {
+  low
+  medium
+  high
+  urgent
+}
+
+enum TaskStatus {
+  todo
+  in_progress
+  review
+  done
+}
+
+model SeoTask {
+  id          String       @id @default(uuid())
+  userId      String
+  title       String
+  description String       @default("")
+  assignee    String       @default("")
+  priority    TaskPriority @default(medium)
+  status      TaskStatus   @default(todo)
+  workType    String       @default("Technical SEO")
+  websiteUrl  String       @default("")
+  dueDate     String       @default("")
+  progress    Int          @default(0)
+  tags        String[]
+  comments    TaskComment[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, status])
+}
+
+model TaskComment {
+  id        String   @id @default(uuid())
+  taskId    String
+  author    String
+  message   String
+  createdAt DateTime @default(now())
+  task      SeoTask  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+}
+
+model GoogleSheetRecord {
+  id             String   @id @default(uuid())
+  userId         String
+  spreadsheetId  String   @unique
+  title          String
+  spreadsheetUrl String
+  sheetTabName   String   @default("Tasks")
+  locale         String   @default("en_US")
+  timeZone       String   @default("UTC")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }

@@ -151,4 +151,7 @@ export const auditService = {
   async listAudits() {
     return auditRepository.list();
   },
+  async deleteAudit(id: string) {
+    return auditRepository.delete(id);
+  },
 };

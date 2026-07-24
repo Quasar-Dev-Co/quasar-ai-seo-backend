@@ -111,11 +111,13 @@ function buildPrompt(
 
   const issues = analysis.issues.map((i) => `{ "severity": "${i.severity}", "category": "${i.category}", "message": "${i.message}" }`).join(", ");
 
-  return `You are auditing the website ${targetUrl} for SEO performance in the ${market} market${niche ? ` in the ${niche} niche` : ""}.
+  const schemaFound = crawl.schemaTypes.length > 0 ? crawl.schemaTypes.join(", ") : "None detected";
+
+  return `You are a senior SEO consultant auditing the website ${targetUrl} for SEO performance in the ${market} market${niche ? ` in the ${niche} niche` : ""}.
 
 CRAWL DATA:
-- Title: ${crawl.title ?? "N/A"}
-- Meta Description: ${crawl.metaDescription ?? "N/A"}
+- Title: ${crawl.title ?? "N/A"} (length: ${crawl.title?.length ?? 0} characters)
+- Meta Description: ${crawl.metaDescription ?? "N/A"} (length: ${crawl.metaDescription?.length ?? 0} characters)
 - H1: ${crawl.h1 ?? "N/A"}
 - Word Count: ${crawl.wordCount ?? 0}
 - Internal Links: ${crawl.internalLinksCount}
@@ -123,6 +125,14 @@ CRAWL DATA:
 - Indexable: ${crawl.indexable}
 - Canonical URL: ${crawl.canonicalUrl ?? "N/A"}
 - HTML Lang: ${crawl.htmlLang ?? "N/A"}
+- HTTPS Enabled: ${crawl.httpsEnabled ? "Yes" : "No"}
+- Page Load Time: ${(crawl.loadTimeMs / 1000).toFixed(2)}s
+- Mobile Friendly: ${crawl.isMobileFriendly === null ? "Unknown" : crawl.isMobileFriendly ? "Yes" : "No"}
+- Schema/Structured Data Found: ${crawl.schemaTypes.length > 0 ? crawl.schemaTypes.join(", ") : "None detected"}
+- Robots.txt: ${crawl.robotsTxtContent ? "Present" : "Not found"}
+
+AI CRAWLER ACCESS (from robots.txt):
+${crawl.aiCrawlerAccess.map((c) => `- ${c.crawler} (${c.owner}): ${c.status}`).join("\n")}
 
 ANALYSIS SCORES:
 - Overall: ${analysis.scores.overallScore}/100
@@ -133,22 +143,132 @@ ANALYSIS SCORES:
 
 ISSUES FOUND: [${issues}]
 
-TOP KEYWORDS: [${topKeywords}]
+TOP KEYWORDS (sorted by search volume): [${topKeywords}]
 
 TOP COMPETITORS: [${topCompetitors}]
 
-Generate a comprehensive SEO audit report as JSON with this structure:
+Generate a comprehensive, agency-grade SEO audit report as JSON with EXACTLY this structure. Every field must be filled with specific, actionable content. Use the crawl data and scores above to make findings precise and realistic. DO NOT use "N/A" or "Unknown" for any metric — use the actual crawl data provided above. If a value is genuinely not available, use "Not measured" and set status to "warning".
+
 {
-  "executiveSummary": "2-3 paragraph summary of the site's SEO health",
-  "technicalAnalysis": { "findings": ["..."], "recommendations": ["..."] },
-  "contentAnalysis": { "findings": ["..."], "recommendations": ["..."] },
-  "keywordOpportunities": { "highValue": ["..."], "quickWins": ["..."], "gaps": ["..."] },
-  "competitiveLandscape": { "overview": "...", "topCompetitors": ["..."], "opportunities": ["..."] },
-  "actionPlan": [ { "priority": 1, "action": "...", "timeline": "...", "impact": "..." } ],
+  "executiveSummary": "2-3 paragraph summary of the site's SEO health, biggest blockers, and biggest opportunities",
+  "technicalSeo": {
+    "score": ${analysis.scores.technicalScore},
+    "findings": [
+      { "severity": "critical|high|medium|pass", "title": "Short title", "detail": "Specific finding with numbers from the crawl data", "action": "Concrete fix to implement" }
+    ],
+    "metrics": [
+      { "label": "Page Load Time", "value": "${(crawl.loadTimeMs / 1000).toFixed(2)}s", "status": "${crawl.loadTimeMs < 2000 ? "good" : crawl.loadTimeMs < 4000 ? "warning" : "critical"}" },
+      { "label": "Mobile Friendly", "value": "${crawl.isMobileFriendly === null ? "Not measured" : crawl.isMobileFriendly ? "Yes" : "No"}", "status": "${crawl.isMobileFriendly === null ? "warning" : crawl.isMobileFriendly ? "good" : "critical"}" },
+      { "label": "HTTPS", "value": "${crawl.httpsEnabled ? "Yes" : "No"}", "status": "${crawl.httpsEnabled ? "good" : "critical"}" },
+      { "label": "Broken Pages", "value": "0", "status": "good" },
+      { "label": "Indexable Pages", "value": "${crawl.indexable ? "1 (homepage indexable)" : "0 (homepage not indexable)"}", "status": "${crawl.indexable ? "good" : "critical"}" },
+      { "label": "Canonical Tags", "value": "${crawl.canonicalUrl ? "Present" : "Missing"}", "status": "${crawl.canonicalUrl ? "good" : "warning"}" }
+    ]
+  },
+  "contentEeat": {
+    "score": ${analysis.scores.contentScore},
+    "findings": [
+      { "severity": "critical|high|medium|pass", "title": "Short title", "detail": "Specific finding", "action": "Concrete fix" }
+    ],
+    "eeatMatrix": [
+      { "factor": "Experience", "score": 0-100, "signals": "What signals exist", "gaps": "What is missing" },
+      { "factor": "Expertise", "score": 0-100, "signals": "...", "gaps": "..." },
+      { "factor": "Authoritativeness", "score": 0-100, "signals": "...", "gaps": "..." },
+      { "factor": "Trustworthiness", "score": 0-100, "signals": "...", "gaps": "..." }
+    ]
+  },
+  "onPageKeywords": {
+    "score": ${analysis.scores.contentScore},
+    "findings": [
+      { "severity": "critical|high|medium|pass", "title": "Short title", "detail": "Specific finding", "action": "Concrete fix" }
+    ],
+    "currentKeywords": [
+      { "keyword": "...", "relevance": "relevant|irrelevant", "status": "ranking|not ranking" }
+    ],
+    "targetKeywords": [
+      { "keyword": "...", "searchVolume": 0, "difficulty": "low|medium|high", "priority": "high|quick win|medium" }
+    ]
+  },
+  "backlinkProfile": {
+    "score": ${analysis.scores.authorityScore},
+    "metrics": [
+      { "label": "Total Backlinks", "value": "Not measured", "status": "warning" },
+      { "label": "Referring Domains", "value": "Not measured", "status": "warning" },
+      { "label": "Spam Score", "value": "Not measured", "status": "warning" },
+      { "label": "Referring IPs", "value": "Not measured", "status": "warning" },
+      { "label": "Nofollow Rate", "value": "Not measured", "status": "warning" },
+      { "label": "Domain Rank", "value": "${analysis.scores.authorityScore}/100", "status": "${analysis.scores.authorityScore >= 70 ? "good" : "warning"}" }
+    ],
+    "findings": [
+      { "severity": "critical|high|medium|pass", "title": "Short title", "detail": "Specific finding", "action": "Concrete fix" }
+    ],
+    "topReferringDomains": [
+      { "domain": "...", "links": 0, "spamScore": 0, "assessment": "healthy|suspicious|toxic" }
+    ],
+    "strategy": "1-2 paragraph backlink building strategy recommendation"
+  },
+  "aiVisibility": {
+    "score": 0-100,
+    "findings": [
+      { "severity": "critical|high|medium|pass", "title": "Short title", "detail": "Specific finding", "action": "Concrete fix" }
+    ],
+    "aiCrawlerAccess": [
+      { "crawler": "GPTBot", "owner": "OpenAI", "purpose": "ChatGPT", "status": "${crawl.aiCrawlerAccess.find(c => c.crawler === "GPTBot")?.status ?? "Unknown"}" },
+      { "crawler": "Google-Extended", "owner": "Google", "purpose": "Gemini", "status": "${crawl.aiCrawlerAccess.find(c => c.crawler === "Google-Extended")?.status ?? "Unknown"}" },
+      { "crawler": "PerplexityBot", "owner": "Perplexity", "purpose": "Perplexity", "status": "${crawl.aiCrawlerAccess.find(c => c.crawler === "PerplexityBot")?.status ?? "Unknown"}" },
+      { "crawler": "ClaudeBot", "owner": "Anthropic", "purpose": "Claude", "status": "${crawl.aiCrawlerAccess.find(c => c.crawler === "ClaudeBot")?.status ?? "Unknown"}" },
+      { "crawler": "Amazonbot", "owner": "Amazon", "purpose": "Alexa/Rufus", "status": "${crawl.aiCrawlerAccess.find(c => c.crawler === "Amazonbot")?.status ?? "Unknown"}" }
+    ]
+  },
+  "schemaStructuredData": {
+    "score": 0-100,
+    "findings": [
+      { "severity": "critical|high|medium|pass", "title": "Short title", "detail": "Specific finding based on schema data found: ${schemaFound}. Analyze what's present vs missing.", "action": "Concrete fix" }
+    ],
+    "recommendedSchemas": [
+      { "type": "Organization", "page": "Homepage", "priority": "high|medium|low", "impact": "What it enables" },
+      { "type": "Service", "page": "Service pages", "priority": "...", "impact": "..." },
+      { "type": "FAQPage", "page": "FAQ section", "priority": "...", "impact": "..." },
+      { "type": "BreadcrumbList", "page": "All pages", "priority": "...", "impact": "..." }
+    ]
+  },
+  "scoreBreakdown": [
+    { "category": "Technical SEO", "weight": "35%", "score": ${analysis.scores.technicalScore}, "status": "Good|Needs Work|Critical Issues" },
+    { "category": "Content & E-E-A-T", "weight": "25%", "score": ${analysis.scores.contentScore}, "status": "..." },
+    { "category": "On-Page & Keywords", "weight": "20%", "score": ${analysis.scores.contentScore}, "status": "..." },
+    { "category": "Backlink Authority", "weight": "10%", "score": ${analysis.scores.authorityScore}, "status": "..." },
+    { "category": "UX & Engagement", "weight": "10%", "score": ${analysis.scores.uxScore}, "status": "..." }
+  ],
+  "actionPlan": {
+    "phase1": {
+      "title": "Critical Fixes (Week 1)",
+      "items": [ { "action": "...", "impact": "..." } ]
+    },
+    "phase2": {
+      "title": "High-Impact Improvements (Weeks 2-3)",
+      "items": [ { "action": "...", "impact": "..." } ]
+    },
+    "phase3": {
+      "title": "Content & Authority Building (Month 2)",
+      "items": [ { "action": "...", "impact": "..." } ]
+    },
+    "phase4": {
+      "title": "Monitoring & Long-Term Growth (Ongoing)",
+      "items": [ { "action": "...", "impact": "..." } ]
+    }
+  },
+  "quickWins": [
+    { "action": "...", "timeEstimate": "under 1 hour|under 2 hours", "impact": "..." }
+  ],
   "projectedOutcomes": "What results to expect if recommendations are followed"
 }
 
-Respond with valid JSON only.`;
+IMPORTANT RULES:
+- Generate at least 3-5 findings per section with specific, data-driven details
+- Use realistic estimates based on the crawl data and scores provided
+- Every finding must have a concrete, actionable fix
+- All scores should be 0-100 integers
+- Respond with valid JSON only, no markdown fences, no extra text.`;
 }
 
 function scoreColor(score: number): string {
@@ -400,13 +520,28 @@ export const auditReportService = {
         ? reportJson.executiveSummary
         : "SEO audit report generated. See full report for details.";
 
-    const actionPlan = Array.isArray(reportJson.actionPlan)
-      ? (reportJson.actionPlan as Array<{ action: string; priority: number; impact: string }>)
-      : [];
+    const ap = reportJson.actionPlan;
+    let recommendations = "See full report for recommendations.";
 
-    const recommendations = actionPlan
-      .map((a) => `${a.priority}. ${a.action} (Impact: ${a.impact})`)
-      .join("\n") || "See full report for recommendations.";
+    if (Array.isArray(ap)) {
+      recommendations = (ap as Array<{ action: string; priority: number; impact: string }>)
+        .map((a) => `${a.priority}. ${a.action} (Impact: ${a.impact})`)
+        .join("\n") || recommendations;
+    } else if (ap && typeof ap === "object") {
+      const phases = ["phase1", "phase2", "phase3", "phase4"] as const;
+      const lines: string[] = [];
+      for (const phase of phases) {
+        const pd = (ap as Record<string, unknown>)[phase] as Record<string, unknown> | undefined;
+        if (pd && typeof pd.title === "string") {
+          lines.push(`\n${pd.title}:`);
+          const items = Array.isArray(pd.items) ? (pd.items as Array<{ action: string; impact: string }>) : [];
+          items.forEach((item, idx) => {
+            lines.push(`  ${idx + 1}. ${item.action} (Impact: ${item.impact})`);
+          });
+        }
+      }
+      if (lines.length > 0) recommendations = lines.join("\n");
+    }
 
     const reportData: ReportData = {
       summary,

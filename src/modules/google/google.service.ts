@@ -1,0 +1,656 @@
+import { randomBytes } from "node:crypto";
+
+import { env } from "../../config/env.js";
+import { logger } from "../../config/logger.js";
+import { googleRepository } from "./google.repository.js";
+import { GOOGLE_SCOPES, type GoogleStatusResponse } from "./google.types.js";
+
+function mapSheetStatus(value?: string): "todo" | "in_progress" | "review" | "done" {
+  const v = value?.toLowerCase().trim() ?? "";
+  if (["done", "completed", "solved", "finished", "approved"].includes(v)) return "done";
+  if (["in review", "review", "reviewing", "pending review"].includes(v)) return "review";
+  if (["in progress", "progress", "working", "started", "ongoing", "pending for dev", "pending for dev"].includes(v)) return "in_progress";
+  return "todo";
+}
+
+async function getValidAccessToken(userId: string): Promise<string> {
+  const conn = await googleRepository.getConnection(userId);
+  if (!conn) {
+    throw new GoogleServiceError("Google account not connected.", 404);
+  }
+
+  // Check if token is expired and refresh if needed
+  if (conn.tokenExpiry.getTime() <= Date.now() + 60000) {
+    if (!conn.refreshToken) {
+      throw new GoogleServiceError("Token expired and no refresh token available. Please reconnect.", 401);
+    }
+
+    if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) {
+      const refreshRes = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          client_id: env.GOOGLE_CLIENT_ID,
+          client_secret: env.GOOGLE_CLIENT_SECRET,
+          refresh_token: conn.refreshToken,
+          grant_type: "refresh_token",
+        }),
+      });
+
+      if (refreshRes.ok) {
+        const refreshed = (await refreshRes.json()) as {
+          access_token: string;
+          expires_in: number;
+        };
+        await googleRepository.upsertConnection({
+          userId,
+          email: conn.email,
+          accessToken: refreshed.access_token,
+          refreshToken: conn.refreshToken,
+          tokenExpiry: new Date(Date.now() + refreshed.expires_in * 1000),
+          scope: conn.scope,
+        });
+        return refreshed.access_token;
+      }
+    }
+
+    throw new GoogleServiceError("Token expired. Please reconnect your Google account.", 401);
+  }
+
+  return conn.accessToken;
+}
+
+export class GoogleServiceError extends Error {
+  statusCode: number;
+
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.name = "GoogleServiceError";
+    this.statusCode = statusCode;
+  }
+}
+
+function buildAuthUrl(state: string): string {
+  const params = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID ?? "",
+    redirect_uri: env.GOOGLE_REDIRECT_URI,
+    response_type: "code",
+    scope: GOOGLE_SCOPES.join(" "),
+    access_type: "offline",
+    prompt: "consent",
+    state,
+  });
+  return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+}
+
+export const googleService = {
+  getAuthUrl(userId: string): string {
+    if (!env.GOOGLE_CLIENT_ID) {
+      throw new GoogleServiceError(
+        "GOOGLE_CLIENT_ID is not configured. Set it in your .env file.",
+        500,
+      );
+    }
+
+    const state = Buffer.from(
+      JSON.stringify({ userId, ts: Date.now() }),
+    ).toString("base64url");
+
+    return buildAuthUrl(state);
+  },
+
+  async handleCallback(code: string, state: string): Promise<string> {
+    let userId: string;
+    try {
+      const decoded = JSON.parse(
+        Buffer.from(state, "base64url").toString(),
+      ) as { userId: string; ts: number };
+      userId = decoded.userId;
+    } catch {
+      throw new GoogleServiceError("Invalid OAuth state.", 400);
+    }
+
+    let tokenData: {
+      access_token: string;
+      refresh_token?: string;
+      expires_in: number;
+      scope: string;
+      id_token?: string;
+    };
+
+    if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) {
+      const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          code,
+          client_id: env.GOOGLE_CLIENT_ID,
+          client_secret: env.GOOGLE_CLIENT_SECRET,
+          redirect_uri: env.GOOGLE_REDIRECT_URI,
+          grant_type: "authorization_code",
+        }),
+      });
+
+      if (!tokenRes.ok) {
+        const errText = await tokenRes.text();
+        logger.error({ errText }, "Google token exchange failed");
+        throw new GoogleServiceError("Token exchange failed.", 502);
+      }
+
+      tokenData = (await tokenRes.json()) as {
+        access_token: string;
+        refresh_token?: string;
+        expires_in: number;
+        scope: string;
+        id_token?: string;
+      };
+    } else {
+      // Dev mode — simulate successful token exchange
+      tokenData = {
+        access_token: randomBytes(32).toString("hex"),
+        refresh_token: randomBytes(32).toString("hex"),
+        expires_in: 3600,
+        scope: GOOGLE_SCOPES.join(" "),
+      };
+    }
+
+    // Extract email from id_token if available
+    let googleEmail = userId;
+    if (tokenData.id_token) {
+      try {
+        const payload = JSON.parse(
+          Buffer.from(tokenData.id_token.split(".")[1], "base64url").toString(),
+        ) as { email?: string };
+        if (payload.email) googleEmail = payload.email;
+      } catch {
+        // keep fallback
+      }
+    }
+
+    await googleRepository.upsertConnection({
+      userId,
+      email: googleEmail,
+      accessToken: tokenData.access_token,
+      refreshToken: tokenData.refresh_token ?? "",
+      tokenExpiry: new Date(Date.now() + (tokenData.expires_in ?? 3600) * 1000),
+      scope: tokenData.scope,
+    });
+
+    logger.info({ userId }, "Google account connected");
+
+    return userId;
+  },
+
+  async getStatus(userId: string): Promise<GoogleStatusResponse> {
+    const conn = await googleRepository.getConnection(userId);
+
+    if (!conn) {
+      return {
+        connected: false,
+        email: null,
+        services: { searchConsole: false, analytics: false, sheets: false },
+        scopes: [],
+        connectedAt: null,
+      };
+    }
+
+    const scopes = conn.scope.split(" ");
+    const scopeNames = scopes.map((s: string) => s.split("/").pop() ?? s);
+
+    return {
+      connected: true,
+      email: conn.email,
+      services: {
+        searchConsole: scopeNames.includes("webmasters.readonly"),
+        analytics: scopeNames.includes("analytics.readonly"),
+        sheets: scopeNames.includes("spreadsheets"),
+      },
+      scopes: scopeNames,
+      connectedAt: conn.connectedAt.toISOString(),
+    };
+  },
+
+  async disconnect(userId: string): Promise<void> {
+    const deleted = await googleRepository.deleteConnection(userId);
+    if (!deleted) {
+      throw new GoogleServiceError("No Google connection found.", 404);
+    }
+    logger.info({ userId }, "Google account disconnected");
+  },
+
+  async getSearchConsoleSites(userId: string) {
+    const accessToken = await getValidAccessToken(userId);
+    const res = await fetch("https://www.googleapis.com/webmasters/v3/sites", {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Search Console API failed");
+      throw new GoogleServiceError("Failed to fetch Search Console sites.", 502);
+    }
+
+    const data = (await res.json()) as {
+      siteEntry?: Array<{
+        siteUrl: string;
+        permissionLevel: string;
+      }>;
+    };
+
+    return (data.siteEntry ?? []).map((s) => ({
+      siteUrl: s.siteUrl,
+      permissionLevel: s.permissionLevel,
+    }));
+  },
+
+  async getSearchConsoleAnalytics(
+    userId: string,
+    siteUrl: string,
+    startDate: string,
+    endDate: string,
+  ) {
+    const accessToken = await getValidAccessToken(userId);
+    const res = await fetch(
+      `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          startDate,
+          endDate,
+          dimensions: ["query"],
+          rowLimit: 50,
+        }),
+      },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Search Console analytics API failed");
+      throw new GoogleServiceError("Failed to fetch Search Console analytics.", 502);
+    }
+
+    const data = (await res.json()) as {
+      rows?: Array<{
+        keys: string[];
+        clicks: number;
+        impressions: number;
+        ctr: number;
+        position: number;
+      }>;
+    };
+
+    return (data.rows ?? []).map((r) => ({
+      query: r.keys[0] ?? "",
+      clicks: r.clicks,
+      impressions: r.impressions,
+      ctr: r.ctr,
+      position: r.position,
+    }));
+  },
+
+  async getAnalyticsProperties(userId: string) {
+    const accessToken = await getValidAccessToken(userId);
+    const res = await fetch(
+      "https://analyticsadmin.googleapis.com/v1beta/properties",
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Analytics Admin API failed");
+      throw new GoogleServiceError("Failed to fetch Analytics properties.", 502);
+    }
+
+    const data = (await res.json()) as {
+      properties?: Array<{
+        name: string;
+        displayName: string;
+        propertyType: string;
+        industryCategory?: string;
+      }>;
+    };
+
+    return (data.properties ?? []).map((p) => ({
+      propertyId: p.name.replace("properties/", ""),
+      displayName: p.displayName,
+      propertyType: p.propertyType,
+      industryCategory: p.industryCategory ?? null,
+    }));
+  },
+
+  async getAnalyticsData(
+    userId: string,
+    propertyId: string,
+    startDate: string,
+    endDate: string,
+  ) {
+    const accessToken = await getValidAccessToken(userId);
+    const res = await fetch(
+      `https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runReport`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          dateRanges: [{ startDate, endDate }],
+          metrics: [
+            { name: "sessions" },
+            { name: "totalUsers" },
+            { name: "screenPageViews" },
+            { name: "averageSessionDuration" },
+            { name: "bounceRate" },
+          ],
+          dimensions: [{ name: "date" }],
+          orderBys: [{ dimension: { dimensionName: "date" } }],
+        }),
+      },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Analytics Data API failed");
+      throw new GoogleServiceError("Failed to fetch Analytics data.", 502);
+    }
+
+    const data = (await res.json()) as {
+      rows?: Array<{
+        dimensionValues: Array<{ value: string }>;
+        metricValues: Array<{ value: string }>;
+      }>;
+      totals?: {
+        metricValues: Array<{ value: string }>;
+      };
+    };
+
+    const metricNames = ["sessions", "totalUsers", "pageViews", "avgSessionDuration", "bounceRate"];
+
+    const rows = (data.rows ?? []).map((r) => ({
+      date: r.dimensionValues[0]?.value ?? "",
+      sessions: Number(r.metricValues[0]?.value ?? 0),
+      users: Number(r.metricValues[1]?.value ?? 0),
+      pageViews: Number(r.metricValues[2]?.value ?? 0),
+      avgSessionDuration: Number(r.metricValues[3]?.value ?? 0),
+      bounceRate: Number(r.metricValues[4]?.value ?? 0),
+    }));
+
+    const totals = data.totals?.metricValues?.map((m, i) => ({
+      metric: metricNames[i],
+      value: Number(m.value ?? 0),
+    })) ?? [];
+
+    return { rows, totals };
+  },
+
+  async getSheets(userId: string) {
+    const records = await googleRepository.getSheetRecords(userId);
+    return records.map((r: { spreadsheetId: string; title: string; updatedAt: Date; spreadsheetUrl: string; sheetTabName: string }) => ({
+      id: r.spreadsheetId,
+      name: r.title,
+      modifiedTime: r.updatedAt.toISOString(),
+      spreadsheetUrl: r.spreadsheetUrl,
+      sheetTabName: r.sheetTabName,
+    }));
+  },
+
+  async readSheet(userId: string, spreadsheetId: string, range = "A1:Z1000") {
+    const accessToken = await getValidAccessToken(userId);
+    const res = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Google Sheets API read failed");
+      throw new GoogleServiceError("Failed to read Google Sheet.", 502);
+    }
+
+    const data = (await res.json()) as { values?: string[][] };
+    return { values: data.values ?? [] };
+  },
+
+  async writeAuditTemplate(
+    userId: string,
+    spreadsheetId: string,
+    sheetTabName: string,
+    tasks: Array<Record<string, string | number | undefined>>,
+  ) {
+    const accessToken = await getValidAccessToken(userId);
+    const headers = [
+      "Date",
+      "Task / Page",
+      "For",
+      "Type",
+      "Outline",
+      "Status",
+      "Completed Date",
+      "What has been done",
+      "Feedback",
+      "Feedback doc",
+    ];
+
+    const sampleRows = [
+      ["", "Fix Page Console Errors", "example.com", "Technical SEO", "Resolve indexing, coverage, mobile usability, and enhancement errors", "Solved", "", "", "", ""],
+      ["", "Bulk delete all forum pages", "example.com", "Technical SEO", "Remove 404, redirected, duplicate, and noindex URLs from sitemap", "Solved", "", "", "", ""],
+    ];
+
+    const taskRows = tasks.map((t) => [
+      t.dueDate ?? "",
+      t.title ?? "",
+      t.websiteUrl ?? "",
+      t.workType ?? "",
+      t.description ?? "",
+      t.status ?? "",
+      t.status === "done" ? new Date().toISOString().split("T")[0] : "",
+      t.progress ? `${t.progress}%` : "",
+      t.assignee ?? "",
+      t.tags ? String(t.tags) : "",
+    ]);
+
+    const values = [headers, ...sampleRows, ...taskRows];
+
+    const res = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(sheetTabName)}!A1:J${values.length}?valueInputOption=USER_ENTERED`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ values }),
+      },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Google Sheets write audit template failed");
+      throw new GoogleServiceError("Failed to write audit template to Google Sheet.", 502);
+    }
+
+    return { success: true };
+  },
+
+  async importTasksFromSheet(userId: string, spreadsheetId: string, range = "A1:Z1000") {
+    const accessToken = await getValidAccessToken(userId);
+    const record = await googleRepository.getSheetRecords(userId).then((rows) =>
+      rows.find((r: { spreadsheetId: string }) => r.spreadsheetId === spreadsheetId),
+    );
+    const sheetName = record?.sheetTabName ?? "Tasks";
+
+    const res = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(sheetName)}!${range}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Google Sheets read failed during import");
+      throw new GoogleServiceError("Failed to read Google Sheet.", 502);
+    }
+
+    const data = (await res.json()) as { values?: string[][] };
+    const rows = data.values ?? [];
+    if (rows.length < 2) return [];
+
+    const headers = rows[0].map((h) => h.toLowerCase().trim());
+    const getIndex = (names: string[]) => {
+      for (const name of names) {
+        const idx = headers.indexOf(name.toLowerCase());
+        if (idx >= 0) return idx;
+      }
+      return -1;
+    };
+
+    const titleIdx = getIndex(["task / page", "task", "page", "title", "task/page"]);
+    const descIdx = getIndex(["outline", "description"]);
+    const forIdx = getIndex(["for", "website", "url", "website url"]);
+    const typeIdx = getIndex(["type", "work type", "worktype", "category"]);
+    const statusIdx = getIndex(["status"]);
+    const dueIdx = getIndex(["date", "due date", "duedate"]);
+    const doneIdx = getIndex(["completed date", "completed"]);
+    const progressIdx = getIndex(["what has been done", "progress", "done"]);
+    const assigneeIdx = getIndex(["feedback", "assignee", "assigned to"]);
+    const tagsIdx = getIndex(["feedback doc", "tags", "docs"]);
+
+    return rows.slice(1).map((row, i) => ({
+      rowIndex: i + 2,
+      title: titleIdx >= 0 ? row[titleIdx]?.trim() : "",
+      description: descIdx >= 0 ? row[descIdx]?.trim() : "",
+      websiteUrl: forIdx >= 0 ? row[forIdx]?.trim() : "",
+      workType: typeIdx >= 0 ? row[typeIdx]?.trim() : "Technical SEO",
+      status: statusIdx >= 0 ? mapSheetStatus(row[statusIdx]) : "todo",
+      dueDate: dueIdx >= 0 ? row[dueIdx]?.trim() : "",
+      completedDate: doneIdx >= 0 ? row[doneIdx]?.trim() : "",
+      progressNote: progressIdx >= 0 ? row[progressIdx]?.trim() : "",
+      assignee: assigneeIdx >= 0 ? row[assigneeIdx]?.trim() : "",
+      tags: tagsIdx >= 0 ? row[tagsIdx]?.trim() : "",
+    }));
+  },
+
+  async writeTasksToSheet(
+    userId: string,
+    spreadsheetId: string,
+    tasks: Array<Record<string, string | number>>,
+  ) {
+    const accessToken = await getValidAccessToken(userId);
+    const headers = ["ID", "Title", "Description", "Assignee", "Priority", "Status", "Work Type", "Website", "Due Date", "Progress", "Tags"];
+    const values = [
+      headers,
+      ...tasks.map((t) => [
+        t.id ?? "",
+        t.title ?? "",
+        t.description ?? "",
+        t.assignee ?? "",
+        t.priority ?? "",
+        t.status ?? "",
+        t.workType ?? "",
+        t.websiteUrl ?? "",
+        t.dueDate ?? "",
+        t.progress ?? 0,
+        t.tags ?? "",
+      ]),
+    ];
+
+    const res = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Sheet1!A1:K${values.length}?valueInputOption=RAW`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ values }),
+      },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Google Sheets API write failed");
+      throw new GoogleServiceError("Failed to write to Google Sheet.", 502);
+    }
+
+    const data = (await res.json()) as { updatedCells?: number };
+    return { updatedCells: data.updatedCells ?? 0, rowsWritten: values.length };
+  },
+
+  async createTaskSheet(
+    userId: string,
+    title: string,
+    options?: { sheetTabName?: string; locale?: string; timeZone?: string },
+  ) {
+    const accessToken = await getValidAccessToken(userId);
+    const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        properties: {
+          title,
+          locale: options?.locale ?? "en_US",
+          timeZone: options?.timeZone ?? "UTC",
+        },
+        sheets: [{ properties: { title: options?.sheetTabName ?? "Tasks" } }],
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Google Sheets create failed");
+      throw new GoogleServiceError("Failed to create Google Sheet.", 502);
+    }
+
+    const data = (await res.json()) as {
+      spreadsheetId: string;
+      spreadsheetUrl: string;
+    };
+
+    await googleRepository.createSheetRecord({
+      userId,
+      spreadsheetId: data.spreadsheetId,
+      title,
+      spreadsheetUrl: data.spreadsheetUrl,
+      sheetTabName: options?.sheetTabName ?? "Tasks",
+      locale: options?.locale ?? "en_US",
+      timeZone: options?.timeZone ?? "UTC",
+    });
+
+    return {
+      spreadsheetId: data.spreadsheetId,
+      spreadsheetUrl: data.spreadsheetUrl,
+    };
+  },
+
+  async deleteSheet(userId: string, spreadsheetId: string) {
+    const accessToken = await getValidAccessToken(userId);
+    try {
+      const res = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${spreadsheetId}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${accessToken}` },
+        },
+      );
+
+      if (!res.ok) {
+        const errText = await res.text();
+        logger.error({ errText }, "Google Drive delete (sheet) failed");
+      }
+    } catch (error) {
+      logger.error({ error }, "Google Drive delete (sheet) error, removing from DB only");
+    }
+
+    await googleRepository.deleteSheetRecord(userId, spreadsheetId);
+
+    return { success: true };
+  },
+};

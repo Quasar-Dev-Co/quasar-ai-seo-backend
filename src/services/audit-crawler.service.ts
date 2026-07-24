@@ -15,6 +15,12 @@ export interface CrawledPageData {
   internalLinksCount: number;
   externalLinksCount: number;
   indexable: boolean;
+  httpsEnabled: boolean;
+  loadTimeMs: number;
+  isMobileFriendly: boolean | null;
+  schemaTypes: string[];
+  robotsTxtContent: string | null;
+  aiCrawlerAccess: { crawler: string; owner: string; purpose: string; status: string }[];
 }
 
 function resolveUrl(href: string, baseUrl: string): string | null {
@@ -35,6 +41,96 @@ function isIndexable($: cheerio.CheerioAPI): boolean {
   return true;
 }
 
+function detectSchemaTypes($: cheerio.CheerioAPI): string[] {
+  const types = new Set<string>();
+  $('script[type="application/ld+json"]').each((_, el) => {
+    const raw = $(el).contents().text().trim();
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      const items = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of items) {
+        const t = item["@type"];
+        if (typeof t === "string") types.add(t);
+        else if (Array.isArray(t)) t.forEach((x) => types.add(String(x)));
+      }
+    } catch {
+      // invalid JSON-LD, skip
+    }
+  });
+  return [...types];
+}
+
+function checkMobileFriendly($: cheerio.CheerioAPI): boolean | null {
+  const viewport = $('meta[name="viewport"]').attr("content");
+  if (!viewport) return false;
+  return viewport.includes("width=device-width") || viewport.includes("width=device-width, initial-scale");
+}
+
+const AI_CRAWLERS = [
+  { crawler: "GPTBot", owner: "OpenAI", purpose: "ChatGPT" },
+  { crawler: "Google-Extended", owner: "Google", purpose: "Gemini" },
+  { crawler: "PerplexityBot", owner: "Perplexity", purpose: "Perplexity" },
+  { crawler: "ClaudeBot", owner: "Anthropic", purpose: "Claude" },
+  { crawler: "Amazonbot", owner: "Amazon", purpose: "Alexa/Rufus" },
+];
+
+function parseAiCrawlerAccess(robotsTxt: string | null): { crawler: string; owner: string; purpose: string; status: string }[] {
+  if (!robotsTxt) {
+    return AI_CRAWLERS.map((c) => ({ ...c, status: "Unknown" }));
+  }
+  const lines = robotsTxt.toLowerCase().split("\n");
+  return AI_CRAWLERS.map((c) => {
+    const crawlerLower = c.crawler.toLowerCase();
+    let isBlocked = false;
+    let foundRule = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (line.startsWith("user-agent:")) {
+        const agent = line.replace("user-agent:", "").trim();
+        if (agent === "*" || agent === crawlerLower) {
+          for (let j = i + 1; j < lines.length; j++) {
+            const nextLine = lines[j].trim();
+            if (nextLine.startsWith("user-agent:")) break;
+            if (nextLine.startsWith("disallow:")) {
+              const path = nextLine.replace("disallow:", "").trim();
+              if (path === "/" || path === "") {
+                isBlocked = path === "/" ? true : isBlocked;
+                foundRule = true;
+              }
+            }
+            if (nextLine.startsWith("allow:")) {
+              foundRule = true;
+            }
+          }
+        }
+      }
+    }
+    return { ...c, status: foundRule ? (isBlocked ? "Blocked" : "Allowed") : "Allowed" };
+  });
+}
+
+async function fetchRobotsTxt(targetUrl: string): Promise<string | null> {
+  try {
+    const urlObj = new URL(targetUrl);
+    const robotsUrl = `${urlObj.protocol}//${urlObj.host}/robots.txt`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(robotsUrl, {
+        signal: controller.signal,
+        headers: { "User-Agent": env.CRAWLER_USER_AGENT },
+      });
+      if (!response.ok) return null;
+      return await response.text();
+    } finally {
+      clearTimeout(timeout);
+    }
+  } catch {
+    return null;
+  }
+}
+
 export const auditCrawlerService = {
   describeStage() {
     return {
@@ -50,6 +146,7 @@ export const auditCrawlerService = {
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), env.CRAWLER_TIMEOUT_MS);
+    const crawlStart = Date.now();
 
     try {
       const response = await fetch(targetUrl, {
@@ -61,6 +158,7 @@ export const auditCrawlerService = {
         },
       });
 
+      const loadTimeMs = Date.now() - crawlStart;
       const finalUrl = response.url || targetUrl;
       const html = await response.text();
       const $ = cheerio.load(html);
@@ -68,6 +166,7 @@ export const auditCrawlerService = {
       const baseUrl = finalUrl;
       const baseUrlObj = new URL(baseUrl);
       const baseHost = baseUrlObj.hostname.replace(/^www\./, "");
+      const httpsEnabled = baseUrlObj.protocol === "https:";
 
       const title = $("title").first().text().trim() || null;
       const metaDescription = $('meta[name="description"]').attr("content")?.trim() || null;
@@ -108,6 +207,11 @@ export const auditCrawlerService = {
       });
 
       const indexable = isIndexable($);
+      const isMobileFriendly = checkMobileFriendly($);
+      const schemaTypes = detectSchemaTypes($);
+
+      const robotsTxtContent = await fetchRobotsTxt(targetUrl);
+      const aiCrawlerAccess = parseAiCrawlerAccess(robotsTxtContent);
 
       const result: CrawledPageData = {
         url: finalUrl,
@@ -121,10 +225,16 @@ export const auditCrawlerService = {
         internalLinksCount,
         externalLinksCount,
         indexable,
+        httpsEnabled,
+        loadTimeMs,
+        isMobileFriendly,
+        schemaTypes,
+        robotsTxtContent,
+        aiCrawlerAccess,
       };
 
       logger.info(
-        { url: finalUrl, statusCode: response.status, title, wordCount, internalLinksCount, externalLinksCount, indexable },
+        { url: finalUrl, statusCode: response.status, title, wordCount, internalLinksCount, externalLinksCount, indexable, loadTimeMs, httpsEnabled, schemaTypes },
         "Homepage crawl completed",
       );
 

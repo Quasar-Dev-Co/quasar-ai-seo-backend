@@ -25,6 +25,9 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(16).default("dev-secret-change-in-production"),
   JWT_EXPIRES_IN: z.string().default("7d"),
   BCRYPT_ROUNDS: z.coerce.number().int().positive().default(12),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  GOOGLE_REDIRECT_URI: z.string().url().default("http://localhost:8080/api/google/callback"),
 });
 
 export const env = envSchema.parse(process.env);

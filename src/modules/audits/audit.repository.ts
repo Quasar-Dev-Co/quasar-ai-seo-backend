@@ -51,6 +51,12 @@ function mapCrawledPage(page: AuditJobWithRelations["crawledPages"][number]): Cr
     internalLinksCount: page.internalLinksCount,
     externalLinksCount: page.externalLinksCount,
     indexable: page.indexable,
+    httpsEnabled: page.httpsEnabled,
+    loadTimeMs: page.loadTimeMs,
+    isMobileFriendly: page.isMobileFriendly,
+    schemaTypes: (page.schemaTypes as string[] | null) ?? [],
+    robotsTxtContent: page.robotsTxtContent,
+    aiCrawlerAccess: (page.aiCrawlerAccess as { crawler: string; owner: string; purpose: string; status: string }[] | null) ?? [],
     createdAt: page.createdAt.toISOString(),
     updatedAt: page.updatedAt.toISOString(),
   };
@@ -199,6 +205,12 @@ export const auditRepository = {
     return records.map(mapAuditJob);
   },
 
+  async delete(id: string): Promise<void> {
+    await prisma.auditJob.delete({
+      where: { id },
+    });
+  },
+
   async updateStatus(id: string, status: AuditJobRecord["status"]): Promise<void> {
     const data: Prisma.AuditJobUpdateInput = { status };
 
@@ -227,12 +239,34 @@ export const auditRepository = {
       internalLinksCount: number;
       externalLinksCount: number;
       indexable: boolean;
+      httpsEnabled: boolean;
+      loadTimeMs: number;
+      isMobileFriendly: boolean | null;
+      schemaTypes: string[];
+      robotsTxtContent: string | null;
+      aiCrawlerAccess: { crawler: string; owner: string; purpose: string; status: string }[];
     },
   ): Promise<CrawledPageRecord> {
     const page = await prisma.crawledPage.create({
       data: {
         auditJobId,
-        ...data,
+        url: data.url,
+        statusCode: data.statusCode,
+        title: data.title,
+        metaDescription: data.metaDescription,
+        h1: data.h1,
+        canonicalUrl: data.canonicalUrl,
+        htmlLang: data.htmlLang,
+        wordCount: data.wordCount,
+        internalLinksCount: data.internalLinksCount,
+        externalLinksCount: data.externalLinksCount,
+        indexable: data.indexable,
+        httpsEnabled: data.httpsEnabled,
+        loadTimeMs: data.loadTimeMs,
+        isMobileFriendly: data.isMobileFriendly,
+        schemaTypes: data.schemaTypes as Prisma.InputJsonValue,
+        robotsTxtContent: data.robotsTxtContent,
+        aiCrawlerAccess: data.aiCrawlerAccess as Prisma.InputJsonValue,
       },
     });
 

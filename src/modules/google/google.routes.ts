@@ -1,0 +1,38 @@
+import { Router } from "express";
+
+import {
+  connectController,
+  callbackController,
+  statusController,
+  disconnectController,
+  searchConsoleSitesController,
+  searchConsoleAnalyticsController,
+  analyticsPropertiesController,
+  analyticsDataController,
+  sheetsListController,
+  sheetsReadController,
+  sheetsWriteTasksController,
+  sheetsCreateController,
+  sheetsDeleteController,
+  sheetsWriteTemplateController,
+  sheetsImportTasksController,
+} from "./google.controller.js";
+import { requireAuth } from "../auth/auth.middleware.js";
+
+export const googleRouter = Router();
+
+googleRouter.get("/connect", requireAuth, connectController);
+googleRouter.get("/callback", callbackController);
+googleRouter.get("/status", requireAuth, statusController);
+googleRouter.post("/disconnect", requireAuth, disconnectController);
+googleRouter.get("/search-console/sites", requireAuth, searchConsoleSitesController);
+googleRouter.get("/search-console/analytics", requireAuth, searchConsoleAnalyticsController);
+googleRouter.get("/analytics/properties", requireAuth, analyticsPropertiesController);
+googleRouter.get("/analytics/data", requireAuth, analyticsDataController);
+googleRouter.get("/sheets", requireAuth, sheetsListController);
+googleRouter.get("/sheets/read", requireAuth, sheetsReadController);
+googleRouter.post("/sheets/write-tasks", requireAuth, sheetsWriteTasksController);
+googleRouter.post("/sheets/create", requireAuth, sheetsCreateController);
+googleRouter.post("/sheets/delete", requireAuth, sheetsDeleteController);
+googleRouter.post("/sheets/write-template", requireAuth, sheetsWriteTemplateController);
+googleRouter.post("/sheets/import-tasks", requireAuth, sheetsImportTasksController);

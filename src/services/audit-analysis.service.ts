@@ -70,6 +70,29 @@ function scoreTechnical(crawl: CrawledPageRecord): { score: number; issues: Anal
     issues.push({ severity: "warning", category: "technical", message: `Only ${crawl.internalLinksCount} internal links — low internal linking` });
   }
 
+  if (!crawl.httpsEnabled) {
+    score -= 15;
+    issues.push({ severity: "critical", category: "technical", message: "Site is not served over HTTPS" });
+  }
+
+  if (crawl.loadTimeMs > 4000) {
+    score -= 10;
+    issues.push({ severity: "warning", category: "technical", message: `Page load time is ${(crawl.loadTimeMs / 1000).toFixed(2)}s — above 4s threshold` });
+  } else if (crawl.loadTimeMs > 2000) {
+    score -= 5;
+    issues.push({ severity: "info", category: "technical", message: `Page load time is ${(crawl.loadTimeMs / 1000).toFixed(2)}s — could be improved` });
+  }
+
+  if (crawl.isMobileFriendly === false) {
+    score -= 10;
+    issues.push({ severity: "warning", category: "technical", message: "Missing mobile-friendly viewport meta tag" });
+  }
+
+  if (crawl.schemaTypes.length === 0) {
+    score -= 5;
+    issues.push({ severity: "info", category: "technical", message: "No structured data (schema.org) detected" });
+  }
+
   return { score: Math.max(0, score), issues };
 }
 
