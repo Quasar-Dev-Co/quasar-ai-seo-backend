@@ -9,6 +9,7 @@ import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
 import { auditRouter } from "./modules/audits/audit.routes.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
+import { agentRouter } from "./modules/agent/agent.routes.js";
 import { googleRouter } from "./modules/google/google.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
 import { securityRouter } from "./modules/security/security.routes.js";
@@ -17,13 +18,26 @@ import { taskRouter } from "./modules/tasks/task.routes.js";
 const require = createRequire(import.meta.url);
 const pinoHttp = require("pino-http") as typeof import("pino-http").default;
 
+const allowedOrigins = [
+  env.FRONTEND_URL,
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  "https://seo.teamcmp.cloud",
+].filter(Boolean);
+
 export function createApp() {
   const app = express();
 
   app.use(helmet());
   app.use(
     cors({
-      origin: env.FRONTEND_URL,
+      origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+        if (!origin || allowedOrigins.includes(origin)) {
+          callback(null, true);
+        } else {
+          callback(new Error("Not allowed by CORS"));
+        }
+      },
       credentials: true,
     }),
   );
@@ -42,6 +56,7 @@ export function createApp() {
         health: "/health",
         auth: "/api/auth",
         audits: "/api/audits",
+        agent: "/api/agent",
       },
     });
   });
@@ -49,6 +64,7 @@ export function createApp() {
   app.use("/health", healthRouter);
   app.use("/api/auth", authRouter);
   app.use("/api/audits", auditRouter);
+  app.use("/api/agent", agentRouter);
   app.use("/api/google", googleRouter);
   app.use("/api/security", securityRouter);
   app.use("/api/tasks", taskRouter);

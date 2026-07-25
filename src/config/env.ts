@@ -28,6 +28,13 @@ const envSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   GOOGLE_REDIRECT_URI: z.string().url().default("http://localhost:8080/api/google/callback"),
+  WINDSURF_API_URL: z.string().url().default("http://localhost:3003"),
+  WINDSURF_API_KEY: z.string().optional(),
+  WINDSURF_DEFAULT_MODEL: z.string().default("glm-5.2"),
+  WINDSURF_TIMEOUT_MS: z.coerce.number().int().positive().default(900000),
+  WINDSURF_MAX_ITERATIONS: z.coerce.number().int().positive().default(50),
+  WINDSURF_MAX_TOKENS: z.coerce.number().int().positive().default(16384),
+  STORAGE_DIR: z.string().default("./storage"),
 });
 
 export const env = envSchema.parse(process.env);
