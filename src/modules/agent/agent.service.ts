@@ -259,7 +259,7 @@ export const agentService = {
         }
       }
 
-      const systemPrompt = `You are Quasar AI, an intelligent SEO and business assistant. You have access to tools to read files, write files, run commands, create documents (PDF/DOCX/XLSX), and generate images. Execute tasks fully — don't just describe what you would do.${skillContent ? `\n\n## Skill Context:\n${skillContent}` : ""}`;
+      const systemPrompt = `You are Quasar AI, an intelligent SEO and business assistant. You have access to tools to read files, write files, run commands, create documents (PDF/DOCX/XLSX), and generate images. Execute tasks fully — don't just describe what you would do.\n\n## IMPORTANT — How to call tools:\nYou MUST call tools using the standard tool_calls format. Do NOT write tool calls as text/JSON in your response. The system will automatically execute any tool_calls you make and return results.\n\nAvailable tools: run_command, read_file, write_file, list_directory, create_document, create_spreadsheet, deliver_file, http_request.${skillContent ? `\n\n## Skill Context:\n${skillContent}` : ""}`;
 
       const messages: Array<{ role: string; content: string }> = [
         { role: "system", content: systemPrompt },
@@ -285,7 +285,20 @@ export const agentService = {
           ...(assistantMsg.tool_calls ? { tool_calls: assistantMsg.tool_calls } : {}),
         } as Record<string, unknown> as { role: string; content: string });
 
-        const toolCalls = assistantMsg.tool_calls;
+        let toolCalls = assistantMsg.tool_calls;
+
+        // Fallback: some models (e.g. glm-5.2) output tool calls as text instead of using the tool_calls field
+        if ((!toolCalls || toolCalls.length === 0) && assistantMsg.content) {
+          const parsed = this.parseTextToolCalls(assistantMsg.content);
+          if (parsed.length > 0) {
+            toolCalls = parsed.map((p, i) => ({
+              id: `text_tc_${iteration}_${i}`,
+              type: "function",
+              function: { name: p.name, arguments: JSON.stringify(p.args) },
+            }));
+          }
+        }
+
         if (toolCalls && toolCalls.length > 0) {
           for (const tc of toolCalls) {
             let args: Record<string, unknown>;
@@ -376,6 +389,48 @@ export const agentService = {
       }
       throw error;
     }
+  },
+
+  parseTextToolCalls(content: string): Array<{ name: string; args: Record<string, unknown> }> {
+    const results: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const toolNames = ["run_command", "read_file", "write_file", "list_directory", "create_document", "create_spreadsheet", "deliver_file", "http_request"];
+
+    // Pattern 1: {"function_call": {"name": "...", "arguments": {...}}}
+    const pattern1 = /"function_call"\s*:\s*\{[^}]*"name"\s*:\s*"(\w+)"[^}]*"arguments"\s*:\s*(\{[^}]*\})/g;
+    let match: RegExpExecArray | null;
+    while ((match = pattern1.exec(content)) !== null) {
+      const name = match[1];
+      if (toolNames.includes(name)) {
+        try { results.push({ name, args: JSON.parse(match[2]) }); } catch {}
+      }
+    }
+
+    // Pattern 2: {"name": "write_file", "arguments": {"path": "...", "content": "..."}}
+    const pattern2 = /"name"\s*:\s*"(run_command|read_file|write_file|list_directory|create_document|create_spreadsheet|deliver_file|http_request)"\s*,\s*"arguments"\s*:\s*(\{[\s\S]*?\})\s*\}/g;
+    while ((match = pattern2.exec(content)) !== null) {
+      try { results.push({ name: match[1], args: JSON.parse(match[2]) }); } catch {}
+    }
+
+    // Pattern 3: ```json blocks containing tool calls
+    const pattern3 = /```(?:json)?\s*(\{[\s\S]*?\})\s*```/g;
+    while ((match = pattern3.exec(content)) !== null) {
+      try {
+        const parsed = JSON.parse(match[1]);
+        if (parsed.function_call?.name && toolNames.includes(parsed.function_call.name)) {
+          results.push({ name: parsed.function_call.name, args: parsed.function_call.arguments || {} });
+        } else if (parsed.name && toolNames.includes(parsed.name)) {
+          results.push({ name: parsed.name, args: parsed.arguments || {} });
+        }
+      } catch {}
+    }
+
+    // Pattern 4: Bare function call like: write_file({"path": "...", "content": "..."})
+    const pattern4 = /\b(run_command|read_file|write_file|list_directory|create_document|create_spreadsheet|deliver_file|http_request)\s*\(\s*(\{[\s\S]*?\})\s*\)/g;
+    while ((match = pattern4.exec(content)) !== null) {
+      try { results.push({ name: match[1], args: JSON.parse(match[2]) }); } catch {}
+    }
+
+    return results;
   },
 
   getBuiltInTools(jobId: string): Array<Record<string, unknown>> {
