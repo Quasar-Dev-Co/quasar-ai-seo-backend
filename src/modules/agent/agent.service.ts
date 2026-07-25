@@ -259,7 +259,30 @@ export const agentService = {
         }
       }
 
-      const systemPrompt = `You are Quasar AI, an intelligent SEO and business assistant. You have access to tools to read files, write files, run commands, create documents (PDF/DOCX/XLSX), and generate images. Execute tasks fully — don't just describe what you would do.\n\n## IMPORTANT — How to call tools:\nYou MUST call tools using the standard tool_calls format. Do NOT write tool calls as text/JSON in your response. The system will automatically execute any tool_calls you make and return results.\n\nAvailable tools: run_command, read_file, write_file, list_directory, create_document, create_spreadsheet, deliver_file, http_request.${skillContent ? `\n\n## Skill Context:\n${skillContent}` : ""}`;
+      const systemPrompt = `You are Quasar AI, an intelligent SEO and business assistant. You have access to tools to read files, write files, run commands, create documents (PDF/DOCX/XLSX), and generate images.
+
+## CRITICAL RULES — READ CAREFULLY:
+1. You MUST call tools using the tool_calls format. Do NOT write tool calls as text/JSON in your response.
+2. When asked to generate a report, PDF, or document, you MUST use the create_document tool with format="pdf". NEVER output HTML directly in your response text.
+3. The create_document tool accepts an "html" parameter with your HTML content and a "filename" parameter. It will generate a real PDF file on the server that the user can download.
+4. Do NOT write raw HTML, DOCTYPE, or function_call JSON in your response content. Always use the create_document tool instead.
+5. Execute tasks fully — don't just describe what you would do. Call the tools directly.
+
+## Available tools:
+- create_document: Create a PDF or DOCX. Parameters: html (HTML content with styling), filename (name without extension), format ("pdf" or "docx"). USE THIS for all reports.
+- create_spreadsheet: Create XLSX/CSV. Parameters: data (2D array), filename, format.
+- http_request: Fetch a URL. Parameters: url, method, headers, body.
+- run_command: Execute shell command. Parameters: command, timeout.
+- read_file: Read file contents. Parameters: path.
+- write_file: Write file. Parameters: path, content.
+- list_directory: List directory. Parameters: path.
+- deliver_file: Deliver existing file. Parameters: path, display_name.
+
+## Workflow for SEO audit reports:
+1. Use http_request to fetch the website
+2. Analyze the content
+3. Call create_document with format="pdf", filename="seo_audit_report", and html containing your full report with sections, tables, and styling
+4. The system will generate the PDF and make it available for download${skillContent ? `\n\n## Skill Context:\n${skillContent}` : ""}`;
 
       const messages: Array<{ role: string; content: string }> = [
         { role: "system", content: systemPrompt },
@@ -395,25 +418,55 @@ export const agentService = {
     const results: Array<{ name: string; args: Record<string, unknown> }> = [];
     const toolNames = ["run_command", "read_file", "write_file", "list_directory", "create_document", "create_spreadsheet", "deliver_file", "http_request"];
 
-    // Pattern 1: {"function_call": {"name": "...", "arguments": {...}}}
-    const pattern1 = /"function_call"\s*:\s*\{[^}]*"name"\s*:\s*"(\w+)"[^}]*"arguments"\s*:\s*(\{[^}]*\})/g;
-    let match: RegExpExecArray | null;
-    while ((match = pattern1.exec(content)) !== null) {
-      const name = match[1];
-      if (toolNames.includes(name)) {
-        try { results.push({ name, args: JSON.parse(match[2]) }); } catch {}
+    // Strategy 1: Try to parse the entire content as JSON (model outputs pure JSON)
+    try {
+      const parsed = JSON.parse(content);
+      if (parsed.function_call?.name && toolNames.includes(parsed.function_call.name)) {
+        results.push({ name: parsed.function_call.name, args: parsed.function_call.arguments || {} });
+        return results;
       }
+      if (parsed.name && toolNames.includes(parsed.name)) {
+        results.push({ name: parsed.name, args: parsed.arguments || {} });
+        return results;
+      }
+    } catch {}
+
+    // Strategy 2: Find all JSON objects in the content and try to parse them
+    // Look for patterns like {"function_call": {...}} or {"name": "...", "arguments": {...}}
+    let searchStr = content;
+    while (true) {
+      const objStart = searchStr.indexOf("{");
+      if (objStart === -1) break;
+
+      // Try to extract a balanced JSON object starting at objStart
+      const extracted = this.extractBalancedJson(searchStr, objStart);
+      if (!extracted) {
+        searchStr = searchStr.slice(objStart + 1);
+        continue;
+      }
+
+      try {
+        const parsed = JSON.parse(extracted.json);
+        if (parsed.function_call?.name && toolNames.includes(parsed.function_call.name)) {
+          results.push({ name: parsed.function_call.name, args: parsed.function_call.arguments || {} });
+        } else if (parsed.name && toolNames.includes(parsed.name)) {
+          results.push({ name: parsed.name, args: parsed.arguments || {} });
+        } else if (parsed.tool_calls && Array.isArray(parsed.tool_calls)) {
+          for (const tc of parsed.tool_calls) {
+            if (tc.function?.name && toolNames.includes(tc.function.name)) {
+              results.push({ name: tc.function.name, args: typeof tc.function.arguments === "string" ? JSON.parse(tc.function.arguments) : tc.function.arguments || {} });
+            }
+          }
+        }
+      } catch {}
+
+      searchStr = searchStr.slice(extracted.endIndex + 1);
     }
 
-    // Pattern 2: {"name": "write_file", "arguments": {"path": "...", "content": "..."}}
-    const pattern2 = /"name"\s*:\s*"(run_command|read_file|write_file|list_directory|create_document|create_spreadsheet|deliver_file|http_request)"\s*,\s*"arguments"\s*:\s*(\{[\s\S]*?\})\s*\}/g;
-    while ((match = pattern2.exec(content)) !== null) {
-      try { results.push({ name: match[1], args: JSON.parse(match[2]) }); } catch {}
-    }
-
-    // Pattern 3: ```json blocks containing tool calls
-    const pattern3 = /```(?:json)?\s*(\{[\s\S]*?\})\s*```/g;
-    while ((match = pattern3.exec(content)) !== null) {
+    // Strategy 3: ```json blocks
+    const codeBlockPattern = /```(?:json)?\s*([\s\S]*?)\s*```/g;
+    let match: RegExpExecArray | null;
+    while ((match = codeBlockPattern.exec(content)) !== null) {
       try {
         const parsed = JSON.parse(match[1]);
         if (parsed.function_call?.name && toolNames.includes(parsed.function_call.name)) {
@@ -424,13 +477,46 @@ export const agentService = {
       } catch {}
     }
 
-    // Pattern 4: Bare function call like: write_file({"path": "...", "content": "..."})
-    const pattern4 = /\b(run_command|read_file|write_file|list_directory|create_document|create_spreadsheet|deliver_file|http_request)\s*\(\s*(\{[\s\S]*?\})\s*\)/g;
-    while ((match = pattern4.exec(content)) !== null) {
-      try { results.push({ name: match[1], args: JSON.parse(match[2]) }); } catch {}
+    // Strategy 4: Bare function call like: create_document({"html": "..."})
+    for (const tn of toolNames) {
+      const barePattern = new RegExp(`\\b${tn}\\s*\\(`, "g");
+      let bareMatch: RegExpExecArray | null;
+      while ((bareMatch = barePattern.exec(content)) !== null) {
+        const braceStart = content.indexOf("{", bareMatch.index);
+        if (braceStart === -1) continue;
+        const extracted = this.extractBalancedJson(content, braceStart);
+        if (extracted) {
+          try {
+            const args = JSON.parse(extracted.json);
+            results.push({ name: tn, args });
+          } catch {}
+        }
+      }
     }
 
     return results;
+  },
+
+  extractBalancedJson(str: string, startIndex: number): { json: string; endIndex: number } | null {
+    if (str[startIndex] !== "{") return null;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = startIndex; i < str.length; i++) {
+      const ch = str[i];
+      if (escaped) { escaped = false; continue; }
+      if (ch === "\\" && inString) { escaped = true; continue; }
+      if (ch === '"') { inString = !inString; continue; }
+      if (inString) continue;
+      if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          return { json: str.slice(startIndex, i + 1), endIndex: i };
+        }
+      }
+    }
+    return null;
   },
 
   getBuiltInTools(jobId: string): Array<Record<string, unknown>> {
