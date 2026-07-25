@@ -247,11 +247,14 @@ export const agentService = {
         if (skill) {
           const mainFilePath = path.join(skill.filePath, skill.mainFile);
           if (fs.existsSync(mainFilePath)) {
-            skillContent = fs.readFileSync(mainFilePath, "utf8");
+            const rawContent = fs.readFileSync(mainFilePath, "utf8");
+            skillContent = rawContent.length > 8000
+              ? rawContent.slice(0, 8000) + "\n\n... (truncated, use read_file tool to read full content)"
+              : rawContent;
           }
           const allFiles = listSkillFiles(skill.filePath);
           if (allFiles.length > 1) {
-            skillContent += `\n\n## Files in this skill:\n${allFiles.map((f) => `- ${f}`).join("\n")}`;
+            skillContent += `\n\n## Files in this skill (use read_file tool to access):\n${allFiles.map((f) => `- ${f}`).join("\n")}`;
           }
         }
       }
