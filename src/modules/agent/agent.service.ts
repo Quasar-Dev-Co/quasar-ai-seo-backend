@@ -157,8 +157,6 @@ export const agentService = {
         throw new Error(`No markdown file found in ZIP. Found ${allFiles.length} files: ${allFiles.slice(0, 5).join(", ")}. Include at least one .md file (SKILL.md, README.md, etc.)`);
       }
 
-      fs.unlinkSync(tmpZip);
-
       const allFiles = listSkillFiles(skillDir);
       const content = fs.readFileSync(mainFile, "utf8");
       const nameMatch = content.match(/^name:\s*(.+)$/m);
@@ -166,6 +164,8 @@ export const agentService = {
       const skillName = nameMatch ? nameMatch[1].trim() : safeName;
       const description = descMatch ? descMatch[1].trim() : "";
       const stat = fs.statSync(tmpZip);
+
+      fs.unlinkSync(tmpZip);
 
       const skill = await prisma.skill.create({
         data: {
