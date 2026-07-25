@@ -215,7 +215,7 @@ export const agentService = {
     return skill;
   },
 
-  async createAgentJob(userId: string, prompt: string, skillId?: string) {
+  async createAgentJob(userId: string, prompt: string, skillId?: string, model?: string) {
     const job = await prisma.agentJob.create({
       data: {
         userId,
@@ -225,14 +225,14 @@ export const agentService = {
       },
     });
 
-    this.runAgentLoop(job.id, userId, prompt, skillId).catch((error) => {
+    this.runAgentLoop(job.id, userId, prompt, skillId, model).catch((error) => {
       logger.error({ error }, `Agent job ${job.id} failed`);
     });
 
     return job;
   },
 
-  async runAgentLoop(jobId: string, userId: string, prompt: string, skillId?: string) {
+  async runAgentLoop(jobId: string, userId: string, prompt: string, skillId?: string, model?: string) {
     await prisma.agentJob.update({
       where: { id: jobId },
       data: { status: "running", startedAt: new Date() },
@@ -272,7 +272,7 @@ export const agentService = {
       const maxIterations = env.WINDSURF_MAX_ITERATIONS;
 
       for (let iteration = 0; iteration < maxIterations; iteration++) {
-        const aiResponse = await this.callWindsurfAPI(messages, tools);
+        const aiResponse = await this.callWindsurfAPI(messages, tools, model);
 
         const assistantMsg = aiResponse.choices?.[0]?.message;
         if (!assistantMsg) {
@@ -333,10 +333,10 @@ export const agentService = {
     }
   },
 
-  async callWindsurfAPI(messages: Array<Record<string, unknown>>, tools: Array<Record<string, unknown>>): Promise<WindsurfApiResponse> {
+  async callWindsurfAPI(messages: Array<Record<string, unknown>>, tools: Array<Record<string, unknown>>, model?: string): Promise<WindsurfApiResponse> {
     const url = `${env.WINDSURF_API_URL}/v1/chat/completions`;
     const body: Record<string, unknown> = {
-      model: env.WINDSURF_DEFAULT_MODEL,
+      model: model || env.WINDSURF_DEFAULT_MODEL,
       messages,
       max_tokens: env.WINDSURF_MAX_TOKENS,
       stream: false,
@@ -710,5 +710,19 @@ export const agentService = {
     });
     if (!file || file.agentJob.userId !== userId) return null;
     return file;
+  },
+
+  async listModels(): Promise<Array<{ id: string; label?: string }>> {
+    const url = `${env.WINDSURF_API_URL}/v1/models`;
+    const headers: Record<string, string> = {};
+    if (env.WINDSURF_API_KEY) {
+      headers.Authorization = `Bearer ${env.WINDSURF_API_KEY}`;
+    }
+    const resp = await fetch(url, { headers });
+    if (!resp.ok) {
+      throw new Error(`WindsurfAPI ${resp.status}: ${await resp.text()}`);
+    }
+    const data = await resp.json() as { data: Array<{ id: string; _label?: string }> };
+    return data.data.map((m) => ({ id: m.id, label: m._label }));
   },
 };

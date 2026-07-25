@@ -4,6 +4,15 @@ import { agentService } from "./agent.service.js";
 import { createAgentJobSchema, uploadSkillSchema } from "./agent.schema.js";
 import fs from "node:fs";
 
+export async function listModelsController(_request: Request, response: Response) {
+  try {
+    const models = await agentService.listModels();
+    response.json({ models });
+  } catch (error) {
+    response.status(500).json({ message: "Failed to fetch models", error: (error as Error).message });
+  }
+}
+
 export async function uploadSkillController(request: Request, response: Response) {
   const userId = request.user?.sub;
   if (!userId) {
@@ -54,7 +63,7 @@ export async function createAgentJobController(request: Request, response: Respo
   }
 
   const payload = createAgentJobSchema.parse(request.body);
-  const job = await agentService.createAgentJob(userId, payload.prompt, payload.skillId);
+  const job = await agentService.createAgentJob(userId, payload.prompt, payload.skillId, payload.model);
 
   response.status(202).json({ job });
 }

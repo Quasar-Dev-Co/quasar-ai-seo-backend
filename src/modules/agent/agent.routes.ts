@@ -7,6 +7,7 @@ import {
   downloadFileController,
   getAgentJobController,
   listAgentJobsController,
+  listModelsController,
   listSkillsController,
   uploadSkillController,
 } from "./agent.controller.js";
@@ -15,6 +16,7 @@ export const agentRouter = Router();
 
 agentRouter.use(requireAuth);
 
+agentRouter.get("/models", listModelsController);
 agentRouter.get("/skills", listSkillsController);
 agentRouter.post("/skills/upload", uploadSkillController);
 agentRouter.delete("/skills/:id", deleteSkillController);
