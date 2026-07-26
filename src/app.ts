@@ -24,6 +24,7 @@ const allowedOrigins = [
   "http://127.0.0.1:3000",
   "https://seo.teamcmp.cloud",
   "https://seo.quasarasoft.com",
+  "https://api.seo.quasarasoft.com",
 ].filter(Boolean);
 
 export function createApp() {
