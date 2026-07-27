@@ -82,7 +82,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             { role: "system", content: systemPrompt },
             { role: "user", content: userPrompt },
           ],
-          max_tokens: Math.min(targetWordCount * 3, 16000),
+          max_completion_tokens: Math.min(targetWordCount * 3, 16000),
           temperature: 0.7,
           response_format: { type: "json_object" },
         }),
