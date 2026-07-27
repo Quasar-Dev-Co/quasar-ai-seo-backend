@@ -206,133 +206,59 @@ export const wordpressService = {
       throw new WordPressServiceError("WordPress site not found.", 404);
     }
 
-    if (!site.connected || !site.appPassword) {
+    if (!site.connected) {
       throw new WordPressServiceError("WordPress site is not connected.", 400);
     }
 
-    // Create the post via WordPress REST API
-    const authHeader =
-      "Basic " + Buffer.from(`${site.wpUsername}:${site.appPassword}`).toString("base64");
-
-    const wpPostData: Record<string, unknown> = {
-      title: postData.title,
-      content: postData.content,
-      status: postData.status ?? "draft",
+    // Use the plugin's custom REST endpoint with token auth (no Application Passwords needed)
+    const pluginHeaders = {
+      "X-Quasar-Token": site.token,
+      "Content-Type": "application/json",
     };
 
-    if (postData.excerpt) wpPostData.excerpt = postData.excerpt;
-    if (postData.scheduledDate && postData.status === "future") {
-      wpPostData.date = postData.scheduledDate;
-    }
+    const wpPostData = {
+      title: postData.title,
+      content: postData.content,
+      excerpt: postData.excerpt ?? "",
+      status: postData.status ?? "draft",
+      categories: postData.categories ?? [],
+      tags: postData.tags ?? [],
+      featured_image: postData.featuredImage ?? "",
+      scheduled_date: postData.scheduledDate ?? "",
+    };
 
-    const wpRes = await fetch(`${site.siteUrl}/wp-json/wp/v2/posts`, {
+    const wpRes = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts`, {
       method: "POST",
-      headers: {
-        Authorization: authHeader,
-        "Content-Type": "application/json",
-      },
+      headers: pluginHeaders,
       body: JSON.stringify(wpPostData),
     });
 
     if (!wpRes.ok) {
       const errText = await wpRes.text();
-      logger.error({ errText }, "WordPress REST API post creation failed");
+      logger.error({ errText }, "WordPress plugin post creation failed");
       throw new WordPressServiceError("Failed to publish post to WordPress.", 502);
     }
 
     const wpPost = (await wpRes.json()) as {
-      id: number;
-      link: string;
-      status: string;
+      success: boolean;
+      post_id: number;
+      post: {
+        id: number;
+        title: string;
+        status: string;
+        date: string;
+        permalink: string;
+      };
     };
 
-    // Set categories if provided
-    if (postData.categories && postData.categories.length > 0) {
-      const catIds: number[] = [];
-      for (const catName of postData.categories) {
-        // Try to find or create the category
-        const catRes = await fetch(`${site.siteUrl}/wp-json/wp/v2/categories?search=${encodeURIComponent(catName)}`, {
-          headers: { Authorization: authHeader },
-        });
-        if (catRes.ok) {
-          const cats = (await catRes.json()) as Array<{ id: number; name: string }>;
-          const existing = cats.find((c) => c.name.toLowerCase() === catName.toLowerCase());
-          if (existing) {
-            catIds.push(existing.id);
-          } else {
-            // Create the category
-            const createCatRes = await fetch(`${site.siteUrl}/wp-json/wp/v2/categories`, {
-              method: "POST",
-              headers: {
-                Authorization: authHeader,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({ name: catName }),
-            });
-            if (createCatRes.ok) {
-              const newCat = (await createCatRes.json()) as { id: number };
-              catIds.push(newCat.id);
-            }
-          }
-        }
-      }
-      if (catIds.length > 0) {
-        await fetch(`${site.siteUrl}/wp-json/wp/v2/posts/${wpPost.id}`, {
-          method: "POST",
-          headers: {
-            Authorization: authHeader,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ categories: catIds }),
-        });
-      }
-    }
-
-    // Set tags if provided
-    if (postData.tags && postData.tags.length > 0) {
-      await fetch(`${site.siteUrl}/wp-json/wp/v2/posts/${wpPost.id}`, {
-        method: "POST",
-        headers: {
-          Authorization: authHeader,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ tags: postData.tags }),
-      });
-    }
-
-    // Handle featured image
-    if (postData.featuredImage) {
-      // Upload media
-      const mediaRes = await fetch(`${site.siteUrl}/wp-json/wp/v2/media`, {
-        method: "POST",
-        headers: {
-          Authorization: authHeader,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          source_url: postData.featuredImage,
-        }),
-      });
-
-      if (mediaRes.ok) {
-        const media = (await mediaRes.json()) as { id: number };
-        // Set as featured image
-        await fetch(`${site.siteUrl}/wp-json/wp/v2/posts/${wpPost.id}`, {
-          method: "POST",
-          headers: {
-            Authorization: authHeader,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ featured_media: media.id }),
-        });
-      }
-    }
+    const postId = wpPost.post_id;
+    const permalink = wpPost.post.permalink;
 
     // Store the post in our database
     const dbPost = await prisma.wordPressPost.create({
       data: {
         siteId: site.id,
-        wpPostId: wpPost.id,
+        wpPostId: postId,
         title: postData.title,
         content: postData.content,
         excerpt: postData.excerpt ?? "",
@@ -341,16 +267,16 @@ export const wordpressService = {
         tags: postData.tags ?? [],
         featuredImage: postData.featuredImage ?? null,
         scheduledDate: postData.scheduledDate ?? null,
-        permalink: wpPost.link,
+        permalink: permalink,
       },
     });
 
     return {
       id: dbPost.id,
-      wpPostId: wpPost.id,
+      wpPostId: postId,
       title: dbPost.title,
       status: dbPost.status,
-      permalink: wpPost.link,
+      permalink: permalink,
     };
   },
 
@@ -386,18 +312,15 @@ export const wordpressService = {
       throw new WordPressServiceError("WordPress site not found.", 404);
     }
 
-    if (!site.connected || !site.appPassword) {
+    if (!site.connected) {
       throw new WordPressServiceError("WordPress site is not connected.", 400);
     }
 
-    const authHeader =
-      "Basic " + Buffer.from(`${site.wpUsername}:${site.appPassword}`).toString("base64");
-
-    // Fetch posts from WordPress
+    // Use plugin's custom endpoint with token auth
     const wpRes = await fetch(
-      `${site.siteUrl}/wp-json/wp/v2/posts?per_page=50&_embed=wp:featuredmedia,author`,
+      `${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts?per_page=50`,
       {
-        headers: { Authorization: authHeader },
+        headers: { "X-Quasar-Token": site.token },
       },
     );
 
@@ -405,14 +328,16 @@ export const wordpressService = {
       throw new WordPressServiceError("Failed to fetch posts from WordPress.", 502);
     }
 
-    const wpPosts = (await wpRes.json()) as Array<{
-      id: number;
-      title: { rendered: string };
-      status: string;
-      date: string;
-      link: string;
-      excerpt: { rendered: string };
-    }>;
+    const wpData = (await wpRes.json()) as {
+      posts: Array<{
+        id: number;
+        title: string;
+        status: string;
+        date: string;
+        permalink: string;
+        excerpt: string;
+      }>;
+    };
 
     // Update lastSyncAt
     await prisma.wordPressSite.update({
@@ -420,13 +345,13 @@ export const wordpressService = {
       data: { lastSyncAt: new Date() },
     });
 
-    return wpPosts.map((p) => ({
+    return wpData.posts.map((p) => ({
       wpPostId: p.id,
-      title: p.title.rendered,
+      title: p.title,
       status: p.status,
       date: p.date,
-      permalink: p.link,
-      excerpt: p.excerpt.rendered,
+      permalink: p.permalink,
+      excerpt: p.excerpt,
     }));
   },
 };
