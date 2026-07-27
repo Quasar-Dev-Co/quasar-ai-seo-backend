@@ -1,6 +1,51 @@
 import type { Request, Response } from "express";
 import { wordpressService, WordPressServiceError } from "./wordpress.service.js";
 
+export async function generateContentController(request: Request, response: Response) {
+  if (!request.user) {
+    response.status(401).json({ message: "Not authenticated." });
+    return;
+  }
+
+  const body = request.body as {
+    prompt?: string;
+    contentType?: string;
+    tone?: string;
+    wordCount?: number;
+    language?: string;
+    audience?: string;
+    callToAction?: string;
+    secondaryKeywords?: string;
+    outline?: string;
+  };
+
+  if (!body.prompt) {
+    response.status(400).json({ message: "prompt is required." });
+    return;
+  }
+
+  try {
+    const content = await wordpressService.generateContent(request.user.sub, {
+      prompt: body.prompt,
+      contentType: body.contentType,
+      tone: body.tone,
+      wordCount: body.wordCount,
+      language: body.language,
+      audience: body.audience,
+      callToAction: body.callToAction,
+      secondaryKeywords: body.secondaryKeywords,
+      outline: body.outline,
+    });
+    response.json({ success: true, content });
+  } catch (error) {
+    if (error instanceof WordPressServiceError) {
+      response.status(error.statusCode).json({ message: error.message });
+      return;
+    }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
 export async function connectSiteController(request: Request, response: Response) {
   if (!request.user) {
     response.status(401).json({ message: "Not authenticated." });

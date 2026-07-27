@@ -1,5 +1,6 @@
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
+import { env } from "../../config/env.js";
 
 export class WordPressServiceError extends Error {
   statusCode: number;
@@ -9,7 +10,124 @@ export class WordPressServiceError extends Error {
   }
 }
 
+interface GeneratedContent {
+  title: string;
+  metaDescription: string;
+  body: string;
+  wordCount: number;
+  readingTime: number;
+  slug: string;
+  headings: string[];
+}
+
 export const wordpressService = {
+  /**
+   * Generate SEO-optimized content from a prompt using OpenAI.
+   */
+  async generateContent(userId: string, params: {
+    prompt: string;
+    contentType?: string;
+    tone?: string;
+    wordCount?: number;
+    language?: string;
+    audience?: string;
+    callToAction?: string;
+    secondaryKeywords?: string;
+    outline?: string;
+  }): Promise<GeneratedContent> {
+    if (!env.OPENAI_API_KEY) {
+      throw new WordPressServiceError("OpenAI API key is not configured.", 500);
+    }
+
+    const targetWordCount = params.wordCount ?? 1500;
+    const contentType = params.contentType ?? "Blog Post";
+    const tone = params.tone ?? "Professional";
+    const language = params.language ?? "English";
+    const audience = params.audience ?? "general audience";
+    const cta = params.callToAction ?? "";
+    const secondaryKw = params.secondaryKeywords ?? "";
+    const outline = params.outline ?? "";
+
+    const systemPrompt = `You are an expert SEO content writer and copywriter. Generate high-quality, SEO-optimized ${contentType.toLowerCase()} content in ${language}.
+Write in a ${tone.toLowerCase()} tone for ${audience}.
+Target approximately ${targetWordCount} words.
+
+Return ONLY valid JSON with this exact structure (no markdown fences, no extra text):
+{
+  "title": "SEO-optimized catchy title (max 60 chars)",
+  "metaDescription": "Meta description (max 160 chars)",
+  "slug": "url-slug-with-dashes",
+  "headings": ["H2 heading 1", "H2 heading 2", ...],
+  "body": "Full HTML content with <h2>, <h3>, <p>, <ul>, <li> tags. Do NOT include <h1>."
+}`;
+
+    let userPrompt = `Write a ${contentType} about: ${params.prompt}`;
+    if (secondaryKw) userPrompt += `\n\nSecondary keywords to include: ${secondaryKw}`;
+    if (outline) userPrompt += `\n\nFollow this outline:\n${outline}`;
+    if (cta) userPrompt += `\n\nEnd with a call to action: ${cta}`;
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 120000);
+
+    try {
+      const response = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: env.OPENAI_MODEL,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          max_tokens: Math.min(targetWordCount * 3, 16000),
+          temperature: 0.7,
+          response_format: { type: "json_object" },
+        }),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeout);
+
+      if (!response.ok) {
+        const errText = await response.text();
+        logger.error({ errText }, "OpenAI content generation failed");
+        throw new WordPressServiceError("Failed to generate content with AI.", 502);
+      }
+
+      const data = (await response.json()) as {
+        choices: Array<{ message: { content: string } }>;
+      };
+
+      const content = data.choices?.[0]?.message?.content;
+      if (!content) {
+        throw new WordPressServiceError("AI returned empty content.", 502);
+      }
+
+      const parsed = JSON.parse(content) as GeneratedContent;
+      const wordCount = parsed.body.replace(/<[^>]*>/g, "").split(/\s+/).filter(Boolean).length;
+
+      return {
+        title: parsed.title,
+        metaDescription: parsed.metaDescription,
+        body: parsed.body,
+        slug: parsed.slug || parsed.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+        headings: parsed.headings || [],
+        wordCount,
+        readingTime: Math.max(1, Math.round(wordCount / 200)),
+      };
+    } catch (error) {
+      clearTimeout(timeout);
+      if (error instanceof WordPressServiceError) throw error;
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new WordPressServiceError("Content generation timed out.", 504);
+      }
+      logger.error({ error }, "Content generation error");
+      throw new WordPressServiceError("Failed to generate content.", 500);
+    }
+  },
   /**
    * Connect a WordPress site by verifying the token with the plugin's REST API.
    */

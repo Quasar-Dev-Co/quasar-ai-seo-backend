@@ -1,6 +1,7 @@
 import { Router } from "express";
 
 import {
+  generateContentController,
   connectSiteController,
   disconnectSiteController,
   getSitesController,
@@ -13,6 +14,7 @@ import { requireAuth } from "../auth/auth.middleware.js";
 
 export const wordpressRouter = Router();
 
+wordpressRouter.post("/generate", requireAuth, generateContentController);
 wordpressRouter.post("/connect", requireAuth, connectSiteController);
 wordpressRouter.post("/disconnect", requireAuth, disconnectSiteController);
 wordpressRouter.get("/sites", requireAuth, getSitesController);
