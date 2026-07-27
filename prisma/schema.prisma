@@ -33,6 +33,7 @@ model User {
   googleSheets     GoogleSheetRecord[]
   skills           Skill[]
   agentJobs        AgentJob[]
+  wordpressSites   WordPressSite[]
 }
 
 model Project {
@@ -334,4 +335,52 @@ model GeneratedFile {
   agentJob  AgentJob          @relation(fields: [agentJobId], references: [id], onDelete: Cascade)
 
   @@index([agentJobId])
+}
+
+model WordPressSite {
+  id           String           @id @default(uuid())
+  userId       String
+  siteUrl      String
+  siteName     String           @default("")
+  token        String
+  appPassword  String           @default("")
+  wpUsername   String           @default("")
+  connected    Boolean          @default(false)
+  lastSyncAt   DateTime?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  posts        WordPressPost[]
+
+  @@index([userId])
+  @@unique([userId, siteUrl])
+}
+
+enum WordPressPostStatus {
+  draft
+  publish
+  future
+  pending
+  private
+}
+
+model WordPressPost {
+  id            String             @id @default(uuid())
+  siteId        String
+  wpPostId      Int?
+  title         String
+  content       String             @default("")
+  excerpt       String             @default("")
+  status        WordPressPostStatus @default(draft)
+  categories    String[]
+  tags          String[]
+  featuredImage String?
+  scheduledDate String?
+  permalink     String?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  site          WordPressSite      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@index([siteId])
+  @@index([siteId, status])
 }

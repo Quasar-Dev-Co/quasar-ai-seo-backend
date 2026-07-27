@@ -14,6 +14,7 @@ import { googleRouter } from "./modules/google/google.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
 import { securityRouter } from "./modules/security/security.routes.js";
 import { taskRouter } from "./modules/tasks/task.routes.js";
+import { wordpressRouter } from "./modules/wordpress/wordpress.routes.js";
 
 const require = createRequire(import.meta.url);
 const pinoHttp = require("pino-http") as typeof import("pino-http").default;
@@ -70,6 +71,7 @@ export function createApp() {
   app.use("/api/google", googleRouter);
   app.use("/api/security", securityRouter);
   app.use("/api/tasks", taskRouter);
+  app.use("/api/wordpress", wordpressRouter);
 
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (error instanceof ZodError) {
