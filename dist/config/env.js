@@ -1,0 +1,38 @@
+import { config } from "dotenv";
+import { z } from "zod";
+config();
+const envSchema = z.object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    PORT: z.coerce.number().int().positive().default(8080),
+    APP_NAME: z.string().default("Quasar AI SEO Backend"),
+    APP_URL: z.string().url().default("http://localhost:8080"),
+    FRONTEND_URL: z.string().url().default("http://localhost:3000"),
+    DATABASE_URL: z.string().min(1).default("postgresql://postgres:postgres@localhost:5432/quasar_ai_seo"),
+    REDIS_URL: z.string().min(1).default("redis://127.0.0.1:6379"),
+    OPENAI_API_KEY: z.string().optional(),
+    OPENAI_MODEL: z.string().default("gpt-4o"),
+    OPENAI_SUMMARY_MODEL: z.string().default("gpt-4o-mini"),
+    DATAFORSEO_LOGIN: z.string().optional(),
+    DATAFORSEO_PASSWORD: z.string().optional(),
+    DATAFORSEO_BASE_URL: z.string().url().default("https://api.dataforseo.com"),
+    PAGESPEED_API_KEY: z.string().optional(),
+    CRAWLER_TIMEOUT_MS: z.coerce.number().int().positive().default(30000),
+    CRAWLER_USER_AGENT: z.string().default("QuasarAISEO Audit Bot/1.0"),
+    CRAWLER_MAX_PAGES: z.coerce.number().int().positive().default(500),
+    CRAWLER_MAX_DEPTH: z.coerce.number().int().positive().default(5),
+    JWT_SECRET: z.string().min(16).default("dev-secret-change-in-production"),
+    JWT_EXPIRES_IN: z.string().default("7d"),
+    BCRYPT_ROUNDS: z.coerce.number().int().positive().default(12),
+    GOOGLE_CLIENT_ID: z.string().optional(),
+    GOOGLE_CLIENT_SECRET: z.string().optional(),
+    GOOGLE_REDIRECT_URI: z.string().url().default("http://localhost:8080/api/google/callback"),
+    WINDSURF_API_URL: z.string().url().default("http://localhost:3003"),
+    WINDSURF_API_KEY: z.string().optional(),
+    WINDSURF_DEFAULT_MODEL: z.string().default("glm-5.2"),
+    WINDSURF_TIMEOUT_MS: z.coerce.number().int().positive().default(900000),
+    WINDSURF_MAX_ITERATIONS: z.coerce.number().int().positive().default(50),
+    WINDSURF_MAX_TOKENS: z.coerce.number().int().positive().default(16384),
+    STORAGE_DIR: z.string().default("./storage"),
+});
+export const env = envSchema.parse(process.env);
+//# sourceMappingURL=env.js.map

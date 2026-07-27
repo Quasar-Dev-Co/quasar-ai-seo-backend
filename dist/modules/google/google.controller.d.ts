@@ -1,0 +1,16 @@
+import type { Request, Response } from "express";
+export declare function connectController(request: Request, response: Response): Promise<void>;
+export declare function callbackController(request: Request, response: Response): Promise<void>;
+export declare function statusController(request: Request, response: Response): Promise<void>;
+export declare function disconnectController(request: Request, response: Response): Promise<void>;
+export declare function searchConsoleSitesController(request: Request, response: Response): Promise<void>;
+export declare function searchConsoleAnalyticsController(request: Request, response: Response): Promise<void>;
+export declare function analyticsPropertiesController(request: Request, response: Response): Promise<void>;
+export declare function analyticsDataController(request: Request, response: Response): Promise<void>;
+export declare function sheetsListController(request: Request, response: Response): Promise<void>;
+export declare function sheetsReadController(request: Request, response: Response): Promise<void>;
+export declare function sheetsWriteTasksController(request: Request, response: Response): Promise<void>;
+export declare function sheetsCreateController(request: Request, response: Response): Promise<void>;
+export declare function sheetsDeleteController(request: Request, response: Response): Promise<void>;
+export declare function sheetsWriteTemplateController(request: Request, response: Response): Promise<void>;
+export declare function sheetsImportTasksController(request: Request, response: Response): Promise<void>;

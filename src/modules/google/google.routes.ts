@@ -7,6 +7,7 @@ import {
   disconnectController,
   searchConsoleSitesController,
   searchConsoleAnalyticsController,
+  searchConsoleDailyController,
   analyticsPropertiesController,
   analyticsDataController,
   sheetsListController,
@@ -27,6 +28,7 @@ googleRouter.get("/status", requireAuth, statusController);
 googleRouter.post("/disconnect", requireAuth, disconnectController);
 googleRouter.get("/search-console/sites", requireAuth, searchConsoleSitesController);
 googleRouter.get("/search-console/analytics", requireAuth, searchConsoleAnalyticsController);
+googleRouter.get("/search-console/daily", requireAuth, searchConsoleDailyController);
 googleRouter.get("/analytics/properties", requireAuth, analyticsPropertiesController);
 googleRouter.get("/analytics/data", requireAuth, analyticsDataController);
 googleRouter.get("/sheets", requireAuth, sheetsListController);

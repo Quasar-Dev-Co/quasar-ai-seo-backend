@@ -292,10 +292,59 @@ export const googleService = {
     }));
   },
 
+  async getSearchConsoleDaily(
+    userId: string,
+    siteUrl: string,
+    startDate: string,
+    endDate: string,
+  ) {
+    const accessToken = await getValidAccessToken(userId);
+    const res = await fetch(
+      `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          startDate,
+          endDate,
+          dimensions: ["date"],
+          rowLimit: 1000,
+        }),
+      },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Search Console daily API failed");
+      throw new GoogleServiceError("Failed to fetch Search Console daily data.", 502);
+    }
+
+    const data = (await res.json()) as {
+      rows?: Array<{
+        keys: string[];
+        clicks: number;
+        impressions: number;
+        ctr: number;
+        position: number;
+      }>;
+    };
+
+    return (data.rows ?? []).map((r) => ({
+      date: r.keys[0] ?? "",
+      clicks: r.clicks,
+      impressions: r.impressions,
+      ctr: r.ctr,
+      position: r.position,
+    }));
+  },
+
   async getAnalyticsProperties(userId: string) {
     const accessToken = await getValidAccessToken(userId);
     const res = await fetch(
-      "https://analyticsadmin.googleapis.com/v1beta/properties",
+      "https://analyticsadmin.googleapis.com/v1beta/accountSummaries",
       {
         headers: { Authorization: `Bearer ${accessToken}` },
       },
@@ -308,20 +357,27 @@ export const googleService = {
     }
 
     const data = (await res.json()) as {
-      properties?: Array<{
-        name: string;
-        displayName: string;
-        propertyType: string;
-        industryCategory?: string;
+      accountSummaries?: Array<{
+        propertySummaries?: Array<{
+          property: string;
+          displayName: string;
+          propertyType?: string;
+        }>;
       }>;
     };
 
-    return (data.properties ?? []).map((p) => ({
-      propertyId: p.name.replace("properties/", ""),
-      displayName: p.displayName,
-      propertyType: p.propertyType,
-      industryCategory: p.industryCategory ?? null,
-    }));
+    const properties: Array<{ propertyId: string; displayName: string; propertyType: string; industryCategory: string | null }> = [];
+    for (const account of data.accountSummaries ?? []) {
+      for (const p of account.propertySummaries ?? []) {
+        properties.push({
+          propertyId: p.property.replace("properties/", ""),
+          displayName: p.displayName,
+          propertyType: p.propertyType ?? "PROPERTY_TYPE_UNSPECIFIED",
+          industryCategory: null,
+        });
+      }
+    }
+    return properties;
   },
 
   async getAnalyticsData(
@@ -365,9 +421,9 @@ export const googleService = {
         dimensionValues: Array<{ value: string }>;
         metricValues: Array<{ value: string }>;
       }>;
-      totals?: {
+      totals?: Array<{
         metricValues: Array<{ value: string }>;
-      };
+      }>;
     };
 
     const metricNames = ["sessions", "totalUsers", "pageViews", "avgSessionDuration", "bounceRate"];
@@ -381,10 +437,22 @@ export const googleService = {
       bounceRate: Number(r.metricValues[4]?.value ?? 0),
     }));
 
-    const totals = data.totals?.metricValues?.map((m, i) => ({
+    const totals = data.totals?.[0]?.metricValues?.map((m, i) => ({
       metric: metricNames[i],
       value: Number(m.value ?? 0),
     })) ?? [];
+
+    if (totals.length === 0 && rows.length > 0) {
+      const sum = (arr: number[]) => arr.reduce((a, b) => a + b, 0);
+      const avg = (arr: number[]) => (arr.length ? sum(arr) / arr.length : 0);
+      totals.push(
+        { metric: "sessions", value: sum(rows.map((r) => r.sessions)) },
+        { metric: "totalUsers", value: sum(rows.map((r) => r.users)) },
+        { metric: "pageViews", value: sum(rows.map((r) => r.pageViews)) },
+        { metric: "avgSessionDuration", value: Math.round(avg(rows.map((r) => r.avgSessionDuration))) },
+        { metric: "bounceRate", value: Math.round(avg(rows.map((r) => r.bounceRate))) },
+      );
+    }
 
     return { rows, totals };
   },

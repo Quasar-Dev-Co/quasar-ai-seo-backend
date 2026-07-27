@@ -1,0 +1,40 @@
+import { authService } from "./auth.service.js";
+function extractToken(request) {
+    const header = request.headers.authorization;
+    if (!header)
+        return null;
+    const [scheme, token] = header.split(" ");
+    if (scheme !== "Bearer" || !token)
+        return null;
+    return token;
+}
+export async function requireAuth(request, response, next) {
+    const token = extractToken(request);
+    if (!token) {
+        response.status(401).json({ message: "Authentication required. Provide a Bearer token." });
+        return;
+    }
+    try {
+        const payload = authService.verifyToken(token);
+        request.user = payload;
+        next();
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : "Authentication failed.";
+        response.status(401).json({ message });
+    }
+}
+export function optionalAuth(request, _response, next) {
+    const token = extractToken(request);
+    if (token) {
+        try {
+            const payload = authService.verifyToken(token);
+            request.user = payload;
+        }
+        catch {
+            // Token is invalid but we don't block the request for optional auth
+        }
+    }
+    next();
+}
+//# sourceMappingURL=auth.middleware.js.map

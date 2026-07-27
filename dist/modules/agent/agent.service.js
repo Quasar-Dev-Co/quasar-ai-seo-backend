@@ -1,0 +1,824 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import fs from "node:fs";
+import path from "node:path";
+import { env } from "../../config/env.js";
+import { logger } from "../../config/logger.js";
+import { prisma } from "../../lib/prisma.js";
+const execFileAsync = promisify(execFile);
+const STORAGE_DIR = path.resolve(env.STORAGE_DIR);
+const SKILLS_DIR = path.join(STORAGE_DIR, "skills");
+const OUTPUTS_DIR = path.join(STORAGE_DIR, "outputs");
+for (const dir of [STORAGE_DIR, SKILLS_DIR, OUTPUTS_DIR]) {
+    if (!fs.existsSync(dir))
+        fs.mkdirSync(dir, { recursive: true });
+}
+const SKILL_MAIN_FILES = ["SKILL.md", "skill.md", "README.md", "readme.md"];
+function findSkillMainFile(skillDir) {
+    for (const mainFile of SKILL_MAIN_FILES) {
+        const p = path.join(skillDir, mainFile);
+        if (fs.existsSync(p))
+            return p;
+    }
+    try {
+        for (const entry of fs.readdirSync(skillDir)) {
+            if (entry.endsWith(".md") && fs.statSync(path.join(skillDir, entry)).isFile()) {
+                return path.join(skillDir, entry);
+            }
+        }
+    }
+    catch { }
+    try {
+        function findMd(dir) {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                if (entry.name.startsWith(".") || entry.name === "__pycache__" || entry.name === "node_modules")
+                    continue;
+                const fullPath = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                    const found = findMd(fullPath);
+                    if (found)
+                        return found;
+                }
+                else if (entry.name.endsWith(".md")) {
+                    return fullPath;
+                }
+            }
+            return null;
+        }
+        return findMd(skillDir);
+    }
+    catch { }
+    return null;
+}
+function listSkillFiles(skillDir) {
+    const files = [];
+    try {
+        function walk(dir, relPath = "") {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                if (entry.name.startsWith(".") || entry.name === "__pycache__" || entry.name === "node_modules")
+                    continue;
+                const fullPath = path.join(dir, entry.name);
+                const rel = relPath ? `${relPath}/${entry.name}` : entry.name;
+                if (entry.isDirectory()) {
+                    walk(fullPath, rel);
+                }
+                else {
+                    files.push(rel);
+                }
+            }
+        }
+        walk(skillDir);
+    }
+    catch { }
+    return files;
+}
+function cleanJunk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith("._") || entry.name === ".DS_Store" || entry.name === "__MACOSX" || entry.name === "__pycache__" || entry.name === "node_modules") {
+            fs.rmSync(path.join(dir, entry.name), { recursive: true, force: true });
+        }
+    }
+}
+function getFileType(ext) {
+    switch (ext.toLowerCase()) {
+        case ".pdf": return "pdf";
+        case ".docx": return "docx";
+        case ".xlsx": return "xlsx";
+        case ".csv": return "csv";
+        case ".png":
+        case ".jpg":
+        case ".jpeg":
+        case ".gif":
+        case ".webp":
+        case ".svg": return "image";
+        default: return "other";
+    }
+}
+function getMimeType(ext) {
+    const types = {
+        ".pdf": "application/pdf",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ".csv": "text/csv",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".svg": "image/svg+xml",
+        ".webp": "image/webp",
+    };
+    return types[ext.toLowerCase()] || "application/octet-stream";
+}
+export const agentService = {
+    async uploadSkill(userId, filename, base64Data) {
+        const safeName = path.basename(filename, ".zip").replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase();
+        const tmpZip = path.join(STORAGE_DIR, `${safeName}_${Date.now()}.zip`);
+        const skillDir = path.join(SKILLS_DIR, `${userId}_${safeName}`);
+        try {
+            const buffer = Buffer.from(base64Data, "base64");
+            fs.writeFileSync(tmpZip, buffer);
+            fs.mkdirSync(skillDir, { recursive: true });
+            await execFileAsync("unzip", ["-o", tmpZip, "-d", skillDir], { timeout: 30000 });
+            cleanJunk(skillDir);
+            let entries = fs.readdirSync(skillDir, { withFileTypes: true });
+            const realDirs = entries.filter((e) => e.isDirectory());
+            const realFiles = entries.filter((e) => e.isFile());
+            if (realDirs.length === 1 && realFiles.length === 0) {
+                const innerDir = path.join(skillDir, realDirs[0].name);
+                for (const e of fs.readdirSync(innerDir, { withFileTypes: true })) {
+                    fs.renameSync(path.join(innerDir, e.name), path.join(skillDir, e.name));
+                }
+                fs.rmdirSync(innerDir);
+            }
+            cleanJunk(skillDir);
+            const mainFile = findSkillMainFile(skillDir);
+            if (!mainFile) {
+                const allFiles = listSkillFiles(skillDir);
+                fs.rmSync(skillDir, { recursive: true, force: true });
+                throw new Error(`No markdown file found in ZIP. Found ${allFiles.length} files: ${allFiles.slice(0, 5).join(", ")}. Include at least one .md file (SKILL.md, README.md, etc.)`);
+            }
+            const allFiles = listSkillFiles(skillDir);
+            const content = fs.readFileSync(mainFile, "utf8");
+            const nameMatch = content.match(/^name:\s*(.+)$/m);
+            const descMatch = content.match(/^description:\s*(.+)$/m);
+            const skillName = nameMatch ? nameMatch[1].trim() : safeName;
+            const description = descMatch ? descMatch[1].trim() : "";
+            const stat = fs.statSync(tmpZip);
+            fs.unlinkSync(tmpZip);
+            const skill = await prisma.skill.create({
+                data: {
+                    userId,
+                    name: skillName,
+                    slug: safeName,
+                    description,
+                    fileName: filename,
+                    filePath: skillDir,
+                    fileSize: stat.size,
+                    fileCount: allFiles.length,
+                    mainFile: path.basename(mainFile),
+                },
+            });
+            return skill;
+        }
+        catch (error) {
+            try {
+                fs.unlinkSync(tmpZip);
+            }
+            catch { }
+            throw error;
+        }
+    },
+    async listSkills(userId) {
+        return prisma.skill.findMany({
+            where: { userId },
+            orderBy: { createdAt: "desc" },
+        });
+    },
+    async getSkill(userId, skillId) {
+        return prisma.skill.findFirst({
+            where: { id: skillId, userId },
+        });
+    },
+    async deleteSkill(userId, skillId) {
+        const skill = await prisma.skill.findFirst({
+            where: { id: skillId, userId },
+        });
+        if (!skill)
+            return null;
+        try {
+            fs.rmSync(skill.filePath, { recursive: true, force: true });
+        }
+        catch { }
+        await prisma.skill.delete({ where: { id: skillId } });
+        return skill;
+    },
+    async createAgentJob(userId, prompt, skillId, model) {
+        const job = await prisma.agentJob.create({
+            data: {
+                userId,
+                skillId: skillId || null,
+                prompt,
+                status: "pending",
+            },
+        });
+        this.runAgentLoop(job.id, userId, prompt, skillId, model).catch((error) => {
+            logger.error({ error }, `Agent job ${job.id} failed`);
+        });
+        return job;
+    },
+    async runAgentLoop(jobId, userId, prompt, skillId, model) {
+        await prisma.agentJob.update({
+            where: { id: jobId },
+            data: { status: "running", startedAt: new Date() },
+        });
+        try {
+            let skillContent = "";
+            if (skillId) {
+                const skill = await prisma.skill.findFirst({
+                    where: { id: skillId, userId },
+                });
+                if (skill) {
+                    const mainFilePath = path.join(skill.filePath, skill.mainFile);
+                    if (fs.existsSync(mainFilePath)) {
+                        const rawContent = fs.readFileSync(mainFilePath, "utf8");
+                        skillContent = rawContent.length > 8000
+                            ? rawContent.slice(0, 8000) + "\n\n... (truncated, use read_file tool to read full content)"
+                            : rawContent;
+                    }
+                    const allFiles = listSkillFiles(skill.filePath);
+                    if (allFiles.length > 1) {
+                        skillContent += `\n\n## Files in this skill (use read_file tool to access):\n${allFiles.map((f) => `- ${f}`).join("\n")}`;
+                    }
+                }
+            }
+            const systemPrompt = `You are Quasar AI, an intelligent SEO and business assistant. You have access to tools to read files, write files, run commands, create documents (PDF/DOCX/XLSX), and generate images.
+
+## CRITICAL RULES — READ CAREFULLY:
+1. You MUST call tools using the tool_calls format. Do NOT write tool calls as text/JSON in your response.
+2. When asked to generate a report, PDF, or document, you MUST use the create_document tool with format="pdf". NEVER output HTML directly in your response text.
+3. The create_document tool accepts an "html" parameter with your HTML content and a "filename" parameter. It will generate a real PDF file on the server that the user can download.
+4. Do NOT write raw HTML, DOCTYPE, or function_call JSON in your response content. Always use the create_document tool instead.
+5. Execute tasks fully — don't just describe what you would do. Call the tools directly.
+
+## Available tools:
+- create_document: Create a PDF or DOCX. Parameters: html (HTML content with styling), filename (name without extension), format ("pdf" or "docx"). USE THIS for all reports.
+- create_spreadsheet: Create XLSX/CSV. Parameters: data (2D array), filename, format.
+- http_request: Fetch a URL. Parameters: url, method, headers, body.
+- run_command: Execute shell command. Parameters: command, timeout.
+- read_file: Read file contents. Parameters: path.
+- write_file: Write file. Parameters: path, content.
+- list_directory: List directory. Parameters: path.
+- deliver_file: Deliver existing file. Parameters: path, display_name.
+
+## Workflow for SEO audit reports:
+1. Use http_request to fetch the website
+2. Analyze the content
+3. Call create_document with format="pdf", filename="seo_audit_report", and html containing your full report with sections, tables, and styling
+4. The system will generate the PDF and make it available for download${skillContent ? `\n\n## Skill Context:\n${skillContent}` : ""}`;
+            const messages = [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: prompt },
+            ];
+            const tools = this.getBuiltInTools(jobId);
+            let finalContent = "";
+            const maxIterations = env.WINDSURF_MAX_ITERATIONS;
+            for (let iteration = 0; iteration < maxIterations; iteration++) {
+                const aiResponse = await this.callWindsurfAPI(messages, tools, model);
+                const assistantMsg = aiResponse.choices?.[0]?.message;
+                if (!assistantMsg) {
+                    throw new Error("No response from AI model");
+                }
+                messages.push({
+                    role: "assistant",
+                    content: assistantMsg.content || "",
+                    ...(assistantMsg.tool_calls ? { tool_calls: assistantMsg.tool_calls } : {}),
+                });
+                let toolCalls = assistantMsg.tool_calls;
+                // Fallback: some models (e.g. glm-5.2) output tool calls as text instead of using the tool_calls field
+                if ((!toolCalls || toolCalls.length === 0) && assistantMsg.content) {
+                    const parsed = this.parseTextToolCalls(assistantMsg.content);
+                    if (parsed.length > 0) {
+                        toolCalls = parsed.map((p, i) => ({
+                            id: `text_tc_${iteration}_${i}`,
+                            type: "function",
+                            function: { name: p.name, arguments: JSON.stringify(p.args) },
+                        }));
+                    }
+                }
+                if (toolCalls && toolCalls.length > 0) {
+                    for (const tc of toolCalls) {
+                        let args;
+                        try {
+                            args = JSON.parse(tc.function.arguments);
+                        }
+                        catch {
+                            args = {};
+                        }
+                        const result = await this.executeTool(tc.function.name, args, jobId, userId);
+                        const resultStr = typeof result === "string" ? result : JSON.stringify(result) ?? "(empty result)";
+                        messages.push({
+                            role: "tool",
+                            content: resultStr.slice(0, 30000),
+                            tool_call_id: tc.id,
+                        });
+                    }
+                    messages.push({
+                        role: "user",
+                        content: "Continue executing the task. Call the next tool(s) needed. Do NOT narrate what you plan to do — just call the tools directly.",
+                    });
+                    continue;
+                }
+                finalContent = assistantMsg.content || "";
+                break;
+            }
+            await prisma.agentJob.update({
+                where: { id: jobId },
+                data: {
+                    status: "completed",
+                    result: finalContent || "Task completed.",
+                    completedAt: new Date(),
+                },
+            });
+        }
+        catch (error) {
+            const message = error instanceof Error ? error.message : "Unknown error";
+            await prisma.agentJob.update({
+                where: { id: jobId },
+                data: {
+                    status: "failed",
+                    errorMessage: message,
+                    completedAt: new Date(),
+                },
+            });
+        }
+    },
+    async callWindsurfAPI(messages, tools, model) {
+        const url = `${env.WINDSURF_API_URL}/v1/chat/completions`;
+        const body = {
+            model: model || env.WINDSURF_DEFAULT_MODEL,
+            messages,
+            max_tokens: env.WINDSURF_MAX_TOKENS,
+            stream: false,
+        };
+        if (tools && tools.length > 0)
+            body.tools = tools;
+        const headers = {
+            "Content-Type": "application/json",
+        };
+        if (env.WINDSURF_API_KEY) {
+            headers.Authorization = `Bearer ${env.WINDSURF_API_KEY}`;
+        }
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), env.WINDSURF_TIMEOUT_MS);
+        try {
+            const resp = await fetch(url, {
+                method: "POST",
+                headers,
+                body: JSON.stringify(body),
+                signal: controller.signal,
+            });
+            clearTimeout(timeoutId);
+            if (!resp.ok) {
+                const text = await resp.text();
+                throw new Error(`WindsurfAPI ${resp.status}: ${text.slice(0, 300)}`);
+            }
+            return (await resp.json());
+        }
+        catch (error) {
+            clearTimeout(timeoutId);
+            if (error instanceof Error && error.name === "AbortError") {
+                throw new Error(`WindsurfAPI timeout after ${env.WINDSURF_TIMEOUT_MS / 1000}s`);
+            }
+            throw error;
+        }
+    },
+    parseTextToolCalls(content) {
+        const results = [];
+        const toolNames = ["run_command", "read_file", "write_file", "list_directory", "create_document", "create_spreadsheet", "deliver_file", "http_request"];
+        // Strategy 1: Try to parse the entire content as JSON (model outputs pure JSON)
+        try {
+            const parsed = JSON.parse(content);
+            if (parsed.function_call?.name && toolNames.includes(parsed.function_call.name)) {
+                results.push({ name: parsed.function_call.name, args: parsed.function_call.arguments || {} });
+                return results;
+            }
+            if (parsed.name && toolNames.includes(parsed.name)) {
+                results.push({ name: parsed.name, args: parsed.arguments || {} });
+                return results;
+            }
+        }
+        catch { }
+        // Strategy 2: Find all JSON objects in the content and try to parse them
+        // Look for patterns like {"function_call": {...}} or {"name": "...", "arguments": {...}}
+        let searchStr = content;
+        while (true) {
+            const objStart = searchStr.indexOf("{");
+            if (objStart === -1)
+                break;
+            // Try to extract a balanced JSON object starting at objStart
+            const extracted = this.extractBalancedJson(searchStr, objStart);
+            if (!extracted) {
+                searchStr = searchStr.slice(objStart + 1);
+                continue;
+            }
+            try {
+                const parsed = JSON.parse(extracted.json);
+                if (parsed.function_call?.name && toolNames.includes(parsed.function_call.name)) {
+                    results.push({ name: parsed.function_call.name, args: parsed.function_call.arguments || {} });
+                }
+                else if (parsed.name && toolNames.includes(parsed.name)) {
+                    results.push({ name: parsed.name, args: parsed.arguments || {} });
+                }
+                else if (parsed.tool_calls && Array.isArray(parsed.tool_calls)) {
+                    for (const tc of parsed.tool_calls) {
+                        if (tc.function?.name && toolNames.includes(tc.function.name)) {
+                            results.push({ name: tc.function.name, args: typeof tc.function.arguments === "string" ? JSON.parse(tc.function.arguments) : tc.function.arguments || {} });
+                        }
+                    }
+                }
+            }
+            catch { }
+            searchStr = searchStr.slice(extracted.endIndex + 1);
+        }
+        // Strategy 3: ```json blocks
+        const codeBlockPattern = /```(?:json)?\s*([\s\S]*?)\s*```/g;
+        let match;
+        while ((match = codeBlockPattern.exec(content)) !== null) {
+            try {
+                const parsed = JSON.parse(match[1]);
+                if (parsed.function_call?.name && toolNames.includes(parsed.function_call.name)) {
+                    results.push({ name: parsed.function_call.name, args: parsed.function_call.arguments || {} });
+                }
+                else if (parsed.name && toolNames.includes(parsed.name)) {
+                    results.push({ name: parsed.name, args: parsed.arguments || {} });
+                }
+            }
+            catch { }
+        }
+        // Strategy 4: Bare function call like: create_document({"html": "..."})
+        for (const tn of toolNames) {
+            const barePattern = new RegExp(`\\b${tn}\\s*\\(`, "g");
+            let bareMatch;
+            while ((bareMatch = barePattern.exec(content)) !== null) {
+                const braceStart = content.indexOf("{", bareMatch.index);
+                if (braceStart === -1)
+                    continue;
+                const extracted = this.extractBalancedJson(content, braceStart);
+                if (extracted) {
+                    try {
+                        const args = JSON.parse(extracted.json);
+                        results.push({ name: tn, args });
+                    }
+                    catch { }
+                }
+            }
+        }
+        return results;
+    },
+    extractBalancedJson(str, startIndex) {
+        if (str[startIndex] !== "{")
+            return null;
+        let depth = 0;
+        let inString = false;
+        let escaped = false;
+        for (let i = startIndex; i < str.length; i++) {
+            const ch = str[i];
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
+            if (ch === "\\" && inString) {
+                escaped = true;
+                continue;
+            }
+            if (ch === '"') {
+                inString = !inString;
+                continue;
+            }
+            if (inString)
+                continue;
+            if (ch === "{")
+                depth++;
+            else if (ch === "}") {
+                depth--;
+                if (depth === 0) {
+                    return { json: str.slice(startIndex, i + 1), endIndex: i };
+                }
+            }
+        }
+        return null;
+    },
+    getBuiltInTools(jobId) {
+        return [
+            {
+                type: "function",
+                function: {
+                    name: "run_command",
+                    description: "Execute a shell command on the server.",
+                    parameters: {
+                        type: "object",
+                        properties: {
+                            command: { type: "string", description: "The shell command to execute" },
+                            timeout: { type: "integer", description: "Timeout in seconds (default 30, max 120)", default: 30 },
+                        },
+                        required: ["command"],
+                    },
+                },
+            },
+            {
+                type: "function",
+                function: {
+                    name: "read_file",
+                    description: "Read the contents of a file.",
+                    parameters: {
+                        type: "object",
+                        properties: {
+                            path: { type: "string", description: "Path to the file" },
+                        },
+                        required: ["path"],
+                    },
+                },
+            },
+            {
+                type: "function",
+                function: {
+                    name: "write_file",
+                    description: "Write content to a file (creates or overwrites).",
+                    parameters: {
+                        type: "object",
+                        properties: {
+                            path: { type: "string", description: "Path to write to" },
+                            content: { type: "string", description: "Content to write" },
+                        },
+                        required: ["path", "content"],
+                    },
+                },
+            },
+            {
+                type: "function",
+                function: {
+                    name: "list_directory",
+                    description: "List contents of a directory.",
+                    parameters: {
+                        type: "object",
+                        properties: {
+                            path: { type: "string", description: "Directory path" },
+                        },
+                        required: ["path"],
+                    },
+                },
+            },
+            {
+                type: "function",
+                function: {
+                    name: "create_document",
+                    description: "Create a PDF or DOCX document from HTML content. The file is saved and delivered to the user.",
+                    parameters: {
+                        type: "object",
+                        properties: {
+                            format: { type: "string", enum: ["pdf", "docx"], description: "Output format. Default: pdf" },
+                            filename: { type: "string", description: "Output filename (without extension)" },
+                            html: { type: "string", description: "HTML body content with inline CSS styling" },
+                        },
+                        required: ["html"],
+                    },
+                },
+            },
+            {
+                type: "function",
+                function: {
+                    name: "create_spreadsheet",
+                    description: "Create an XLSX or CSV spreadsheet from tabular data.",
+                    parameters: {
+                        type: "object",
+                        properties: {
+                            format: { type: "string", enum: ["xlsx", "csv"], description: "Output format. Default: xlsx" },
+                            filename: { type: "string", description: "Output filename (without extension)" },
+                            data: { type: "array", items: { type: "array" }, description: "2D array (first row is headers)" },
+                        },
+                        required: ["data"],
+                    },
+                },
+            },
+            {
+                type: "function",
+                function: {
+                    name: "deliver_file",
+                    description: "Deliver an existing file to the user for download.",
+                    parameters: {
+                        type: "object",
+                        properties: {
+                            path: { type: "string", description: "Absolute path to the file" },
+                            display_name: { type: "string", description: "Friendly name to show" },
+                        },
+                        required: ["path"],
+                    },
+                },
+            },
+            {
+                type: "function",
+                function: {
+                    name: "http_request",
+                    description: "Make an HTTP request to an external API or website.",
+                    parameters: {
+                        type: "object",
+                        properties: {
+                            url: { type: "string", description: "Full URL to request" },
+                            method: { type: "string", enum: ["GET", "POST", "PUT", "DELETE", "PATCH"], description: "HTTP method" },
+                            headers: { type: "object", description: "Request headers" },
+                            body: { type: "string", description: "Request body" },
+                            timeout: { type: "integer", description: "Timeout in seconds" },
+                        },
+                        required: ["url"],
+                    },
+                },
+            },
+        ];
+    },
+    async executeTool(name, args, jobId, userId) {
+        switch (name) {
+            case "run_command": {
+                const timeout = Math.min((args.timeout || 30) * 1000, 120000);
+                try {
+                    const { stdout, stderr } = await execFileAsync("bash", ["-c", args.command], {
+                        timeout,
+                        maxBuffer: 10 * 1024 * 1024,
+                    });
+                    const out = (stdout || "") + (stderr ? `\n[stderr]\n${stderr}` : "");
+                    return out || "(no output)";
+                }
+                catch (e) {
+                    return `Error: ${e.message}`;
+                }
+            }
+            case "read_file": {
+                try {
+                    const data = await fs.promises.readFile(args.path, "utf8");
+                    return data.length > 100000 ? data.slice(0, 100000) + "\n... (truncated)" : data;
+                }
+                catch (e) {
+                    return `Error: ${e.message}`;
+                }
+            }
+            case "write_file": {
+                try {
+                    await fs.promises.mkdir(path.dirname(args.path), { recursive: true });
+                    await fs.promises.writeFile(args.path, args.content, "utf8");
+                    return `Wrote ${args.content.length} bytes to ${args.path}`;
+                }
+                catch (e) {
+                    return `Error: ${e.message}`;
+                }
+            }
+            case "list_directory": {
+                try {
+                    const entries = await fs.promises.readdir(args.path || ".", { withFileTypes: true });
+                    return entries.map((e) => `${e.isDirectory() ? "dir " : "file"} ${e.name}`).join("\n");
+                }
+                catch (e) {
+                    return `Error: ${e.message}`;
+                }
+            }
+            case "create_document": {
+                return this.handleCreateDocument(args, jobId);
+            }
+            case "create_spreadsheet": {
+                return this.handleCreateSpreadsheet(args, jobId);
+            }
+            case "deliver_file": {
+                return this.handleDeliverFile(args, jobId);
+            }
+            case "http_request": {
+                return this.handleHttpRequest(args);
+            }
+            default:
+                return `Unknown tool: ${name}`;
+        }
+    },
+    async handleCreateDocument(args, jobId) {
+        const format = args.format || "pdf";
+        const filename = (args.filename || "report").replace(/\.[^.]+$/, "");
+        const ext = format === "docx" ? "docx" : "pdf";
+        const outputPath = path.join(OUTPUTS_DIR, `${filename}_${Date.now()}.${ext}`);
+        const htmlContent = args.html || "";
+        if (!htmlContent.trim()) {
+            return "Document creation failed: no HTML content provided.";
+        }
+        try {
+            const scriptPath = path.resolve(process.cwd(), "scripts", "generate_file.py");
+            const { stdout } = await execFileAsync("python3", [
+                scriptPath, format, outputPath, JSON.stringify({ html: htmlContent }),
+            ], { timeout: 120000, maxBuffer: 10 * 1024 * 1024 });
+            const result = JSON.parse(stdout.trim().split("\n").pop());
+            if (!result.ok)
+                return `Document creation failed: ${result.error}`;
+            const stat = fs.statSync(outputPath);
+            const fileType = getFileType(`.${ext}`);
+            await prisma.generatedFile.create({
+                data: {
+                    agentJobId: jobId,
+                    fileName: `${filename}.${ext}`,
+                    filePath: outputPath,
+                    fileType,
+                    mimeType: getMimeType(`.${ext}`),
+                    fileSize: stat.size,
+                },
+            });
+            return `Document created: ${filename}.${ext} (${result.size_human}). The file has been saved and is available for download.`;
+        }
+        catch (e) {
+            return `Document creation error: ${e.message}`;
+        }
+    },
+    async handleCreateSpreadsheet(args, jobId) {
+        const format = args.format || "xlsx";
+        const filename = (args.filename || "spreadsheet").replace(/\.[^.]+$/, "");
+        const ext = format;
+        const outputPath = path.join(OUTPUTS_DIR, `${filename}_${Date.now()}.${ext}`);
+        try {
+            const scriptPath = path.resolve(process.cwd(), "scripts", "generate_file.py");
+            const { stdout } = await execFileAsync("python3", [
+                scriptPath, format, outputPath, JSON.stringify({ data: args.data, sheet_name: args.sheet_name }),
+            ], { timeout: 60000, maxBuffer: 10 * 1024 * 1024 });
+            const result = JSON.parse(stdout.trim().split("\n").pop());
+            if (!result.ok)
+                return `Spreadsheet creation failed: ${result.error}`;
+            const stat = fs.statSync(outputPath);
+            const fileType = getFileType(`.${ext}`);
+            await prisma.generatedFile.create({
+                data: {
+                    agentJobId: jobId,
+                    fileName: `${filename}.${ext}`,
+                    filePath: outputPath,
+                    fileType,
+                    mimeType: getMimeType(`.${ext}`),
+                    fileSize: stat.size,
+                },
+            });
+            return `Spreadsheet created: ${filename}.${ext} (${result.size_human}). The file has been saved and is available for download.`;
+        }
+        catch (e) {
+            return `Spreadsheet creation error: ${e.message}`;
+        }
+    },
+    async handleDeliverFile(args, jobId) {
+        const filePath = args.path;
+        if (!fs.existsSync(filePath))
+            return `File not found: ${filePath}`;
+        const stat = fs.statSync(filePath);
+        if (stat.size > 100 * 1024 * 1024)
+            return `File too large (${(stat.size / 1024 / 1024).toFixed(1)} MB). Max 100 MB.`;
+        const ext = path.extname(filePath);
+        const displayName = args.display_name || path.basename(filePath);
+        await prisma.generatedFile.create({
+            data: {
+                agentJobId: jobId,
+                fileName: displayName,
+                filePath,
+                fileType: getFileType(ext),
+                mimeType: getMimeType(ext),
+                fileSize: stat.size,
+            },
+        });
+        return `File delivered: ${displayName} (${(stat.size / 1024).toFixed(1)} KB). Available for download.`;
+    },
+    async handleHttpRequest(args) {
+        const url = args.url;
+        const method = args.method || "GET";
+        const headers = args.headers || {};
+        const body = args.body;
+        const timeout = (args.timeout || 30) * 1000;
+        try {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), timeout);
+            const resp = await fetch(url, {
+                method,
+                headers,
+                body: body || undefined,
+                signal: controller.signal,
+            });
+            clearTimeout(timeoutId);
+            const text = await resp.text();
+            return `HTTP ${resp.status}: ${text.slice(0, 10000)}`;
+        }
+        catch (e) {
+            return `HTTP request error: ${e.message}`;
+        }
+    },
+    async listAgentJobs(userId) {
+        return prisma.agentJob.findMany({
+            where: { userId },
+            include: { outputFiles: true, skill: true },
+            orderBy: { createdAt: "desc" },
+        });
+    },
+    async getAgentJob(userId, jobId) {
+        return prisma.agentJob.findFirst({
+            where: { id: jobId, userId },
+            include: { outputFiles: true, skill: true },
+        });
+    },
+    async getGeneratedFile(userId, fileId) {
+        const file = await prisma.generatedFile.findUnique({
+            where: { id: fileId },
+            include: { agentJob: true },
+        });
+        if (!file || file.agentJob.userId !== userId)
+            return null;
+        return file;
+    },
+    async listModels() {
+        const url = `${env.WINDSURF_API_URL}/v1/models`;
+        const headers = {};
+        if (env.WINDSURF_API_KEY) {
+            headers.Authorization = `Bearer ${env.WINDSURF_API_KEY}`;
+        }
+        const resp = await fetch(url, { headers });
+        if (!resp.ok) {
+            throw new Error(`WindsurfAPI ${resp.status}: ${await resp.text()}`);
+        }
+        const data = await resp.json();
+        return data.data.map((m) => ({ id: m.id, label: m._label }));
+    },
+};
+//# sourceMappingURL=agent.service.js.map

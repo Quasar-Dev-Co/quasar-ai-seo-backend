@@ -1,0 +1,23 @@
+[project]
+name = "quasaraiseo-audit"
+version = "1.0.0"
+description = "QuasarAISEO Audit by Team Quasara — The ultimate combined SEO & AI Visibility audit tool"
+requires-python = ">=3.10"
+license = "MIT"
+readme = "README.md"
+authors = [
+  {name = "Team Quasara", email = "team.quasara@gmail.com"}
+]
+keywords = ["seo", "ai-visibility", "aeo", "geo", "claude-code", "ai-tools", "schema-markup", "e-e-a-t", "chatgpt", "perplexity", "google-ai-overviews"]
+
+[project.urls]
+Homepage = "https://quasaraiseo.com"
+Repository = "https://github.com/TeamQuasara/quasaraiseo-audit"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]
