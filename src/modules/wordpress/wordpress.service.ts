@@ -56,11 +56,15 @@ export const wordpressService = {
 
     if (!connectRes.ok) {
       const errText = await connectRes.text();
-      logger.error({ errText }, "WordPress connect endpoint failed");
-      throw new WordPressServiceError(
-        "Failed to establish connection. Ensure Application Passwords are enabled in WordPress.",
-        502,
-      );
+      logger.error({ errText, status: connectRes.status, connectUrl }, "WordPress connect endpoint failed");
+      let userMessage = "Failed to establish connection. Ensure Application Passwords are enabled in WordPress.";
+      try {
+        const errJson = JSON.parse(errText);
+        if (errJson.message) userMessage = errJson.message;
+      } catch {
+        if (errText) userMessage = errText;
+      }
+      throw new WordPressServiceError(userMessage, 502);
     }
 
     const connectData = (await connectRes.json()) as {
