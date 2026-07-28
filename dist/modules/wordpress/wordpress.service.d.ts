@@ -236,7 +236,22 @@ export declare const wordpressService: {
         siteId: string | null;
     }>;
     runGenerationLoop(jobId: string, userId: string, prompt: string, skillId?: string, model?: string, siteId?: string): Promise<void>;
-    getGenerationJob(jobId: string): Promise<{
+    getGenerationJob(jobId: string): Promise<({
+        skill: {
+            name: string;
+            id: string;
+            createdAt: Date;
+            updatedAt: Date;
+            slug: string;
+            description: string;
+            userId: string;
+            fileName: string;
+            filePath: string;
+            fileSize: number;
+            fileCount: number;
+            mainFile: string;
+        } | null;
+    } & {
         result: import("@prisma/client/runtime/library").JsonValue | null;
         model: string;
         id: string;
@@ -250,8 +265,23 @@ export declare const wordpressService: {
         startedAt: Date | null;
         completedAt: Date | null;
         siteId: string | null;
-    } | null>;
-    listGenerationJobs(userId: string): Promise<{
+    }) | null>;
+    listGenerationJobs(userId: string): Promise<({
+        skill: {
+            name: string;
+            id: string;
+            createdAt: Date;
+            updatedAt: Date;
+            slug: string;
+            description: string;
+            userId: string;
+            fileName: string;
+            filePath: string;
+            fileSize: number;
+            fileCount: number;
+            mainFile: string;
+        } | null;
+    } & {
         result: import("@prisma/client/runtime/library").JsonValue | null;
         model: string;
         id: string;
@@ -265,7 +295,7 @@ export declare const wordpressService: {
         startedAt: Date | null;
         completedAt: Date | null;
         siteId: string | null;
-    }[]>;
+    })[]>;
     listModels(): Promise<{
         id: string;
         label: string | undefined;

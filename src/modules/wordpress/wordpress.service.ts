@@ -569,8 +569,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         const stat = fs.statSync(tmpZip);
         fs.unlinkSync(tmpZip);
 
-        // Store skill metadata in GenerationJob-compatible way — use Skill table
-        const skill = await prisma.skill.create({
+        const skill = await prisma.postSkill.create({
           data: {
             userId,
             name: nameMatch ? nameMatch[1].trim() : safeName,
@@ -603,7 +602,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       const descMatch = content.match(/^description:\s*(.+)$/m);
       const stat = fs.statSync(mdPath);
 
-      const skill = await prisma.skill.create({
+      const skill = await prisma.postSkill.create({
         data: {
           userId,
           name: nameMatch ? nameMatch[1].trim() : safeName,
@@ -622,18 +621,18 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
   },
 
   async listPostSkills(userId: string) {
-    return prisma.skill.findMany({
+    return prisma.postSkill.findMany({
       where: { userId },
       orderBy: { createdAt: "desc" },
     });
   },
 
   async deletePostSkill(userId: string, skillId: string) {
-    const skill = await prisma.skill.findFirst({ where: { id: skillId, userId } });
+    const skill = await prisma.postSkill.findFirst({ where: { id: skillId, userId } });
     if (!skill) throw new WordPressServiceError("Skill not found.", 404);
 
     try { fs.rmSync(skill.filePath, { recursive: true, force: true }); } catch {}
-    await prisma.skill.delete({ where: { id: skillId } });
+    await prisma.postSkill.delete({ where: { id: skillId } });
     return { success: true };
   },
 
@@ -799,7 +798,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         prompt: params.prompt,
         skillId: params.skillId || null,
         siteId: params.siteId || null,
-        model: params.model || "gpt-4o",
+        model: params.model || "glm-5.2",
         status: "generating",
         startedAt: new Date(),
       },
@@ -817,7 +816,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       // Load skill content if provided
       let skillContent = "";
       if (skillId) {
-        const skill = await prisma.skill.findFirst({ where: { id: skillId, userId } });
+        const skill = await prisma.postSkill.findFirst({ where: { id: skillId, userId } });
         if (skill) {
           const mainFilePath = path.join(skill.filePath, skill.mainFile);
           if (fs.existsSync(mainFilePath)) {
@@ -964,13 +963,17 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
   },
 
   async getGenerationJob(jobId: string) {
-    return prisma.generationJob.findUnique({ where: { id: jobId } });
+    return prisma.generationJob.findUnique({
+      where: { id: jobId },
+      include: { skill: true },
+    });
   },
 
   async listGenerationJobs(userId: string) {
     return prisma.generationJob.findMany({
       where: { userId },
       orderBy: { createdAt: "desc" },
+      include: { skill: true },
     });
   },
 
