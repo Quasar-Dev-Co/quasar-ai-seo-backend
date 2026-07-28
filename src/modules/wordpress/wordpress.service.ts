@@ -920,17 +920,71 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
           throw new Error("AI returned empty content");
         }
 
-        // Parse the JSON response
+        // Parse the JSON response — AI often returns broken JSON with unescaped HTML
         let parsed: { title: string; metaDescription: string; body: string; slug: string; headings: string[]; imagePrompts?: Array<{ placement: string; prompt: string }> };
+        
+        // Step 1: Strip markdown fences if present
+        let cleanContent = content.trim();
+        if (cleanContent.startsWith("```")) {
+          cleanContent = cleanContent.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
+        }
+
         try {
-          parsed = JSON.parse(content);
+          parsed = JSON.parse(cleanContent);
         } catch {
-          // Try to extract JSON from the content
-          const jsonMatch = content.match(/\{[\s\S]*\}/);
-          if (jsonMatch) {
-            parsed = JSON.parse(jsonMatch[0]);
-          } else {
-            throw new Error("Failed to parse AI response as JSON");
+          // Step 2: Extract JSON object and try to repair common issues
+          const jsonMatch = cleanContent.match(/\{[\s\S]*\}/);
+          if (!jsonMatch) {
+            // Step 3: Last resort — extract fields individually with regex
+            const extractField = (field: string): string | null => {
+              const regex = new RegExp(`"${field}"\\s*:\\s*"([\\s\\S]*?)(?:"\\s*[,}\\n]|$)`, 'i');
+              const m = cleanContent.match(regex);
+              return m ? m[1] : null;
+            };
+            const extractArray = (field: string): string[] => {
+              const regex = new RegExp(`"${field}"\\s*:\\s*\\[([\\s\\S]*?)\\]`, 'i');
+              const m = cleanContent.match(regex);
+              if (!m) return [];
+              return m[1].split(',').map(s => s.replace(/"/g, '').trim()).filter(Boolean);
+            };
+            parsed = {
+              title: extractField("title") || "Untitled",
+              metaDescription: extractField("metaDescription") || "",
+              body: extractField("body") || cleanContent,
+              slug: extractField("slug") || "untitled",
+              headings: extractArray("headings"),
+            };
+          }
+          // Step 2b: Try parsing the extracted JSON
+          try {
+            parsed = JSON.parse(jsonMatch![0]);
+          } catch {
+            // Step 2c: Repair — escape unescaped newlines and control chars inside string values
+            let repaired = jsonMatch![0];
+            // Remove literal newlines and tabs inside string values (between quotes)
+            repaired = repaired.replace(/"(?:[^"\\]|\\.)*"/g, (match) => {
+              return match.replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t');
+            });
+            try {
+              parsed = JSON.parse(repaired);
+            } catch {
+              // Step 2d: More aggressive repair — try to fix unescaped quotes in HTML attributes
+              // Extract body field separately since it's usually the problem
+              const bodyMatch = repaired.match(/"body"\s*:\s*"([\s\S]*?)"\s*[,}]\s*"(?:headings|imagePrompts|slug|metaDescription)"/);
+              const bodyContent = bodyMatch ? bodyMatch[1] : "";
+              const titleMatch = repaired.match(/"title"\s*:\s*"([^"]*(?:\\.[^"]*)*)"/);
+              const metaMatch = repaired.match(/"metaDescription"\s*:\s*"([^"]*(?:\\.[^"]*)*)"/);
+              const slugMatch = repaired.match(/"slug"\s*:\s*"([^"]*(?:\\.[^"]*)*)"/);
+              const headingsMatch = repaired.match(/"headings"\s*:\s*\[([\s\S]*?)\]/);
+              
+              parsed = {
+                title: titleMatch ? JSON.parse('"' + titleMatch[1] + '"') : "Untitled",
+                metaDescription: metaMatch ? JSON.parse('"' + metaMatch[1] + '"') : "",
+                body: bodyContent || repaired,
+                slug: slugMatch ? JSON.parse('"' + slugMatch[1] + '"') : "untitled",
+                headings: headingsMatch ? headingsMatch[1].split(',').map(s => s.replace(/[\[\]"]/g, '').trim()).filter(Boolean) : [],
+              };
+            }
           }
         }
 
