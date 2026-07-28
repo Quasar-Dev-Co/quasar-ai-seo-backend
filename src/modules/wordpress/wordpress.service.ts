@@ -847,7 +847,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         }
       }
 
-      const systemPrompt = `You are an expert SEO content writer. Generate high-quality, SEO-optimized content based on the user's prompt.
+      const systemPrompt = `You are an expert SEO content writer generating ready-to-publish WordPress content. Generate high-quality, SEO-optimized content based on the user's prompt.
 
 ${skillContent ? `## Skill Instructions:\nFollow these skill instructions precisely:\n${skillContent}\n\n` : ""}${siteDataContext ? `${siteDataContext}\n\n` : ""}## Output Format:
 Return ONLY valid JSON with this exact structure (no markdown fences, no extra text):
@@ -856,15 +856,24 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
   "metaDescription": "Meta description (max 160 chars)",
   "slug": "url-slug-with-dashes",
   "headings": ["H2 heading 1", "H2 heading 2", ...],
-  "body": "Full HTML content with <h2>, <h3>, <p>, <ul>, <li>, <table>, <blockquote> tags. Do NOT include <h1>."
+  "body": "Full HTML content ready for WordPress publishing. Use <h2>, <h3>, <p>, <ul>, <ol>, <li>, <table>, <thead>, <tbody>, <tr>, <th>, <td>, <blockquote>, <strong>, <em>, <a href=...> tags. Do NOT include <h1>. Do NOT include image prompts or <!-- IMAGE: ... --> comments in the body. The body must be clean, publish-ready HTML.",
+  "imagePrompts": [
+    { "placement": "featured", "prompt": "Detailed image generation prompt for the featured/hero image" },
+    { "placement": "after-section-1", "prompt": "Detailed image generation prompt" }
+  ]
 }
 
 ## Critical Rules:
 1. Write directly in the language specified by the skill or prompt
 2. Follow the skill's structure, writing rules, and banned patterns checklist
 3. Include all required sections from the skill (tables, FAQ, CTA, schema, etc.)
-4. Use proper HTML tags in the body
-5. Return ONLY the JSON object, no markdown fences`;
+4. Use proper HTML tags in the body — this is going directly into WordPress
+5. The body must be CLEAN publish-ready HTML: no markdown, no code fences, no image prompt comments, no placeholder text
+6. Put ALL image generation prompts in the separate imagePrompts array, NOT in the body
+7. Each imagePrompts entry must have a "placement" (where in the article it goes, e.g. "featured", "after-intro", "after-section-2") and a "prompt" (the actual image generation prompt)
+8. Include FAQ schema markup as a <script type="application/ld+json"> tag at the end of the body if the skill requires it
+9. Include internal links to cluster pages using <a href="#slug"> format
+10. Return ONLY the JSON object, no markdown fences`;
 
       const messages = [
         { role: "system", content: systemPrompt },
@@ -912,7 +921,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         }
 
         // Parse the JSON response
-        let parsed: { title: string; metaDescription: string; body: string; slug: string; headings: string[] };
+        let parsed: { title: string; metaDescription: string; body: string; slug: string; headings: string[]; imagePrompts?: Array<{ placement: string; prompt: string }> };
         try {
           parsed = JSON.parse(content);
         } catch {
@@ -932,6 +941,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
           body: parsed.body || "",
           slug: parsed.slug || (parsed.title || "untitled").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
           headings: parsed.headings || [],
+          imagePrompts: parsed.imagePrompts || [],
           wordCount,
           readingTime: Math.max(1, Math.round(wordCount / 200)),
         };
