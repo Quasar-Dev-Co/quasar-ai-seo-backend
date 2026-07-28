@@ -877,7 +877,6 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         messages,
         max_tokens: env.WINDSURF_MAX_TOKENS,
         stream: false,
-        response_format: { type: "json_object" },
       };
 
       const headers: Record<string, string> = { "Content-Type": "application/json" };
