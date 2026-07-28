@@ -893,23 +893,44 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         headers.Authorization = `Bearer ${env.WINDSURF_API_KEY}`;
       }
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), env.WINDSURF_TIMEOUT_MS);
+      let resp: Response | null = null;
+      let lastError: Error | null = null;
+      const maxRetries = 3;
 
-      try {
-        const resp = await fetch(url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        });
+      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), env.WINDSURF_TIMEOUT_MS);
 
-        clearTimeout(timeoutId);
+        try {
+          resp = await fetch(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+            signal: controller.signal,
+          });
 
-        if (!resp.ok) {
-          const text = await resp.text();
-          throw new Error(`WindsurfAPI ${resp.status}: ${text.slice(0, 500)}`);
+          clearTimeout(timeoutId);
+
+          if (!resp.ok) {
+            const text = await resp.text();
+            throw new Error(`WindsurfAPI ${resp.status}: ${text.slice(0, 500)}`);
+          }
+
+          break; // success
+        } catch (err) {
+          clearTimeout(timeoutId);
+          lastError = err as Error;
+          console.error(`[WindsurfAPI] Attempt ${attempt}/${maxRetries} failed: ${(err as Error).message}`);
+
+          if (attempt < maxRetries) {
+            await new Promise(r => setTimeout(r, 5000));
+          }
         }
+      }
+
+      if (!resp || !resp.ok) {
+        throw new Error(`WindsurfAPI failed after ${maxRetries} attempts: ${lastError?.message || "unknown error"}`);
+      }
 
         const data = await resp.json() as {
           choices: Array<{ message: { content: string | null } }>;
@@ -1008,10 +1029,6 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             completedAt: new Date(),
           },
         });
-      } catch (error) {
-        clearTimeout(timeoutId);
-        throw error;
-      }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
       await prisma.generationJob.update({
