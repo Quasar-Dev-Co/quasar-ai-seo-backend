@@ -1,6 +1,52 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import fs from "node:fs";
+import path from "node:path";
+
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
+
+const execFileAsync = promisify(execFile);
+
+const STORAGE_DIR = path.resolve(env.STORAGE_DIR);
+
+const SKILL_MAIN_FILES = ["SKILL.md", "skill.md", "README.md", "readme.md"];
+
+function findSkillMainFile(skillDir: string): string | null {
+  for (const mainFile of SKILL_MAIN_FILES) {
+    const p = path.join(skillDir, mainFile);
+    if (fs.existsSync(p)) return p;
+  }
+  try {
+    for (const entry of fs.readdirSync(skillDir)) {
+      if (entry.endsWith(".md") && fs.statSync(path.join(skillDir, entry)).isFile()) {
+        return path.join(skillDir, entry);
+      }
+    }
+  } catch {}
+  return null;
+}
+
+function listSkillFiles(skillDir: string): string[] {
+  const files: string[] = [];
+  try {
+    function walk(dir: string, relPath = "") {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith(".") || entry.name === "__pycache__" || entry.name === "node_modules") continue;
+        const fullPath = path.join(dir, entry.name);
+        const rel = relPath ? `${relPath}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          walk(fullPath, rel);
+        } else {
+          files.push(rel);
+        }
+      }
+    }
+    walk(skillDir);
+  } catch {}
+  return files;
+}
 
 export class WordPressServiceError extends Error {
   statusCode: number;
@@ -471,5 +517,474 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       permalink: p.permalink,
       excerpt: p.excerpt,
     }));
+  },
+
+  // ─── Post Skills ───
+
+  async uploadPostSkill(userId: string, filename: string, base64Data: string) {
+    const safeName = filename.replace(/\.(zip|md|markdown)$/, "").replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase();
+    const isZip = filename.endsWith(".zip");
+    const skillsDir = path.join(STORAGE_DIR, "post-skills", userId);
+    fs.mkdirSync(skillsDir, { recursive: true });
+
+    if (isZip) {
+      const tmpZip = path.join(STORAGE_DIR, `${safeName}_${Date.now()}.zip`);
+      const skillDir = path.join(skillsDir, safeName);
+
+      try {
+        const buffer = Buffer.from(base64Data, "base64");
+        fs.writeFileSync(tmpZip, buffer);
+        fs.mkdirSync(skillDir, { recursive: true });
+        await execFileAsync("unzip", ["-o", tmpZip, "-d", skillDir], { timeout: 30000 });
+
+        // Clean junk
+        for (const entry of fs.readdirSync(skillDir, { withFileTypes: true })) {
+          if (entry.name.startsWith("._") || entry.name === ".DS_Store" || entry.name === "__MACOSX") {
+            fs.rmSync(path.join(skillDir, entry.name), { recursive: true, force: true });
+          }
+        }
+
+        // Flatten if single inner directory
+        const entries = fs.readdirSync(skillDir, { withFileTypes: true });
+        const dirs = entries.filter((e) => e.isDirectory());
+        const files = entries.filter((e) => e.isFile());
+        if (dirs.length === 1 && files.length === 0) {
+          const inner = path.join(skillDir, dirs[0].name);
+          for (const e of fs.readdirSync(inner, { withFileTypes: true })) {
+            fs.renameSync(path.join(inner, e.name), path.join(skillDir, e.name));
+          }
+          fs.rmdirSync(inner);
+        }
+
+        const mainFile = findSkillMainFile(skillDir);
+        if (!mainFile) {
+          fs.rmSync(skillDir, { recursive: true, force: true });
+          throw new WordPressServiceError("No .md file found in ZIP.", 400);
+        }
+
+        const allFiles = listSkillFiles(skillDir);
+        const content = fs.readFileSync(mainFile, "utf8");
+        const nameMatch = content.match(/^name:\s*(.+)$/m);
+        const descMatch = content.match(/^description:\s*(.+)$/m);
+        const stat = fs.statSync(tmpZip);
+        fs.unlinkSync(tmpZip);
+
+        // Store skill metadata in GenerationJob-compatible way — use Skill table
+        const skill = await prisma.skill.create({
+          data: {
+            userId,
+            name: nameMatch ? nameMatch[1].trim() : safeName,
+            slug: safeName,
+            description: descMatch ? descMatch[1].trim() : "",
+            fileName: filename,
+            filePath: skillDir,
+            fileSize: stat.size,
+            fileCount: allFiles.length,
+            mainFile: path.basename(mainFile),
+          },
+        });
+
+        return skill;
+      } catch (error) {
+        try { fs.unlinkSync(tmpZip); } catch {}
+        if (error instanceof WordPressServiceError) throw error;
+        throw new WordPressServiceError(`Upload failed: ${(error as Error).message}`, 500);
+      }
+    } else {
+      // Single .md file
+      const skillDir = path.join(skillsDir, safeName);
+      fs.mkdirSync(skillDir, { recursive: true });
+      const mdPath = path.join(skillDir, filename);
+      const buffer = Buffer.from(base64Data, "base64");
+      fs.writeFileSync(mdPath, buffer);
+
+      const content = buffer.toString("utf8");
+      const nameMatch = content.match(/^name:\s*(.+)$/m);
+      const descMatch = content.match(/^description:\s*(.+)$/m);
+      const stat = fs.statSync(mdPath);
+
+      const skill = await prisma.skill.create({
+        data: {
+          userId,
+          name: nameMatch ? nameMatch[1].trim() : safeName,
+          slug: safeName,
+          description: descMatch ? descMatch[1].trim() : "",
+          fileName: filename,
+          filePath: skillDir,
+          fileSize: stat.size,
+          fileCount: 1,
+          mainFile: filename,
+        },
+      });
+
+      return skill;
+    }
+  },
+
+  async listPostSkills(userId: string) {
+    return prisma.skill.findMany({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+    });
+  },
+
+  async deletePostSkill(userId: string, skillId: string) {
+    const skill = await prisma.skill.findFirst({ where: { id: skillId, userId } });
+    if (!skill) throw new WordPressServiceError("Skill not found.", 404);
+
+    try { fs.rmSync(skill.filePath, { recursive: true, force: true }); } catch {}
+    await prisma.skill.delete({ where: { id: skillId } });
+    return { success: true };
+  },
+
+  // ─── WordPress Site Data Sync ───
+
+  async syncSiteData(userId: string, siteId: string) {
+    const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+    if (!site) throw new WordPressServiceError("WordPress site not found.", 404);
+    if (!site.connected) throw new WordPressServiceError("Site is not connected.", 400);
+
+    const headers: Record<string, string> = { "X-Quasar-Token": site.token };
+
+    // Fetch site info
+    const infoRes = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/site-info`, { headers });
+    let siteInfo: Record<string, unknown> = {};
+    if (infoRes.ok) {
+      siteInfo = await infoRes.json() as Record<string, unknown>;
+    }
+
+    // Fetch categories
+    const catRes = await fetch(`${site.siteUrl}/wp-json/wp/v2/categories?per_page=100`, {
+      headers: { Authorization: `Basic ${Buffer.from(`${site.wpUsername}:${site.appPassword}`).toString("base64")}` },
+    });
+    let categories: Array<Record<string, unknown>> = [];
+    if (catRes.ok) {
+      categories = await catRes.json() as Array<Record<string, unknown>>;
+    }
+
+    // Fetch tags
+    const tagRes = await fetch(`${site.siteUrl}/wp-json/wp/v2/tags?per_page=100`, {
+      headers: { Authorization: `Basic ${Buffer.from(`${site.wpUsername}:${site.appPassword}`).toString("base64")}` },
+    });
+    let tags: Array<Record<string, unknown>> = [];
+    if (tagRes.ok) {
+      tags = await tagRes.json() as Array<Record<string, unknown>>;
+    }
+
+    // Fetch recent posts
+    const postsRes = await fetch(`${site.siteUrl}/wp-json/wp/v2/posts?per_page=20&_embed=1`, {
+      headers: { Authorization: `Basic ${Buffer.from(`${site.wpUsername}:${site.appPassword}`).toString("base64")}` },
+    });
+    let recentPosts: Array<Record<string, unknown>> = [];
+    let totalPosts = 0;
+    let totalDrafts = 0;
+    if (postsRes.ok) {
+      recentPosts = await postsRes.json() as Array<Record<string, unknown>>;
+      totalPosts = parseInt(postsRes.headers.get("x-wp-total") || "0", 10);
+    }
+
+    // Fetch pages count
+    const pagesRes = await fetch(`${site.siteUrl}/wp-json/wp/v2/pages?per_page=1`, {
+      headers: { Authorization: `Basic ${Buffer.from(`${site.wpUsername}:${site.appPassword}`).toString("base64")}` },
+    });
+    let totalPages = 0;
+    if (pagesRes.ok) {
+      totalPages = parseInt(pagesRes.headers.get("x-wp-total") || "0", 10);
+    }
+
+    // Fetch drafts count
+    const draftsRes = await fetch(`${site.siteUrl}/wp-json/wp/v2/posts?status=draft&per_page=1`, {
+      headers: { Authorization: `Basic ${Buffer.from(`${site.wpUsername}:${site.appPassword}`).toString("base64")}` },
+    });
+    if (draftsRes.ok) {
+      totalDrafts = parseInt(draftsRes.headers.get("x-wp-total") || "0", 10);
+    }
+
+    const data = {
+      siteUrl: site.siteUrl,
+      siteName: site.siteName,
+      siteDesc: (siteInfo.site_desc as string) || "",
+      wpVersion: (siteInfo.wp_version as string) || "",
+      language: (siteInfo.language as string) || "",
+      timezone: (siteInfo.timezone as string) || "",
+      adminEmail: (siteInfo.admin_email as string) || "",
+      categories: categories.map((c) => ({
+        id: c.id as number,
+        name: c.name as string,
+        slug: c.slug as string,
+        count: c.count as number,
+      })),
+      tags: tags.map((t) => ({
+        id: t.id as number,
+        name: t.name as string,
+        slug: t.slug as string,
+        count: t.count as number,
+      })),
+      recentPosts: recentPosts.map((p) => ({
+        id: p.id as number,
+        title: ((p.title as Record<string, string>)?.rendered) || "",
+        status: p.status as string,
+        date: p.date as string,
+        excerpt: ((p.excerpt as Record<string, string>)?.rendered || "").replace(/<[^>]*>/g, "").trim(),
+      })),
+      totalPages,
+      totalPosts,
+      totalDrafts,
+    };
+
+    // Upsert site data
+    const siteData = await prisma.wordPressSiteData.upsert({
+      where: { siteId: site.id },
+      update: {
+        siteUrl: data.siteUrl,
+        siteName: data.siteName,
+        siteDesc: data.siteDesc,
+        wpVersion: data.wpVersion,
+        language: data.language,
+        timezone: data.timezone,
+        adminEmail: data.adminEmail,
+        categories: data.categories,
+        tags: data.tags,
+        recentPosts: data.recentPosts,
+        totalPages: data.totalPages,
+        totalPosts: data.totalPosts,
+        totalDrafts: data.totalDrafts,
+        syncedAt: new Date(),
+      },
+      create: {
+        siteId: site.id,
+        siteUrl: data.siteUrl,
+        siteName: data.siteName,
+        siteDesc: data.siteDesc,
+        wpVersion: data.wpVersion,
+        language: data.language,
+        timezone: data.timezone,
+        adminEmail: data.adminEmail,
+        categories: data.categories,
+        tags: data.tags,
+        recentPosts: data.recentPosts,
+        totalPages: data.totalPages,
+        totalPosts: data.totalPosts,
+        totalDrafts: data.totalDrafts,
+      },
+    });
+
+    await prisma.wordPressSite.update({
+      where: { id: site.id },
+      data: { lastSyncAt: new Date() },
+    });
+
+    return siteData;
+  },
+
+  async getSiteData(userId: string, siteId: string) {
+    const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+    if (!site) throw new WordPressServiceError("WordPress site not found.", 404);
+
+    const siteData = await prisma.wordPressSiteData.findUnique({ where: { siteId } });
+    return siteData;
+  },
+
+  // ─── AI Generation via WindsurfAPI ───
+
+  async generateWithWindsurf(userId: string, params: {
+    prompt: string;
+    skillId?: string;
+    model?: string;
+    siteId?: string;
+  }) {
+    const job = await prisma.generationJob.create({
+      data: {
+        userId,
+        prompt: params.prompt,
+        skillId: params.skillId || null,
+        siteId: params.siteId || null,
+        model: params.model || "gpt-4o",
+        status: "generating",
+        startedAt: new Date(),
+      },
+    });
+
+    this.runGenerationLoop(job.id, userId, params.prompt, params.skillId, params.model, params.siteId).catch((error) => {
+      logger.error({ error }, `Generation job ${job.id} failed`);
+    });
+
+    return job;
+  },
+
+  async runGenerationLoop(jobId: string, userId: string, prompt: string, skillId?: string, model?: string, siteId?: string) {
+    try {
+      // Load skill content if provided
+      let skillContent = "";
+      if (skillId) {
+        const skill = await prisma.skill.findFirst({ where: { id: skillId, userId } });
+        if (skill) {
+          const mainFilePath = path.join(skill.filePath, skill.mainFile);
+          if (fs.existsSync(mainFilePath)) {
+            const rawContent = fs.readFileSync(mainFilePath, "utf8");
+            skillContent = rawContent.length > 12000
+              ? rawContent.slice(0, 12000) + "\n\n... (truncated)"
+              : rawContent;
+          }
+          const allFiles = listSkillFiles(skill.filePath);
+          if (allFiles.length > 1) {
+            skillContent += `\n\n## Additional skill files:\n${allFiles.map((f) => `- ${f}`).join("\n")}`;
+          }
+        }
+      }
+
+      // Load site data if provided
+      let siteDataContext = "";
+      if (siteId) {
+        const siteData = await prisma.wordPressSiteData.findUnique({ where: { siteId } });
+        if (siteData) {
+          siteDataContext = `\n\n## WordPress Site Context:
+- Site: ${siteData.siteName} (${siteData.siteUrl})
+- Language: ${siteData.language}
+- Total posts: ${siteData.totalPosts}
+- Categories: ${(siteData.categories as Array<Record<string, unknown>>).map((c) => c.name).join(", ")}
+- Tags: ${(siteData.tags as Array<Record<string, unknown>>).map((t) => t.name).join(", ")}
+- Recent posts: ${(siteData.recentPosts as Array<Record<string, unknown>>).map((p) => p.title).join(", ")}`;
+        }
+      }
+
+      const systemPrompt = `You are an expert SEO content writer. Generate high-quality, SEO-optimized content based on the user's prompt.
+
+${skillContent ? `## Skill Instructions:\nFollow these skill instructions precisely:\n${skillContent}\n\n` : ""}${siteDataContext ? `${siteDataContext}\n\n` : ""}## Output Format:
+Return ONLY valid JSON with this exact structure (no markdown fences, no extra text):
+{
+  "title": "SEO-optimized catchy title (max 60 chars)",
+  "metaDescription": "Meta description (max 160 chars)",
+  "slug": "url-slug-with-dashes",
+  "headings": ["H2 heading 1", "H2 heading 2", ...],
+  "body": "Full HTML content with <h2>, <h3>, <p>, <ul>, <li>, <table>, <blockquote> tags. Do NOT include <h1>."
+}
+
+## Critical Rules:
+1. Write directly in the language specified by the skill or prompt
+2. Follow the skill's structure, writing rules, and banned patterns checklist
+3. Include all required sections from the skill (tables, FAQ, CTA, schema, etc.)
+4. Use proper HTML tags in the body
+5. Return ONLY the JSON object, no markdown fences`;
+
+      const messages = [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: prompt },
+      ];
+
+      const url = `${env.WINDSURF_API_URL}/v1/chat/completions`;
+      const body: Record<string, unknown> = {
+        model: model || env.WINDSURF_DEFAULT_MODEL,
+        messages,
+        max_tokens: env.WINDSURF_MAX_TOKENS,
+        stream: false,
+        response_format: { type: "json_object" },
+      };
+
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (env.WINDSURF_API_KEY) {
+        headers.Authorization = `Bearer ${env.WINDSURF_API_KEY}`;
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), env.WINDSURF_TIMEOUT_MS);
+
+      try {
+        const resp = await fetch(url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+
+        clearTimeout(timeoutId);
+
+        if (!resp.ok) {
+          const text = await resp.text();
+          throw new Error(`WindsurfAPI ${resp.status}: ${text.slice(0, 500)}`);
+        }
+
+        const data = await resp.json() as {
+          choices: Array<{ message: { content: string | null } }>;
+        };
+
+        const content = data.choices?.[0]?.message?.content;
+        if (!content) {
+          throw new Error("AI returned empty content");
+        }
+
+        // Parse the JSON response
+        let parsed: { title: string; metaDescription: string; body: string; slug: string; headings: string[] };
+        try {
+          parsed = JSON.parse(content);
+        } catch {
+          // Try to extract JSON from the content
+          const jsonMatch = content.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            parsed = JSON.parse(jsonMatch[0]);
+          } else {
+            throw new Error("Failed to parse AI response as JSON");
+          }
+        }
+
+        const wordCount = (parsed.body || "").replace(/<[^>]*>/g, "").split(/\s+/).filter(Boolean).length;
+        const result = {
+          title: parsed.title || "Untitled",
+          metaDescription: parsed.metaDescription || "",
+          body: parsed.body || "",
+          slug: parsed.slug || (parsed.title || "untitled").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+          headings: parsed.headings || [],
+          wordCount,
+          readingTime: Math.max(1, Math.round(wordCount / 200)),
+        };
+
+        await prisma.generationJob.update({
+          where: { id: jobId },
+          data: {
+            status: "completed",
+            result: result as unknown as import("@prisma/client").Prisma.JsonObject,
+            completedAt: new Date(),
+          },
+        });
+      } catch (error) {
+        clearTimeout(timeoutId);
+        throw error;
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error";
+      await prisma.generationJob.update({
+        where: { id: jobId },
+        data: {
+          status: "failed",
+          errorMessage: message,
+          completedAt: new Date(),
+        },
+      });
+    }
+  },
+
+  async getGenerationJob(jobId: string) {
+    return prisma.generationJob.findUnique({ where: { id: jobId } });
+  },
+
+  async listGenerationJobs(userId: string) {
+    return prisma.generationJob.findMany({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+    });
+  },
+
+  async listModels() {
+    const url = `${env.WINDSURF_API_URL}/v1/models`;
+    const headers: Record<string, string> = {};
+    if (env.WINDSURF_API_KEY) {
+      headers.Authorization = `Bearer ${env.WINDSURF_API_KEY}`;
+    }
+    const resp = await fetch(url, { headers });
+    if (!resp.ok) {
+      throw new WordPressServiceError(`WindsurfAPI ${resp.status}`, 502);
+    }
+    const data = await resp.json() as { data: Array<{ id: string; _label?: string }> };
+    return data.data.map((m) => ({ id: m.id, label: m._label }));
   },
 };

@@ -1,0 +1,274 @@
+export declare class WordPressServiceError extends Error {
+    statusCode: number;
+    constructor(message: string, statusCode: number);
+}
+interface GeneratedContent {
+    title: string;
+    metaDescription: string;
+    body: string;
+    wordCount: number;
+    readingTime: number;
+    slug: string;
+    headings: string[];
+}
+export declare const wordpressService: {
+    /**
+     * Generate SEO-optimized content from a prompt using OpenAI.
+     */
+    generateContent(userId: string, params: {
+        prompt: string;
+        contentType?: string;
+        tone?: string;
+        wordCount?: number;
+        language?: string;
+        audience?: string;
+        callToAction?: string;
+        secondaryKeywords?: string;
+        outline?: string;
+    }): Promise<GeneratedContent>;
+    /**
+     * Connect a WordPress site by verifying the token with the plugin's REST API.
+     */
+    connectSite(userId: string, siteUrl: string, token: string): Promise<{
+        id: string;
+        createdAt: Date;
+        updatedAt: Date;
+        userId: string;
+        siteUrl: string;
+        siteName: string;
+        token: string;
+        appPassword: string;
+        wpUsername: string;
+        connected: boolean;
+        lastSyncAt: Date | null;
+    }>;
+    /**
+     * Disconnect a WordPress site.
+     */
+    disconnectSite(userId: string, siteUrl: string): Promise<{
+        success: boolean;
+    }>;
+    /**
+     * Get all connected WordPress sites for a user.
+     */
+    getSites(userId: string): Promise<{
+        id: string;
+        siteUrl: string;
+        siteName: string;
+        connected: boolean;
+        lastSyncAt: Date | null;
+        postCount: number;
+        recentPosts: {
+            id: string;
+            title: string;
+            status: import("@prisma/client").$Enums.WordPressPostStatus;
+            createdAt: Date;
+            permalink: string | null;
+        }[];
+    }[]>;
+    /**
+     * Get a single WordPress site with its posts.
+     */
+    getSite(userId: string, siteId: string): Promise<{
+        posts: {
+            content: string;
+            title: string;
+            id: string;
+            createdAt: Date;
+            updatedAt: Date;
+            status: import("@prisma/client").$Enums.WordPressPostStatus;
+            tags: string[];
+            siteId: string;
+            wpPostId: number | null;
+            excerpt: string;
+            categories: string[];
+            featuredImage: string | null;
+            scheduledDate: string | null;
+            permalink: string | null;
+        }[];
+    } & {
+        id: string;
+        createdAt: Date;
+        updatedAt: Date;
+        userId: string;
+        siteUrl: string;
+        siteName: string;
+        token: string;
+        appPassword: string;
+        wpUsername: string;
+        connected: boolean;
+        lastSyncAt: Date | null;
+    }>;
+    /**
+     * Publish a post to WordPress via the WP REST API.
+     */
+    publishPost(userId: string, siteId: string, postData: {
+        title: string;
+        content: string;
+        excerpt?: string;
+        status?: "draft" | "publish" | "future";
+        categories?: string[];
+        tags?: string[];
+        featuredImage?: string;
+        scheduledDate?: string;
+    }): Promise<{
+        id: string;
+        wpPostId: number;
+        title: string;
+        status: import("@prisma/client").$Enums.WordPressPostStatus;
+        permalink: string;
+    }>;
+    /**
+     * Get posts for a WordPress site (from our database).
+     */
+    getPosts(userId: string, siteId: string): Promise<{
+        content: string;
+        title: string;
+        id: string;
+        createdAt: Date;
+        updatedAt: Date;
+        status: import("@prisma/client").$Enums.WordPressPostStatus;
+        tags: string[];
+        siteId: string;
+        wpPostId: number | null;
+        excerpt: string;
+        categories: string[];
+        featuredImage: string | null;
+        scheduledDate: string | null;
+        permalink: string | null;
+    }[]>;
+    /**
+     * Sync posts from WordPress (fetch from WP REST API and update our DB).
+     */
+    syncPosts(userId: string, siteId: string): Promise<{
+        wpPostId: number;
+        title: string;
+        status: string;
+        date: string;
+        permalink: string;
+        excerpt: string;
+    }[]>;
+    uploadPostSkill(userId: string, filename: string, base64Data: string): Promise<{
+        name: string;
+        id: string;
+        createdAt: Date;
+        updatedAt: Date;
+        slug: string;
+        description: string;
+        userId: string;
+        fileName: string;
+        filePath: string;
+        fileSize: number;
+        fileCount: number;
+        mainFile: string;
+    }>;
+    listPostSkills(userId: string): Promise<{
+        name: string;
+        id: string;
+        createdAt: Date;
+        updatedAt: Date;
+        slug: string;
+        description: string;
+        userId: string;
+        fileName: string;
+        filePath: string;
+        fileSize: number;
+        fileCount: number;
+        mainFile: string;
+    }[]>;
+    deletePostSkill(userId: string, skillId: string): Promise<{
+        success: boolean;
+    }>;
+    syncSiteData(userId: string, siteId: string): Promise<{
+        language: string;
+        id: string;
+        tags: import("@prisma/client/runtime/library").JsonValue;
+        siteUrl: string;
+        siteName: string;
+        siteId: string;
+        categories: import("@prisma/client/runtime/library").JsonValue;
+        siteDesc: string;
+        wpVersion: string;
+        timezone: string;
+        adminEmail: string;
+        recentPosts: import("@prisma/client/runtime/library").JsonValue;
+        totalPages: number;
+        totalPosts: number;
+        totalDrafts: number;
+        syncedAt: Date;
+    }>;
+    getSiteData(userId: string, siteId: string): Promise<{
+        language: string;
+        id: string;
+        tags: import("@prisma/client/runtime/library").JsonValue;
+        siteUrl: string;
+        siteName: string;
+        siteId: string;
+        categories: import("@prisma/client/runtime/library").JsonValue;
+        siteDesc: string;
+        wpVersion: string;
+        timezone: string;
+        adminEmail: string;
+        recentPosts: import("@prisma/client/runtime/library").JsonValue;
+        totalPages: number;
+        totalPosts: number;
+        totalDrafts: number;
+        syncedAt: Date;
+    } | null>;
+    generateWithWindsurf(userId: string, params: {
+        prompt: string;
+        skillId?: string;
+        model?: string;
+        siteId?: string;
+    }): Promise<{
+        result: import("@prisma/client/runtime/library").JsonValue | null;
+        model: string;
+        id: string;
+        createdAt: Date;
+        updatedAt: Date;
+        userId: string;
+        status: import("@prisma/client").$Enums.GenerationStatus;
+        skillId: string | null;
+        prompt: string;
+        errorMessage: string | null;
+        startedAt: Date | null;
+        completedAt: Date | null;
+        siteId: string | null;
+    }>;
+    runGenerationLoop(jobId: string, userId: string, prompt: string, skillId?: string, model?: string, siteId?: string): Promise<void>;
+    getGenerationJob(jobId: string): Promise<{
+        result: import("@prisma/client/runtime/library").JsonValue | null;
+        model: string;
+        id: string;
+        createdAt: Date;
+        updatedAt: Date;
+        userId: string;
+        status: import("@prisma/client").$Enums.GenerationStatus;
+        skillId: string | null;
+        prompt: string;
+        errorMessage: string | null;
+        startedAt: Date | null;
+        completedAt: Date | null;
+        siteId: string | null;
+    } | null>;
+    listGenerationJobs(userId: string): Promise<{
+        result: import("@prisma/client/runtime/library").JsonValue | null;
+        model: string;
+        id: string;
+        createdAt: Date;
+        updatedAt: Date;
+        userId: string;
+        status: import("@prisma/client").$Enums.GenerationStatus;
+        skillId: string | null;
+        prompt: string;
+        errorMessage: string | null;
+        startedAt: Date | null;
+        completedAt: Date | null;
+        siteId: string | null;
+    }[]>;
+    listModels(): Promise<{
+        id: string;
+        label: string | undefined;
+    }[]>;
+};
+export {};

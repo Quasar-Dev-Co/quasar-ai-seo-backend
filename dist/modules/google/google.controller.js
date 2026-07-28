@@ -106,6 +106,28 @@ export async function searchConsoleAnalyticsController(request, response) {
         response.status(500).json({ message: "Internal server error." });
     }
 }
+export async function searchConsoleDailyController(request, response) {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    const { siteUrl, startDate, endDate } = request.query;
+    if (!siteUrl || !startDate || !endDate) {
+        response.status(400).json({ message: "siteUrl, startDate, and endDate are required." });
+        return;
+    }
+    try {
+        const rows = await googleService.getSearchConsoleDaily(request.user.sub, siteUrl, startDate, endDate);
+        response.json({ rows });
+    }
+    catch (error) {
+        if (error instanceof GoogleServiceError) {
+            response.status(error.statusCode).json({ message: error.message });
+            return;
+        }
+        response.status(500).json({ message: "Internal server error." });
+    }
+}
 export async function analyticsPropertiesController(request, response) {
     if (!request.user) {
         response.status(401).json({ message: "Not authenticated." });

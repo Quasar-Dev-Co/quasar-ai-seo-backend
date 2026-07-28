@@ -5,6 +5,7 @@ export declare function statusController(request: Request, response: Response): 
 export declare function disconnectController(request: Request, response: Response): Promise<void>;
 export declare function searchConsoleSitesController(request: Request, response: Response): Promise<void>;
 export declare function searchConsoleAnalyticsController(request: Request, response: Response): Promise<void>;
+export declare function searchConsoleDailyController(request: Request, response: Response): Promise<void>;
 export declare function analyticsPropertiesController(request: Request, response: Response): Promise<void>;
 export declare function analyticsDataController(request: Request, response: Response): Promise<void>;
 export declare function sheetsListController(request: Request, response: Response): Promise<void>;

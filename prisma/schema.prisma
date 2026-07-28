@@ -351,6 +351,7 @@ model WordPressSite {
   updatedAt    DateTime         @updatedAt
   user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   posts        WordPressPost[]
+  siteData     WordPressSiteData?
 
   @@index([userId])
   @@unique([userId, siteUrl])
@@ -383,4 +384,50 @@ model WordPressPost {
 
   @@index([siteId])
   @@index([siteId, status])
+}
+
+model WordPressSiteData {
+  id           String   @id @default(uuid())
+  siteId       String   @unique
+  siteUrl      String   @default("")
+  siteName     String   @default("")
+  siteDesc     String   @default("")
+  wpVersion    String   @default("")
+  language     String   @default("")
+  timezone     String   @default("")
+  adminEmail   String   @default("")
+  categories   Json     @default("[]")
+  tags         Json     @default("[]")
+  recentPosts  Json     @default("[]")
+  totalPages   Int      @default(0)
+  totalPosts   Int      @default(0)
+  totalDrafts  Int      @default(0)
+  syncedAt     DateTime @default(now())
+  site         WordPressSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+}
+
+enum GenerationStatus {
+  idle
+  generating
+  completed
+  failed
+}
+
+model GenerationJob {
+  id           String           @id @default(uuid())
+  userId       String
+  prompt       String
+  status       GenerationStatus  @default(idle)
+  result       Json?
+  errorMessage String?
+  skillId      String?
+  siteId       String?
+  model        String           @default("gpt-4o")
+  startedAt    DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([userId])
+  @@index([status])
 }

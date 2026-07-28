@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { connectController, callbackController, statusController, disconnectController, searchConsoleSitesController, searchConsoleAnalyticsController, analyticsPropertiesController, analyticsDataController, sheetsListController, sheetsReadController, sheetsWriteTasksController, sheetsCreateController, sheetsDeleteController, sheetsWriteTemplateController, sheetsImportTasksController, } from "./google.controller.js";
+import { connectController, callbackController, statusController, disconnectController, searchConsoleSitesController, searchConsoleAnalyticsController, searchConsoleDailyController, analyticsPropertiesController, analyticsDataController, sheetsListController, sheetsReadController, sheetsWriteTasksController, sheetsCreateController, sheetsDeleteController, sheetsWriteTemplateController, sheetsImportTasksController, } from "./google.controller.js";
 import { requireAuth } from "../auth/auth.middleware.js";
 export const googleRouter = Router();
 googleRouter.get("/connect", requireAuth, connectController);
@@ -8,6 +8,7 @@ googleRouter.get("/status", requireAuth, statusController);
 googleRouter.post("/disconnect", requireAuth, disconnectController);
 googleRouter.get("/search-console/sites", requireAuth, searchConsoleSitesController);
 googleRouter.get("/search-console/analytics", requireAuth, searchConsoleAnalyticsController);
+googleRouter.get("/search-console/daily", requireAuth, searchConsoleDailyController);
 googleRouter.get("/analytics/properties", requireAuth, analyticsPropertiesController);
 googleRouter.get("/analytics/data", requireAuth, analyticsDataController);
 googleRouter.get("/sheets", requireAuth, sheetsListController);

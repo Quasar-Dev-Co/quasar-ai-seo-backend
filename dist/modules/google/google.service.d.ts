@@ -19,6 +19,13 @@ export declare const googleService: {
         ctr: number;
         position: number;
     }[]>;
+    getSearchConsoleDaily(userId: string, siteUrl: string, startDate: string, endDate: string): Promise<{
+        date: string;
+        clicks: number;
+        impressions: number;
+        ctr: number;
+        position: number;
+    }[]>;
     getAnalyticsProperties(userId: string): Promise<{
         propertyId: string;
         displayName: string;

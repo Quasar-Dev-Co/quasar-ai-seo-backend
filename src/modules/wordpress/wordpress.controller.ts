@@ -213,3 +213,120 @@ export async function syncPostsController(request: Request, response: Response) 
     response.status(500).json({ message: "Internal server error." });
   }
 }
+
+// ─── Post Skills ───
+
+export async function listPostSkillsController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    const skills = await wordpressService.listPostSkills(request.user.sub);
+    response.json({ skills });
+  } catch (error) {
+    if (error instanceof WordPressServiceError) { response.status(error.statusCode).json({ message: error.message }); return; }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+export async function uploadPostSkillController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const { filename, data } = request.body as { filename?: string; data?: string };
+  if (!filename || !data) { response.status(400).json({ message: "filename and data are required." }); return; }
+  try {
+    const skill = await wordpressService.uploadPostSkill(request.user.sub, filename, data);
+    response.json({ skill });
+  } catch (error) {
+    if (error instanceof WordPressServiceError) { response.status(error.statusCode).json({ message: error.message }); return; }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+export async function deletePostSkillController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const { skillId } = request.params as { skillId: string };
+  try {
+    const result = await wordpressService.deletePostSkill(request.user.sub, skillId);
+    response.json(result);
+  } catch (error) {
+    if (error instanceof WordPressServiceError) { response.status(error.statusCode).json({ message: error.message }); return; }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+// ─── Site Data Sync ───
+
+export async function syncSiteDataController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const { siteId } = request.params as { siteId: string };
+  try {
+    const data = await wordpressService.syncSiteData(request.user.sub, siteId);
+    response.json({ success: true, data });
+  } catch (error) {
+    if (error instanceof WordPressServiceError) { response.status(error.statusCode).json({ message: error.message }); return; }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+export async function getSiteDataController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const { siteId } = request.params as { siteId: string };
+  try {
+    const data = await wordpressService.getSiteData(request.user.sub, siteId);
+    response.json({ data });
+  } catch (error) {
+    if (error instanceof WordPressServiceError) { response.status(error.statusCode).json({ message: error.message }); return; }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+// ─── AI Generation via WindsurfAPI ───
+
+export async function generateWindsurfController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const body = request.body as { prompt?: string; skillId?: string; model?: string; siteId?: string };
+  if (!body.prompt) { response.status(400).json({ message: "prompt is required." }); return; }
+  try {
+    const job = await wordpressService.generateWithWindsurf(request.user.sub, {
+      prompt: body.prompt,
+      skillId: body.skillId,
+      model: body.model,
+      siteId: body.siteId,
+    });
+    response.json({ job });
+  } catch (error) {
+    if (error instanceof WordPressServiceError) { response.status(error.statusCode).json({ message: error.message }); return; }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+export async function getGenerationJobController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const { jobId } = request.params as { jobId: string };
+  try {
+    const job = await wordpressService.getGenerationJob(jobId);
+    if (!job) { response.status(404).json({ message: "Job not found." }); return; }
+    response.json({ job });
+  } catch {
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+export async function listGenerationJobsController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    const jobs = await wordpressService.listGenerationJobs(request.user.sub);
+    response.json({ jobs });
+  } catch {
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+// ─── AI Models ───
+
+export async function listModelsController(_request: Request, response: Response) {
+  try {
+    const models = await wordpressService.listModels();
+    response.json({ models });
+  } catch {
+    response.status(500).json({ message: "Failed to fetch models." });
+  }
+}
