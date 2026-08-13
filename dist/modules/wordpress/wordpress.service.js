@@ -694,7 +694,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 - Recent posts: ${siteData.recentPosts.map((p) => p.title).join(", ")}`;
                 }
             }
-            const systemPrompt = `You are an expert SEO content writer. Generate high-quality, SEO-optimized content based on the user's prompt.
+            const systemPrompt = `You are an expert SEO content writer generating ready-to-publish WordPress content. Generate high-quality, SEO-optimized content based on the user's prompt.
 
 ${skillContent ? `## Skill Instructions:\nFollow these skill instructions precisely:\n${skillContent}\n\n` : ""}${siteDataContext ? `${siteDataContext}\n\n` : ""}## Output Format:
 Return ONLY valid JSON with this exact structure (no markdown fences, no extra text):
@@ -703,15 +703,24 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
   "metaDescription": "Meta description (max 160 chars)",
   "slug": "url-slug-with-dashes",
   "headings": ["H2 heading 1", "H2 heading 2", ...],
-  "body": "Full HTML content with <h2>, <h3>, <p>, <ul>, <li>, <table>, <blockquote> tags. Do NOT include <h1>."
+  "body": "Full HTML content ready for WordPress publishing. Use <h2>, <h3>, <p>, <ul>, <ol>, <li>, <table>, <thead>, <tbody>, <tr>, <th>, <td>, <blockquote>, <strong>, <em>, <a href=...> tags. Do NOT include <h1>. Do NOT include image prompts or <!-- IMAGE: ... --> comments in the body. The body must be clean, publish-ready HTML.",
+  "imagePrompts": [
+    { "placement": "featured", "prompt": "Detailed image generation prompt for the featured/hero image" },
+    { "placement": "after-section-1", "prompt": "Detailed image generation prompt" }
+  ]
 }
 
 ## Critical Rules:
 1. Write directly in the language specified by the skill or prompt
 2. Follow the skill's structure, writing rules, and banned patterns checklist
 3. Include all required sections from the skill (tables, FAQ, CTA, schema, etc.)
-4. Use proper HTML tags in the body
-5. Return ONLY the JSON object, no markdown fences`;
+4. Use proper HTML tags in the body — this is going directly into WordPress
+5. The body must be CLEAN publish-ready HTML: no markdown, no code fences, no image prompt comments, no placeholder text
+6. Put ALL image generation prompts in the separate imagePrompts array, NOT in the body
+7. Each imagePrompts entry must have a "placement" (where in the article it goes, e.g. "featured", "after-intro", "after-section-2") and a "prompt" (the actual image generation prompt)
+8. Include FAQ schema markup as a <script type="application/ld+json"> tag at the end of the body if the skill requires it
+9. Include internal links to cluster pages using <a href="#slug"> format
+10. Return ONLY the JSON object, no markdown fences`;
             const messages = [
                 { role: "system", content: systemPrompt },
                 { role: "user", content: prompt },
@@ -727,63 +736,130 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             if (env.WINDSURF_API_KEY) {
                 headers.Authorization = `Bearer ${env.WINDSURF_API_KEY}`;
             }
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), env.WINDSURF_TIMEOUT_MS);
-            try {
-                const resp = await fetch(url, {
-                    method: "POST",
-                    headers,
-                    body: JSON.stringify(body),
-                    signal: controller.signal,
-                });
-                clearTimeout(timeoutId);
-                if (!resp.ok) {
-                    const text = await resp.text();
-                    throw new Error(`WindsurfAPI ${resp.status}: ${text.slice(0, 500)}`);
-                }
-                const data = await resp.json();
-                const content = data.choices?.[0]?.message?.content;
-                if (!content) {
-                    throw new Error("AI returned empty content");
-                }
-                // Parse the JSON response
-                let parsed;
+            let resp = null;
+            let lastError = null;
+            const maxRetries = 3;
+            for (let attempt = 1; attempt <= maxRetries; attempt++) {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), env.WINDSURF_TIMEOUT_MS);
                 try {
-                    parsed = JSON.parse(content);
+                    resp = await fetch(url, {
+                        method: "POST",
+                        headers,
+                        body: JSON.stringify(body),
+                        signal: controller.signal,
+                    });
+                    clearTimeout(timeoutId);
+                    if (!resp.ok) {
+                        const text = await resp.text();
+                        throw new Error(`WindsurfAPI ${resp.status}: ${text.slice(0, 500)}`);
+                    }
+                    break; // success
+                }
+                catch (err) {
+                    clearTimeout(timeoutId);
+                    lastError = err;
+                    console.error(`[WindsurfAPI] Attempt ${attempt}/${maxRetries} failed: ${err.message}`);
+                    if (attempt < maxRetries) {
+                        await new Promise(r => setTimeout(r, 5000));
+                    }
+                }
+            }
+            if (!resp || !resp.ok) {
+                throw new Error(`WindsurfAPI failed after ${maxRetries} attempts: ${lastError?.message || "unknown error"}`);
+            }
+            const data = await resp.json();
+            const content = data.choices?.[0]?.message?.content;
+            if (!content) {
+                throw new Error("AI returned empty content");
+            }
+            // Parse the JSON response — AI often returns broken JSON with unescaped HTML
+            let parsed;
+            // Step 1: Strip markdown fences if present
+            let cleanContent = content.trim();
+            if (cleanContent.startsWith("```")) {
+                cleanContent = cleanContent.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
+            }
+            try {
+                parsed = JSON.parse(cleanContent);
+            }
+            catch {
+                // Step 2: Extract JSON object and try to repair common issues
+                const jsonMatch = cleanContent.match(/\{[\s\S]*\}/);
+                if (!jsonMatch) {
+                    // Step 3: Last resort — extract fields individually with regex
+                    const extractField = (field) => {
+                        const regex = new RegExp(`"${field}"\\s*:\\s*"([\\s\\S]*?)(?:"\\s*[,}\\n]|$)`, 'i');
+                        const m = cleanContent.match(regex);
+                        return m ? m[1] : null;
+                    };
+                    const extractArray = (field) => {
+                        const regex = new RegExp(`"${field}"\\s*:\\s*\\[([\\s\\S]*?)\\]`, 'i');
+                        const m = cleanContent.match(regex);
+                        if (!m)
+                            return [];
+                        return m[1].split(',').map(s => s.replace(/"/g, '').trim()).filter(Boolean);
+                    };
+                    parsed = {
+                        title: extractField("title") || "Untitled",
+                        metaDescription: extractField("metaDescription") || "",
+                        body: extractField("body") || cleanContent,
+                        slug: extractField("slug") || "untitled",
+                        headings: extractArray("headings"),
+                    };
+                }
+                // Step 2b: Try parsing the extracted JSON
+                try {
+                    parsed = JSON.parse(jsonMatch[0]);
                 }
                 catch {
-                    // Try to extract JSON from the content
-                    const jsonMatch = content.match(/\{[\s\S]*\}/);
-                    if (jsonMatch) {
-                        parsed = JSON.parse(jsonMatch[0]);
+                    // Step 2c: Repair — escape unescaped newlines and control chars inside string values
+                    let repaired = jsonMatch[0];
+                    // Remove literal newlines and tabs inside string values (between quotes)
+                    repaired = repaired.replace(/"(?:[^"\\]|\\.)*"/g, (match) => {
+                        return match.replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t');
+                    });
+                    try {
+                        parsed = JSON.parse(repaired);
                     }
-                    else {
-                        throw new Error("Failed to parse AI response as JSON");
+                    catch {
+                        // Step 2d: More aggressive repair — try to fix unescaped quotes in HTML attributes
+                        // Extract body field separately since it's usually the problem
+                        const bodyMatch = repaired.match(/"body"\s*:\s*"([\s\S]*?)"\s*[,}]\s*"(?:headings|imagePrompts|slug|metaDescription)"/);
+                        const bodyContent = bodyMatch ? bodyMatch[1] : "";
+                        const titleMatch = repaired.match(/"title"\s*:\s*"([^"]*(?:\\.[^"]*)*)"/);
+                        const metaMatch = repaired.match(/"metaDescription"\s*:\s*"([^"]*(?:\\.[^"]*)*)"/);
+                        const slugMatch = repaired.match(/"slug"\s*:\s*"([^"]*(?:\\.[^"]*)*)"/);
+                        const headingsMatch = repaired.match(/"headings"\s*:\s*\[([\s\S]*?)\]/);
+                        parsed = {
+                            title: titleMatch ? JSON.parse('"' + titleMatch[1] + '"') : "Untitled",
+                            metaDescription: metaMatch ? JSON.parse('"' + metaMatch[1] + '"') : "",
+                            body: bodyContent || repaired,
+                            slug: slugMatch ? JSON.parse('"' + slugMatch[1] + '"') : "untitled",
+                            headings: headingsMatch ? headingsMatch[1].split(',').map(s => s.replace(/[\[\]"]/g, '').trim()).filter(Boolean) : [],
+                        };
                     }
                 }
-                const wordCount = (parsed.body || "").replace(/<[^>]*>/g, "").split(/\s+/).filter(Boolean).length;
-                const result = {
-                    title: parsed.title || "Untitled",
-                    metaDescription: parsed.metaDescription || "",
-                    body: parsed.body || "",
-                    slug: parsed.slug || (parsed.title || "untitled").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
-                    headings: parsed.headings || [],
-                    wordCount,
-                    readingTime: Math.max(1, Math.round(wordCount / 200)),
-                };
-                await prisma.generationJob.update({
-                    where: { id: jobId },
-                    data: {
-                        status: "completed",
-                        result: result,
-                        completedAt: new Date(),
-                    },
-                });
             }
-            catch (error) {
-                clearTimeout(timeoutId);
-                throw error;
-            }
+            const wordCount = (parsed.body || "").replace(/<[^>]*>/g, "").split(/\s+/).filter(Boolean).length;
+            const result = {
+                title: parsed.title || "Untitled",
+                metaDescription: parsed.metaDescription || "",
+                body: parsed.body || "",
+                slug: parsed.slug || (parsed.title || "untitled").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+                headings: parsed.headings || [],
+                imagePrompts: parsed.imagePrompts || [],
+                wordCount,
+                readingTime: Math.max(1, Math.round(wordCount / 200)),
+            };
+            await prisma.generationJob.update({
+                where: { id: jobId },
+                data: {
+                    status: "completed",
+                    result: result,
+                    completedAt: new Date(),
+                },
+            });
         }
         catch (error) {
             const message = error instanceof Error ? error.message : "Unknown error";
