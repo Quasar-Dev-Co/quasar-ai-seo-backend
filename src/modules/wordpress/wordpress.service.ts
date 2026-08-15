@@ -3,11 +3,49 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 
+import * as cheerio from "cheerio";
+
 import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
 import { imageGenerationQueue } from "../../queues/image-generation.queue.js";
+
+async function crawlUrl(url: string): Promise<{ title: string; metaDescription: string; headings: string[]; text: string; images: string[] } | null> {
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": env.CRAWLER_USER_AGENT },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const $ = cheerio.load(html);
+
+    const title = $("title").text().trim();
+    const metaDescription = $('meta[name="description"]').attr("content")?.trim() || "";
+    const headings: string[] = [];
+    $("h1, h2, h3").each((_, el) => {
+      const text = $(el).text().trim();
+      if (text) headings.push(text);
+    });
+
+    $("script, style, nav, footer, header").remove();
+    const text = $("body").text().replace(/\s+/g, " ").trim().slice(0, 8000);
+
+    const images: string[] = [];
+    $("img").each((_, el) => {
+      const src = $(el).attr("src");
+      if (src) {
+        try { images.push(new URL(src, url).href); } catch {}
+      }
+    });
+
+    return { title, metaDescription, headings, text, images };
+  } catch (error) {
+    logger.warn({ url, error }, "Failed to crawl URL");
+    return null;
+  }
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -814,6 +852,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     model?: string;
     siteId?: string;
     images?: string[];
+    url?: string;
   }) {
     const job = await prisma.generationJob.create({
       data: {
@@ -827,14 +866,14 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       },
     });
 
-    this.runGenerationLoop(job.id, userId, params.prompt, params.skillId, params.model, params.siteId, params.images).catch((error) => {
+    this.runGenerationLoop(job.id, userId, params.prompt, params.skillId, params.model, params.siteId, params.images, params.url).catch((error) => {
       logger.error({ error }, `Generation job ${job.id} failed`);
     });
 
     return job;
   },
 
-  async runGenerationLoop(jobId: string, userId: string, prompt: string, skillId?: string, model?: string, siteId?: string, images?: string[]) {
+  async runGenerationLoop(jobId: string, userId: string, prompt: string, skillId?: string, model?: string, siteId?: string, images?: string[], sourceUrl?: string) {
     try {
       // Load skill content if provided
       let skillContent = "";
@@ -877,13 +916,22 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         }
       }
 
+      // Crawl URL if provided to extract site context
+      let urlContext = "";
+      if (sourceUrl) {
+        const crawled = await crawlUrl(sourceUrl);
+        if (crawled) {
+          urlContext = `\n\n## Crawled Website Context (from ${sourceUrl}):\n- Title: ${crawled.title}\n- Meta description: ${crawled.metaDescription}\n- Headings: ${crawled.headings.slice(0, 20).join(", ")}\n- Page text: ${crawled.text.slice(0, 4000)}\n- Found images: ${crawled.images.slice(0, 10).join(", ")}`;
+        }
+      }
+
       const imageContext = images && images.length > 0
         ? `\n\n## Reference Images:\nThe user uploaded ${images.length} reference image(s). Analyze them to infer the business type, visual style, brand colors, and image preferences. Use this to generate content and image prompts that match the brand. If the user prompt is vague, infer the post type and topic from both the images and the site data.`
         : "";
 
-      const systemPrompt = `You are an expert SEO content writer generating ready-to-publish WordPress content. Generate high-quality, SEO-optimized content based on the user's prompt.
+      const systemPrompt = `You are an expert SEO content writer generating ready-to-publish WordPress content. Generate high-quality, SEO-optimized content based on the user\'s prompt.
 
-${skillContent ? `## Skill Instructions:\nFollow these skill instructions precisely:\n${skillContent}\n\n` : ""}${siteDataContext ? `${siteDataContext}\n\n` : ""}${imageContext}
+${skillContent ? `## Skill Instructions:\nFollow these skill instructions precisely:\n${skillContent}\n\n` : ""}${siteDataContext ? `${siteDataContext}\n\n` : ""}${urlContext ? `${urlContext}\n\n` : ""}${imageContext}
 
 ## Output Format:
 Return ONLY valid JSON with this exact structure (no markdown fences, no extra text):
@@ -909,9 +957,14 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 7. Each imagePrompts entry must have a "placement" (where in the article it goes, e.g. "featured", "after-intro", "after-section-2") and a "prompt" (the actual image generation prompt)
 8. Include FAQ schema markup as a <script type="application/ld+json"> tag at the end of the body if the skill requires it
 9. Include internal links to cluster pages using <a href="#slug"> format
-10. Return ONLY the JSON object, no markdown fences`;
+10. If a website URL was provided, use it as the PRIMARY source to determine: business type, target audience, tone, post topic, and image style. If the user prompt is vague or missing, generate a post that best fits the crawled website.
+11. Return ONLY the JSON object, no markdown fences`;
 
-      const userContent: Array<{ type: string; text?: string; image_url?: { url: string } }> = [{ type: "text", text: prompt }];
+      const userText = prompt.trim()
+        ? prompt
+        : (sourceUrl ? `Generate an SEO-optimized WordPress post based on the crawled website. Infer the business type, topic, target audience, tone, and ideal post structure. Do not ask for clarification.` : `Generate an SEO-optimized WordPress post based on the provided context.`);
+
+      const userContent: Array<{ type: string; text?: string; image_url?: { url: string } }> = [{ type: "text", text: userText }];
       if (images && images.length > 0) {
         for (const img of images) {
           userContent.push({ type: "image_url", image_url: { url: `data:image/png;base64,${img}` } });

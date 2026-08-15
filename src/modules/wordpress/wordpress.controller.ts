@@ -284,15 +284,16 @@ export async function getSiteDataController(request: Request, response: Response
 
 export async function generateWindsurfController(request: Request, response: Response) {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
-  const body = request.body as { prompt?: string; skillId?: string; model?: string; siteId?: string; images?: string[] };
-  if (!body.prompt) { response.status(400).json({ message: "prompt is required." }); return; }
+  const body = request.body as { prompt?: string; skillId?: string; model?: string; siteId?: string; images?: string[]; url?: string };
+  if (!body.prompt && !body.url) { response.status(400).json({ message: "prompt or url is required." }); return; }
   try {
     const job = await wordpressService.generateWithWindsurf(request.user.sub, {
-      prompt: body.prompt,
+      prompt: body.prompt || "",
       skillId: body.skillId,
       model: body.model,
       siteId: body.siteId,
       images: body.images,
+      url: body.url,
     });
     response.json({ job });
   } catch (error) {

@@ -278,17 +278,18 @@ export async function generateWindsurfController(request, response) {
         return;
     }
     const body = request.body;
-    if (!body.prompt) {
-        response.status(400).json({ message: "prompt is required." });
+    if (!body.prompt && !body.url) {
+        response.status(400).json({ message: "prompt or url is required." });
         return;
     }
     try {
         const job = await wordpressService.generateWithWindsurf(request.user.sub, {
-            prompt: body.prompt,
+            prompt: body.prompt || "",
             skillId: body.skillId,
             model: body.model,
             siteId: body.siteId,
             images: body.images,
+            url: body.url,
         });
         response.json({ job });
     }
