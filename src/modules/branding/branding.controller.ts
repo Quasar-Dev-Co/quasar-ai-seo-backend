@@ -1,6 +1,14 @@
 import type { Request, Response } from "express";
 import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 
+type MulterFile = {
+  originalname: string;
+  buffer: Buffer;
+  mimetype: string;
+};
+
+type MulterRequest = Request & { file?: MulterFile };
+
 import { brandingService, BrandingServiceError } from "./branding.service.js";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
@@ -109,7 +117,7 @@ function getS3Client() {
   });
 }
 
-export async function uploadLogoController(request: Request, response: Response) {
+export async function uploadLogoController(request: MulterRequest, response: Response) {
   if (!request.user) {
     response.status(401).json({ message: "Not authenticated." });
     return;

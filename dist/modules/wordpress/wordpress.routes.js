@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { generateContentController, connectSiteController, disconnectSiteController, getSitesController, getSiteController, publishPostController, getPostsController, syncPostsController, listPostSkillsController, uploadPostSkillController, deletePostSkillController, syncSiteDataController, getSiteDataController, generateWindsurfController, getGenerationJobController, listGenerationJobsController, listModelsController, } from "./wordpress.controller.js";
+import { generateContentController, connectSiteController, disconnectSiteController, getSitesController, getSiteController, publishPostController, getPostsController, syncPostsController, deletePostController, listPostSkillsController, uploadPostSkillController, deletePostSkillController, syncSiteDataController, getSiteDataController, generateWindsurfController, getGenerationJobController, deleteGenerationJobController, deleteAllGenerationJobsController, listGenerationJobsController, updateJobResultController, listModelsController, generateImagesController, serveImageController, } from "./wordpress.controller.js";
 import { requireAuth } from "../auth/auth.middleware.js";
 export const wordpressRouter = Router();
 // Legacy OpenAI generation
@@ -12,6 +12,7 @@ wordpressRouter.get("/sites/:siteId", requireAuth, getSiteController);
 // Posts
 wordpressRouter.post("/sites/:siteId/posts", requireAuth, publishPostController);
 wordpressRouter.get("/sites/:siteId/posts", requireAuth, getPostsController);
+wordpressRouter.delete("/sites/:siteId/posts/:postId", requireAuth, deletePostController);
 wordpressRouter.post("/sites/:siteId/sync", requireAuth, syncPostsController);
 // Site data sync
 wordpressRouter.post("/sites/:siteId/sync-data", requireAuth, syncSiteDataController);
@@ -23,7 +24,14 @@ wordpressRouter.delete("/skills/:skillId", requireAuth, deletePostSkillControlle
 // AI generation via WindsurfAPI
 wordpressRouter.post("/generate-windsurf", requireAuth, generateWindsurfController);
 wordpressRouter.get("/generation-jobs", requireAuth, listGenerationJobsController);
+wordpressRouter.delete("/generation-jobs/all", requireAuth, deleteAllGenerationJobsController);
 wordpressRouter.get("/generation-jobs/:jobId", requireAuth, getGenerationJobController);
+wordpressRouter.delete("/generation-jobs/:jobId", requireAuth, deleteGenerationJobController);
+wordpressRouter.patch("/generation-jobs/:jobId/result", requireAuth, updateJobResultController);
 // AI models
 wordpressRouter.get("/models", requireAuth, listModelsController);
+// Image generation via OpenAI gpt-image-2
+wordpressRouter.post("/generate-images", requireAuth, generateImagesController);
+// Serve S3 images (public, no auth — for img tags)
+wordpressRouter.get("/images/:filename", serveImageController);
 //# sourceMappingURL=wordpress.routes.js.map

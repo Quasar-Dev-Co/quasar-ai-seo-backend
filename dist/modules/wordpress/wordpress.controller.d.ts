@@ -14,5 +14,11 @@ export declare function syncSiteDataController(request: Request, response: Respo
 export declare function getSiteDataController(request: Request, response: Response): Promise<void>;
 export declare function generateWindsurfController(request: Request, response: Response): Promise<void>;
 export declare function getGenerationJobController(request: Request, response: Response): Promise<void>;
+export declare function deleteGenerationJobController(request: Request, response: Response): Promise<void>;
+export declare function deleteAllGenerationJobsController(request: Request, response: Response): Promise<void>;
+export declare function deletePostController(request: Request, response: Response): Promise<void>;
 export declare function listGenerationJobsController(request: Request, response: Response): Promise<void>;
+export declare function updateJobResultController(request: Request, response: Response): Promise<void>;
 export declare function listModelsController(_request: Request, response: Response): Promise<void>;
+export declare function generateImagesController(request: Request, response: Response): Promise<void>;
+export declare function serveImageController(request: Request, response: Response): Promise<void>;

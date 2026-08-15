@@ -2,9 +2,11 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
+import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
+import { imageGenerationQueue } from "../../queues/image-generation.queue.js";
 const execFileAsync = promisify(execFile);
 const STORAGE_DIR = path.resolve(env.STORAGE_DIR);
 const SKILL_MAIN_FILES = ["SKILL.md", "skill.md", "README.md", "readme.md"];
@@ -361,6 +363,25 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         return site.posts;
     },
     /**
+     * Delete a published post record from our database.
+     */
+    async deletePost(userId, siteId, postId) {
+        const site = await prisma.wordPressSite.findFirst({
+            where: { id: siteId, userId },
+        });
+        if (!site) {
+            throw new WordPressServiceError("WordPress site not found.", 404);
+        }
+        const post = await prisma.wordPressPost.findFirst({
+            where: { id: postId, siteId },
+        });
+        if (!post) {
+            throw new WordPressServiceError("Post not found.", 404);
+        }
+        await prisma.wordPressPost.delete({ where: { id: postId } });
+        return { success: true };
+    },
+    /**
      * Sync posts from WordPress (fetch from WP REST API and update our DB).
      */
     async syncPosts(userId, siteId) {
@@ -655,12 +676,12 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                 startedAt: new Date(),
             },
         });
-        this.runGenerationLoop(job.id, userId, params.prompt, params.skillId, params.model, params.siteId).catch((error) => {
+        this.runGenerationLoop(job.id, userId, params.prompt, params.skillId, params.model, params.siteId, params.images).catch((error) => {
             logger.error({ error }, `Generation job ${job.id} failed`);
         });
         return job;
     },
-    async runGenerationLoop(jobId, userId, prompt, skillId, model, siteId) {
+    async runGenerationLoop(jobId, userId, prompt, skillId, model, siteId, images) {
         try {
             // Load skill content if provided
             let skillContent = "";
@@ -680,23 +701,35 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                     }
                 }
             }
-            // Load site data if provided
+            // Load site data if provided, sync if missing
             let siteDataContext = "";
             if (siteId) {
-                const siteData = await prisma.wordPressSiteData.findUnique({ where: { siteId } });
-                if (siteData) {
-                    siteDataContext = `\n\n## WordPress Site Context:
+                const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+                if (site && site.connected) {
+                    let siteData = await prisma.wordPressSiteData.findUnique({ where: { siteId } });
+                    if (!siteData) {
+                        await this.syncSiteData(userId, siteId);
+                        siteData = await prisma.wordPressSiteData.findUnique({ where: { siteId } });
+                    }
+                    if (siteData) {
+                        siteDataContext = `\n\n## WordPress Site Context:
 - Site: ${siteData.siteName} (${siteData.siteUrl})
 - Language: ${siteData.language}
 - Total posts: ${siteData.totalPosts}
 - Categories: ${siteData.categories.map((c) => c.name).join(", ")}
 - Tags: ${siteData.tags.map((t) => t.name).join(", ")}
 - Recent posts: ${siteData.recentPosts.map((p) => p.title).join(", ")}`;
+                    }
                 }
             }
+            const imageContext = images && images.length > 0
+                ? `\n\n## Reference Images:\nThe user uploaded ${images.length} reference image(s). Analyze them to infer the business type, visual style, brand colors, and image preferences. Use this to generate content and image prompts that match the brand. If the user prompt is vague, infer the post type and topic from both the images and the site data.`
+                : "";
             const systemPrompt = `You are an expert SEO content writer generating ready-to-publish WordPress content. Generate high-quality, SEO-optimized content based on the user's prompt.
 
-${skillContent ? `## Skill Instructions:\nFollow these skill instructions precisely:\n${skillContent}\n\n` : ""}${siteDataContext ? `${siteDataContext}\n\n` : ""}## Output Format:
+${skillContent ? `## Skill Instructions:\nFollow these skill instructions precisely:\n${skillContent}\n\n` : ""}${siteDataContext ? `${siteDataContext}\n\n` : ""}${imageContext}
+
+## Output Format:
 Return ONLY valid JSON with this exact structure (no markdown fences, no extra text):
 {
   "title": "SEO-optimized catchy title (max 60 chars)",
@@ -721,9 +754,15 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 8. Include FAQ schema markup as a <script type="application/ld+json"> tag at the end of the body if the skill requires it
 9. Include internal links to cluster pages using <a href="#slug"> format
 10. Return ONLY the JSON object, no markdown fences`;
+            const userContent = [{ type: "text", text: prompt }];
+            if (images && images.length > 0) {
+                for (const img of images) {
+                    userContent.push({ type: "image_url", image_url: { url: `data:image/png;base64,${img}` } });
+                }
+            }
             const messages = [
                 { role: "system", content: systemPrompt },
-                { role: "user", content: prompt },
+                { role: "user", content: userContent },
             ];
             const url = `${env.WINDSURF_API_URL}/v1/chat/completions`;
             const body = {
@@ -800,12 +839,26 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                             return [];
                         return m[1].split(',').map(s => s.replace(/"/g, '').trim()).filter(Boolean);
                     };
+                    const extractImagePrompts = () => {
+                        const regex = /"imagePrompts"\s*:\s*\[([\s\S]*?)\]/i;
+                        const m = cleanContent.match(regex);
+                        if (!m)
+                            return [];
+                        const items = [];
+                        const itemRegex = /\{\s*"placement"\s*:\s*"([^"]+)"\s*,\s*"prompt"\s*:\s*"([^"]+)"\s*\}/g;
+                        let im;
+                        while ((im = itemRegex.exec(m[1])) !== null) {
+                            items.push({ placement: im[1], prompt: im[2] });
+                        }
+                        return items;
+                    };
                     parsed = {
                         title: extractField("title") || "Untitled",
                         metaDescription: extractField("metaDescription") || "",
                         body: extractField("body") || cleanContent,
                         slug: extractField("slug") || "untitled",
                         headings: extractArray("headings"),
+                        imagePrompts: extractImagePrompts(),
                     };
                 }
                 // Step 2b: Try parsing the extracted JSON
@@ -831,12 +884,23 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                         const metaMatch = repaired.match(/"metaDescription"\s*:\s*"([^"]*(?:\\.[^"]*)*)"/);
                         const slugMatch = repaired.match(/"slug"\s*:\s*"([^"]*(?:\\.[^"]*)*)"/);
                         const headingsMatch = repaired.match(/"headings"\s*:\s*\[([\s\S]*?)\]/);
+                        // Extract imagePrompts from repaired JSON
+                        const imagePromptsMatch = repaired.match(/"imagePrompts"\s*:\s*\[([\s\S]*?)\]/);
+                        const extractedImagePrompts = [];
+                        if (imagePromptsMatch) {
+                            const itemRegex = /\{\s*"placement"\s*:\s*"([^"]+)"\s*,\s*"prompt"\s*:\s*"([^"]+)"\s*\}/g;
+                            let im;
+                            while ((im = itemRegex.exec(imagePromptsMatch[1])) !== null) {
+                                extractedImagePrompts.push({ placement: im[1], prompt: im[2] });
+                            }
+                        }
                         parsed = {
                             title: titleMatch ? JSON.parse('"' + titleMatch[1] + '"') : "Untitled",
                             metaDescription: metaMatch ? JSON.parse('"' + metaMatch[1] + '"') : "",
                             body: bodyContent || repaired,
                             slug: slugMatch ? JSON.parse('"' + slugMatch[1] + '"') : "untitled",
                             headings: headingsMatch ? headingsMatch[1].split(',').map(s => s.replace(/[\[\]"]/g, '').trim()).filter(Boolean) : [],
+                            imagePrompts: extractedImagePrompts,
                         };
                     }
                 }
@@ -860,6 +924,14 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                     completedAt: new Date(),
                 },
             });
+            // Enqueue image generation to Redis queue (runs server-side, survives browser disconnect)
+            if (result.imagePrompts && result.imagePrompts.length > 0) {
+                await imageGenerationQueue.add("generate-images", {
+                    jobId,
+                    imagePrompts: result.imagePrompts,
+                });
+                logger.info({ jobId, promptCount: result.imagePrompts.length }, "Image generation job enqueued");
+            }
         }
         catch (error) {
             const message = error instanceof Error ? error.message : "Unknown error";
@@ -879,12 +951,41 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             include: { skill: true },
         });
     },
+    async deleteGenerationJob(userId, jobId) {
+        const job = await prisma.generationJob.findFirst({
+            where: { id: jobId, userId },
+        });
+        if (!job) {
+            throw new WordPressServiceError("Generation job not found.", 404);
+        }
+        await prisma.generationJob.delete({ where: { id: jobId } });
+        return { success: true };
+    },
+    async deleteAllGenerationJobs(userId) {
+        const result = await prisma.generationJob.deleteMany({
+            where: { userId },
+        });
+        return { success: true, count: result.count };
+    },
     async listGenerationJobs(userId) {
         return prisma.generationJob.findMany({
             where: { userId },
             orderBy: { createdAt: "desc" },
             include: { skill: true },
         });
+    },
+    async updateJobResult(userId, jobId, result) {
+        const job = await prisma.generationJob.findFirst({
+            where: { id: jobId, userId },
+        });
+        if (!job) {
+            throw new WordPressServiceError("Generation job not found.", 404);
+        }
+        await prisma.generationJob.update({
+            where: { id: jobId },
+            data: { result: result },
+        });
+        return { success: true };
     },
     async listModels() {
         const url = `${env.WINDSURF_API_URL}/v1/models`;
@@ -898,6 +999,98 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         }
         const data = await resp.json();
         return data.data.map((m) => ({ id: m.id, label: m._label }));
+    },
+    /**
+     * Generate images from prompts using OpenAI gpt-image-2 and upload to S3.
+     */
+    async generateImages(userId, imagePrompts) {
+        if (!env.OPENAI_API_KEY) {
+            throw new WordPressServiceError("OpenAI API key is not configured for image generation.", 500);
+        }
+        if (!imagePrompts || imagePrompts.length === 0) {
+            throw new WordPressServiceError("No image prompts provided.", 400);
+        }
+        if (!env.AWS_S3_BUCKET || !env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) {
+            throw new WordPressServiceError("AWS S3 is not configured for image storage.", 500);
+        }
+        const s3Client = new S3Client({
+            region: env.AWS_REGION,
+            credentials: {
+                accessKeyId: env.AWS_ACCESS_KEY_ID,
+                secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+            },
+        });
+        const s3Prefix = env.AWS_S3_IMAGES_PREFIX || "generated-images/";
+        const bucket = env.AWS_S3_BUCKET;
+        const results = [];
+        for (const imgPrompt of imagePrompts) {
+            const isFeatured = imgPrompt.placement === "featured";
+            const size = isFeatured ? "1536x1024" : "1024x1024";
+            try {
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), 120000);
+                const response = await fetch("https://api.openai.com/v1/images/generations", {
+                    method: "POST",
+                    headers: {
+                        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                        model: env.OPENAI_IMAGE_MODEL,
+                        prompt: imgPrompt.prompt,
+                        size,
+                        quality: env.OPENAI_IMAGE_QUALITY,
+                        n: 1,
+                    }),
+                    signal: controller.signal,
+                });
+                clearTimeout(timeout);
+                if (!response.ok) {
+                    const errText = await response.text();
+                    logger.error({ errText, status: response.status }, "OpenAI image generation failed");
+                    continue;
+                }
+                const data = await response.json();
+                const imageItem = data.data?.[0];
+                if (!imageItem)
+                    continue;
+                const timestamp = Date.now();
+                const filename = `${timestamp}-${imgPrompt.placement.replace(/[^a-z0-9]/gi, "-")}.png`;
+                const s3Key = `${s3Prefix}${filename}`;
+                let buffer;
+                if (imageItem.b64_json) {
+                    buffer = Buffer.from(imageItem.b64_json, "base64");
+                }
+                else if (imageItem.url) {
+                    const imgResp = await fetch(imageItem.url);
+                    buffer = Buffer.from(await imgResp.arrayBuffer());
+                }
+                else {
+                    continue;
+                }
+                await s3Client.send(new PutObjectCommand({
+                    Bucket: bucket,
+                    Key: s3Key,
+                    Body: buffer,
+                    ContentType: "image/png",
+                }));
+                const proxyUrl = `/api/wordpress/images/${filename}`;
+                results.push({
+                    placement: imgPrompt.placement,
+                    prompt: imgPrompt.prompt,
+                    url: proxyUrl,
+                    filename,
+                });
+                logger.info({ placement: imgPrompt.placement, s3Key }, "Image generated and uploaded to S3 successfully");
+            }
+            catch (error) {
+                logger.error({ error, placement: imgPrompt.placement }, "Image generation error for placement");
+            }
+        }
+        if (results.length === 0) {
+            throw new WordPressServiceError("Failed to generate any images.", 502);
+        }
+        return { images: results };
     },
 };
 //# sourceMappingURL=wordpress.service.js.map

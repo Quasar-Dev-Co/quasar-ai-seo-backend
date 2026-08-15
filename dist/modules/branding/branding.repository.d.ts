@@ -1,0 +1,104 @@
+export interface BrandingCreateInput {
+    userId: string;
+    companyName: string;
+    description?: string;
+    website?: string;
+    defaultColor?: string;
+    logoUrl?: string;
+    industry?: string;
+    tagline?: string;
+    email?: string;
+    phone?: string;
+    address?: string;
+    socialLinks?: Record<string, string>;
+    isDefault?: boolean;
+}
+export interface BrandingUpdateInput {
+    companyName?: string;
+    description?: string;
+    website?: string;
+    defaultColor?: string;
+    logoUrl?: string | null;
+    industry?: string;
+    tagline?: string;
+    email?: string;
+    phone?: string;
+    address?: string;
+    socialLinks?: Record<string, string>;
+    isDefault?: boolean;
+}
+export declare const brandingRepository: {
+    findAllByUser(userId: string): Promise<{
+        id: any;
+        userId: any;
+        companyName: any;
+        description: any;
+        website: any;
+        defaultColor: any;
+        logoUrl: any;
+        industry: any;
+        tagline: any;
+        email: any;
+        phone: any;
+        address: any;
+        socialLinks: any;
+        isDefault: any;
+        createdAt: any;
+        updatedAt: any;
+    }[]>;
+    findById(userId: string, brandingId: string): Promise<{
+        id: any;
+        userId: any;
+        companyName: any;
+        description: any;
+        website: any;
+        defaultColor: any;
+        logoUrl: any;
+        industry: any;
+        tagline: any;
+        email: any;
+        phone: any;
+        address: any;
+        socialLinks: any;
+        isDefault: any;
+        createdAt: any;
+        updatedAt: any;
+    } | null>;
+    create(data: BrandingCreateInput): Promise<{
+        id: any;
+        userId: any;
+        companyName: any;
+        description: any;
+        website: any;
+        defaultColor: any;
+        logoUrl: any;
+        industry: any;
+        tagline: any;
+        email: any;
+        phone: any;
+        address: any;
+        socialLinks: any;
+        isDefault: any;
+        createdAt: any;
+        updatedAt: any;
+    }>;
+    update(userId: string, brandingId: string, data: BrandingUpdateInput): Promise<{
+        id: any;
+        userId: any;
+        companyName: any;
+        description: any;
+        website: any;
+        defaultColor: any;
+        logoUrl: any;
+        industry: any;
+        tagline: any;
+        email: any;
+        phone: any;
+        address: any;
+        socialLinks: any;
+        isDefault: any;
+        createdAt: any;
+        updatedAt: any;
+    } | null>;
+    delete(userId: string, brandingId: string): Promise<boolean>;
+};

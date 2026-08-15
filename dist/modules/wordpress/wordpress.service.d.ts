@@ -138,6 +138,12 @@ export declare const wordpressService: {
         permalink: string | null;
     }[]>;
     /**
+     * Delete a published post record from our database.
+     */
+    deletePost(userId: string, siteId: string, postId: string): Promise<{
+        success: boolean;
+    }>;
+    /**
      * Sync posts from WordPress (fetch from WP REST API and update our DB).
      */
     syncPosts(userId: string, siteId: string): Promise<{
@@ -220,6 +226,7 @@ export declare const wordpressService: {
         skillId?: string;
         model?: string;
         siteId?: string;
+        images?: string[];
     }): Promise<{
         result: import("@prisma/client/runtime/library").JsonValue | null;
         model: string;
@@ -235,7 +242,7 @@ export declare const wordpressService: {
         completedAt: Date | null;
         siteId: string | null;
     }>;
-    runGenerationLoop(jobId: string, userId: string, prompt: string, skillId?: string, model?: string, siteId?: string): Promise<void>;
+    runGenerationLoop(jobId: string, userId: string, prompt: string, skillId?: string, model?: string, siteId?: string, images?: string[]): Promise<void>;
     getGenerationJob(jobId: string): Promise<({
         skill: {
             name: string;
@@ -266,6 +273,13 @@ export declare const wordpressService: {
         completedAt: Date | null;
         siteId: string | null;
     }) | null>;
+    deleteGenerationJob(userId: string, jobId: string): Promise<{
+        success: boolean;
+    }>;
+    deleteAllGenerationJobs(userId: string): Promise<{
+        success: boolean;
+        count: number;
+    }>;
     listGenerationJobs(userId: string): Promise<({
         skill: {
             name: string;
@@ -296,9 +310,26 @@ export declare const wordpressService: {
         completedAt: Date | null;
         siteId: string | null;
     })[]>;
+    updateJobResult(userId: string, jobId: string, result: Record<string, unknown>): Promise<{
+        success: boolean;
+    }>;
     listModels(): Promise<{
         id: string;
         label: string | undefined;
     }[]>;
+    /**
+     * Generate images from prompts using OpenAI gpt-image-2 and upload to S3.
+     */
+    generateImages(userId: string, imagePrompts: Array<{
+        placement: string;
+        prompt: string;
+    }>): Promise<{
+        images: {
+            placement: string;
+            prompt: string;
+            url: string;
+            filename: string;
+        }[];
+    }>;
 };
 export {};

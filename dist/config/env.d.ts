@@ -8,6 +8,8 @@ export declare const env: {
     REDIS_URL: string;
     OPENAI_MODEL: string;
     OPENAI_SUMMARY_MODEL: string;
+    OPENAI_IMAGE_MODEL: string;
+    OPENAI_IMAGE_QUALITY: "low" | "medium" | "high";
     DATAFORSEO_BASE_URL: string;
     CRAWLER_TIMEOUT_MS: number;
     CRAWLER_USER_AGENT: string;
@@ -23,6 +25,9 @@ export declare const env: {
     WINDSURF_MAX_ITERATIONS: number;
     WINDSURF_MAX_TOKENS: number;
     STORAGE_DIR: string;
+    AWS_REGION: string;
+    AWS_S3_IMAGES_PREFIX: string;
+    AWS_S3_LOGOS_PREFIX: string;
     OPENAI_API_KEY?: string | undefined;
     DATAFORSEO_LOGIN?: string | undefined;
     DATAFORSEO_PASSWORD?: string | undefined;
@@ -30,4 +35,7 @@ export declare const env: {
     GOOGLE_CLIENT_ID?: string | undefined;
     GOOGLE_CLIENT_SECRET?: string | undefined;
     WINDSURF_API_KEY?: string | undefined;
+    AWS_ACCESS_KEY_ID?: string | undefined;
+    AWS_SECRET_ACCESS_KEY?: string | undefined;
+    AWS_S3_BUCKET?: string | undefined;
 };
