@@ -278,13 +278,14 @@ export async function generateWindsurfController(request, response) {
         return;
     }
     const body = request.body;
-    if (!body.prompt && !body.url) {
-        response.status(400).json({ message: "prompt or url is required." });
+    if (!body.url || !body.companyName) {
+        response.status(400).json({ message: "companyName and url are required." });
         return;
     }
     try {
         const job = await wordpressService.generateWithWindsurf(request.user.sub, {
             prompt: body.prompt || "",
+            companyName: body.companyName,
             skillId: body.skillId,
             model: body.model,
             siteId: body.siteId,

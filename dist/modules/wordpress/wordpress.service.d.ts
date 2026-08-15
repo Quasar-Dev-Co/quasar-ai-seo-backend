@@ -223,11 +223,12 @@ export declare const wordpressService: {
     } | null>;
     generateWithWindsurf(userId: string, params: {
         prompt: string;
+        companyName?: string;
+        url?: string;
         skillId?: string;
         model?: string;
         siteId?: string;
         images?: string[];
-        url?: string;
     }): Promise<{
         result: import("@prisma/client/runtime/library").JsonValue | null;
         model: string;
@@ -243,7 +244,7 @@ export declare const wordpressService: {
         completedAt: Date | null;
         siteId: string | null;
     }>;
-    runGenerationLoop(jobId: string, userId: string, prompt: string, skillId?: string, model?: string, siteId?: string, images?: string[], sourceUrl?: string): Promise<void>;
+    runGenerationLoop(jobId: string, userId: string, prompt: string, companyName?: string, skillId?: string, model?: string, siteId?: string, images?: string[], sourceUrl?: string): Promise<void>;
     getGenerationJob(jobId: string): Promise<({
         skill: {
             name: string;

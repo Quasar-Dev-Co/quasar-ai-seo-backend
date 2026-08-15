@@ -714,12 +714,12 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                 startedAt: new Date(),
             },
         });
-        this.runGenerationLoop(job.id, userId, params.prompt, params.skillId, params.model, params.siteId, params.images, params.url).catch((error) => {
+        this.runGenerationLoop(job.id, userId, params.prompt, params.companyName, params.skillId, params.model, params.siteId, params.images, params.url).catch((error) => {
             logger.error({ error }, `Generation job ${job.id} failed`);
         });
         return job;
     },
-    async runGenerationLoop(jobId, userId, prompt, skillId, model, siteId, images, sourceUrl) {
+    async runGenerationLoop(jobId, userId, prompt, companyName, skillId, model, siteId, images, sourceUrl) {
         try {
             // Load skill content if provided
             let skillContent = "";
@@ -765,7 +765,10 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             if (sourceUrl) {
                 const crawled = await crawlUrl(sourceUrl);
                 if (crawled) {
-                    urlContext = `\n\n## Crawled Website Context (from ${sourceUrl}):\n- Title: ${crawled.title}\n- Meta description: ${crawled.metaDescription}\n- Headings: ${crawled.headings.slice(0, 20).join(", ")}\n- Page text: ${crawled.text.slice(0, 4000)}\n- Found images: ${crawled.images.slice(0, 10).join(", ")}`;
+                    urlContext = `\n\n## Crawled Website Context (from ${sourceUrl}):\n- Company: ${companyName ?? "Unknown"}\n- Title: ${crawled.title}\n- Meta description: ${crawled.metaDescription}\n- Headings: ${crawled.headings.slice(0, 20).join(", ")}\n- Page text: ${crawled.text.slice(0, 4000)}\n- Found images: ${crawled.images.slice(0, 10).join(", ")}`;
+                }
+                else {
+                    urlContext = `\n\n## Website URL Provided: ${sourceUrl}\n- Company: ${companyName ?? "Unknown"}\nThe crawler could not fetch the page. Use the URL and company name as context for the post.`;
                 }
             }
             const imageContext = images && images.length > 0
@@ -799,11 +802,13 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 7. Each imagePrompts entry must have a "placement" (where in the article it goes, e.g. "featured", "after-intro", "after-section-2") and a "prompt" (the actual image generation prompt)
 8. Include FAQ schema markup as a <script type="application/ld+json"> tag at the end of the body if the skill requires it
 9. Include internal links to cluster pages using <a href="#slug"> format
-10. If a website URL was provided, use it as the PRIMARY source to determine: business type, target audience, tone, post topic, and image style. If the user prompt is vague or missing, generate a post that best fits the crawled website.
+10. If a website URL was provided, use it as the PRIMARY source to determine: business type, target audience, tone, post topic, and image style. If the user prompt is vague or missing, generate a post that best fits the crawled website and company name.
 11. Return ONLY the JSON object, no markdown fences`;
             const userText = prompt.trim()
                 ? prompt
-                : (sourceUrl ? `Generate an SEO-optimized WordPress post based on the crawled website. Infer the business type, topic, target audience, tone, and ideal post structure. Do not ask for clarification.` : `Generate an SEO-optimized WordPress post based on the provided context.`);
+                : (sourceUrl
+                    ? `Generate an SEO-optimized WordPress post for ${companyName ?? "this company"} (${sourceUrl}). Use the crawled website to infer the business type, topic, target audience, tone, and ideal post structure. Do not ask for clarification.`
+                    : `Generate an SEO-optimized WordPress post for ${companyName ?? "this company"}.`);
             const userContent = [{ type: "text", text: userText }];
             if (images && images.length > 0) {
                 for (const img of images) {
