@@ -14,6 +14,8 @@ const envSchema = z.object({
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().default("gpt-4o"),
   OPENAI_SUMMARY_MODEL: z.string().default("gpt-4o-mini"),
+  OPENAI_IMAGE_MODEL: z.string().default("gpt-image-2"),
+  OPENAI_IMAGE_QUALITY: z.enum(["low", "medium", "high"]).default("medium"),
   DATAFORSEO_LOGIN: z.string().optional(),
   DATAFORSEO_PASSWORD: z.string().optional(),
   DATAFORSEO_BASE_URL: z.string().url().default("https://api.dataforseo.com"),
@@ -35,6 +37,12 @@ const envSchema = z.object({
   WINDSURF_MAX_ITERATIONS: z.coerce.number().int().positive().default(50),
   WINDSURF_MAX_TOKENS: z.coerce.number().int().positive().default(16384),
   STORAGE_DIR: z.string().default("./storage"),
+  AWS_ACCESS_KEY_ID: z.string().optional(),
+  AWS_SECRET_ACCESS_KEY: z.string().optional(),
+  AWS_REGION: z.string().default("us-east-1"),
+  AWS_S3_BUCKET: z.string().optional(),
+  AWS_S3_IMAGES_PREFIX: z.string().default("generated-images/"),
+  AWS_S3_LOGOS_PREFIX: z.string().default("branding-logos/"),
 });
 
 export const env = envSchema.parse(process.env);

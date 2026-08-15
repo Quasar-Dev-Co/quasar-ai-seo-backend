@@ -1,4 +1,6 @@
 import type { Request, Response } from "express";
+import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
+import { env } from "../../config/env.js";
 import { wordpressService, WordPressServiceError } from "./wordpress.service.js";
 
 export async function generateContentController(request: Request, response: Response) {
@@ -282,7 +284,7 @@ export async function getSiteDataController(request: Request, response: Response
 
 export async function generateWindsurfController(request: Request, response: Response) {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
-  const body = request.body as { prompt?: string; skillId?: string; model?: string; siteId?: string };
+  const body = request.body as { prompt?: string; skillId?: string; model?: string; siteId?: string; images?: string[] };
   if (!body.prompt) { response.status(400).json({ message: "prompt is required." }); return; }
   try {
     const job = await wordpressService.generateWithWindsurf(request.user.sub, {
@@ -290,6 +292,7 @@ export async function generateWindsurfController(request: Request, response: Res
       skillId: body.skillId,
       model: body.model,
       siteId: body.siteId,
+      images: body.images,
     });
     response.json({ job });
   } catch (error) {
@@ -310,12 +313,63 @@ export async function getGenerationJobController(request: Request, response: Res
   }
 }
 
+export async function deleteGenerationJobController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const { jobId } = request.params as { jobId: string };
+  try {
+    const result = await wordpressService.deleteGenerationJob(request.user.sub, jobId);
+    response.json(result);
+  } catch (error) {
+    if (error instanceof WordPressServiceError) { response.status(error.statusCode).json({ message: error.message }); return; }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+export async function deleteAllGenerationJobsController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    const result = await wordpressService.deleteAllGenerationJobs(request.user.sub);
+    response.json(result);
+  } catch {
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+export async function deletePostController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const { siteId, postId } = request.params as { siteId: string; postId: string };
+  try {
+    const result = await wordpressService.deletePost(request.user.sub, siteId, postId);
+    response.json(result);
+  } catch (error) {
+    if (error instanceof WordPressServiceError) { response.status(error.statusCode).json({ message: error.message }); return; }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
 export async function listGenerationJobsController(request: Request, response: Response) {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
   try {
     const jobs = await wordpressService.listGenerationJobs(request.user.sub);
     response.json({ jobs });
   } catch {
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+export async function updateJobResultController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const { jobId } = request.params as { jobId: string };
+  const body = request.body as { result?: Record<string, unknown> };
+  if (!body.result) {
+    response.status(400).json({ message: "result is required." });
+    return;
+  }
+  try {
+    const result = await wordpressService.updateJobResult(request.user.sub, jobId, body.result);
+    response.json(result);
+  } catch (error) {
+    if (error instanceof WordPressServiceError) { response.status(error.statusCode).json({ message: error.message }); return; }
     response.status(500).json({ message: "Internal server error." });
   }
 }
@@ -328,5 +382,61 @@ export async function listModelsController(_request: Request, response: Response
     response.json({ models });
   } catch {
     response.status(500).json({ message: "Failed to fetch models." });
+  }
+}
+
+// ─── Image Generation ───
+
+export async function generateImagesController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const body = request.body as { imagePrompts?: Array<{ placement: string; prompt: string }> };
+  if (!body.imagePrompts || !Array.isArray(body.imagePrompts) || body.imagePrompts.length === 0) {
+    response.status(400).json({ message: "imagePrompts array is required." });
+    return;
+  }
+  try {
+    const result = await wordpressService.generateImages(request.user.sub, body.imagePrompts);
+    response.json(result);
+  } catch (error) {
+    if (error instanceof WordPressServiceError) {
+      response.status(error.statusCode).json({ message: error.message });
+      return;
+    }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+// ─── Serve S3 Images (proxy) ───
+
+const s3ClientForImages = new S3Client({
+  region: env.AWS_REGION,
+  credentials: env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY ? {
+    accessKeyId: env.AWS_ACCESS_KEY_ID,
+    secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+  } : undefined,
+});
+
+export async function serveImageController(request: Request, response: Response) {
+  const { filename } = request.params as { filename: string };
+  if (!filename || !filename.endsWith(".png")) {
+    response.status(400).json({ message: "Invalid filename." });
+    return;
+  }
+  const s3Key = `${env.AWS_S3_IMAGES_PREFIX || "generated-images/"}${filename}`;
+  try {
+    const s3Response = await s3ClientForImages.send(new GetObjectCommand({
+      Bucket: env.AWS_S3_BUCKET!,
+      Key: s3Key,
+    }));
+    response.setHeader("Content-Type", "image/png");
+    response.setHeader("Cache-Control", "public, max-age=31536000");
+    if (s3Response.Body) {
+      const bytes = await s3Response.Body.transformToByteArray();
+      response.send(Buffer.from(bytes));
+    } else {
+      response.status(404).json({ message: "Image not found." });
+    }
+  } catch {
+    response.status(404).json({ message: "Image not found." });
   }
 }

@@ -1,4 +1,6 @@
 import { createRequire } from "node:module";
+import fs from "node:fs";
+import path from "node:path";
 
 import cors from "cors";
 import express from "express";
@@ -15,6 +17,7 @@ import { healthRouter } from "./modules/health/health.routes.js";
 import { securityRouter } from "./modules/security/security.routes.js";
 import { taskRouter } from "./modules/tasks/task.routes.js";
 import { wordpressRouter } from "./modules/wordpress/wordpress.routes.js";
+import { brandingRouter } from "./modules/branding/branding.routes.js";
 
 const require = createRequire(import.meta.url);
 const pinoHttp = require("pino-http") as typeof import("pino-http").default;
@@ -31,7 +34,10 @@ const allowedOrigins = [
 export function createApp() {
   const app = express();
 
-  app.use(helmet());
+  app.use(helmet({
+    crossOriginResourcePolicy: false,
+    crossOriginEmbedderPolicy: false,
+  }));
   app.use(
     cors({
       origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
@@ -45,6 +51,14 @@ export function createApp() {
     }),
   );
   app.use(express.json({ limit: "50mb" }));
+
+  // Serve generated images statically
+  const imagesDir = path.resolve(env.STORAGE_DIR, "generated-images");
+  if (!fs.existsSync(imagesDir)) {
+    fs.mkdirSync(imagesDir, { recursive: true });
+  }
+  app.use("/uploads", express.static(imagesDir, { maxAge: "7d" }));
+
   app.use(
     pinoHttp({
       logger,
@@ -72,6 +86,7 @@ export function createApp() {
   app.use("/api/security", securityRouter);
   app.use("/api/tasks", taskRouter);
   app.use("/api/wordpress", wordpressRouter);
+  app.use("/api/branding", brandingRouter);
 
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (error instanceof ZodError) {
