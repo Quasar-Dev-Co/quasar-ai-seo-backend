@@ -13,5 +13,6 @@ export declare function createBrandingController(request: Request, response: Res
 export declare function updateBrandingController(request: Request, response: Response): Promise<void>;
 export declare function deleteBrandingController(request: Request, response: Response): Promise<void>;
 export declare function uploadLogoController(request: MulterRequest, response: Response): Promise<void>;
+export declare function extractBrandInfoController(request: Request, response: Response): Promise<void>;
 export declare function serveLogoController(request: Request, response: Response): Promise<void>;
 export {};

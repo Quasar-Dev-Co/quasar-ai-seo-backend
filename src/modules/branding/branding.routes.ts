@@ -9,6 +9,7 @@ import {
   deleteBrandingController,
   uploadLogoController,
   serveLogoController,
+  extractBrandInfoController,
 } from "./branding.controller.js";
 import { requireAuth } from "../auth/auth.middleware.js";
 
@@ -21,5 +22,6 @@ brandingRouter.get("/:id", requireAuth, getBrandingController);
 brandingRouter.post("/", requireAuth, createBrandingController);
 brandingRouter.patch("/:id", requireAuth, updateBrandingController);
 brandingRouter.delete("/:id", requireAuth, deleteBrandingController);
+brandingRouter.post("/extract", requireAuth, extractBrandInfoController);
 brandingRouter.post("/upload-logo", requireAuth, upload.single("logo"), uploadLogoController);
 brandingRouter.get("/logos/:filename", serveLogoController);

@@ -155,6 +155,24 @@ export async function uploadLogoController(request: MulterRequest, response: Res
   }
 }
 
+export async function extractBrandInfoController(request: Request, response: Response) {
+  if (!request.user) {
+    response.status(401).json({ message: "Not authenticated." });
+    return;
+  }
+  const { companyName, website } = request.body as { companyName?: string; website?: string };
+  try {
+    const info = await brandingService.extractBrandInfoFromWebsite(companyName ?? "", website ?? "");
+    response.json(info);
+  } catch (error) {
+    if (error instanceof BrandingServiceError) {
+      response.status(error.statusCode).json({ message: error.message });
+      return;
+    }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
 export async function serveLogoController(request: Request, response: Response) {
   const { filename } = request.params as { filename: string };
   if (!filename || filename.includes("..")) {
