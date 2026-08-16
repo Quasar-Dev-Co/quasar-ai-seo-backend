@@ -228,7 +228,7 @@ export function startImageGenerationWorker() {
                     Body: buffer,
                     ContentType: "image/png",
                 }));
-                const proxyUrl = `/api/wordpress/images/${filename}`;
+                const proxyUrl = `${env.APP_URL}/api/wordpress/images/${filename}`;
                 generatedImages.push({ placement: imgPrompt.placement, url: proxyUrl });
                 logger.info({ jobId, placement: imgPrompt.placement, s3Key }, "Image generated and uploaded to S3");
             }

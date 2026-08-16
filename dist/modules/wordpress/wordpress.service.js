@@ -1203,7 +1203,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                     Body: buffer,
                     ContentType: "image/png",
                 }));
-                const proxyUrl = `/api/wordpress/images/${filename}`;
+                const proxyUrl = `${env.APP_URL}/api/wordpress/images/${filename}`;
                 results.push({
                     placement: imgPrompt.placement,
                     prompt: imgPrompt.prompt,
