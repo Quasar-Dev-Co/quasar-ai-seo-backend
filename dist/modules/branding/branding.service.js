@@ -87,8 +87,9 @@ export const brandingService = {
 ## Rules:
 1. Return ONLY valid JSON, no markdown, no explanation.
 2. Use the crawled website content and company name to infer values.
-3. If a value cannot be found, use an empty string for strings and empty object for socialLinks unknowns.
-4. Be concise and accurate.`;
+3. Look at the crawled emails, phones, socialLinks, and footerText carefully — use those directly if found.
+4. If a value cannot be found, use an empty string.
+5. Be concise and accurate.`;
         const userPrompt = `Company name: ${companyName}\nWebsite: ${website}\n\nCrawled website content:\n${crawled ? JSON.stringify(crawled) : "Could not fetch website."}\n\nExtract the brand details and return as JSON.`;
         const res = await fetch(`${env.WINDSURF_API_URL}/v1/chat/completions`, {
             method: "POST",
@@ -113,28 +114,32 @@ export const brandingService = {
         const data = await res.json();
         const content = data.choices?.[0]?.message?.content ?? "";
         const clean = content.replace(/```json|```/g, "").trim();
+        let parsed;
         try {
-            const parsed = JSON.parse(clean);
-            return {
-                industry: parsed.industry ?? "",
-                tagline: parsed.tagline ?? "",
-                description: parsed.description ?? "",
-                email: parsed.email ?? "",
-                phone: parsed.phone ?? "",
-                address: parsed.address ?? "",
-                socialLinks: {
-                    twitter: parsed.socialLinks?.twitter ?? "",
-                    linkedin: parsed.socialLinks?.linkedin ?? "",
-                    facebook: parsed.socialLinks?.facebook ?? "",
-                    instagram: parsed.socialLinks?.instagram ?? "",
-                    youtube: parsed.socialLinks?.youtube ?? "",
-                },
-            };
+            parsed = JSON.parse(clean);
         }
         catch (error) {
             logger.error({ content, error }, "Failed to parse AI brand extraction");
             throw new BrandingServiceError("AI returned invalid format.", 502);
         }
+        // Use crawled data as fallback when AI returns empty
+        const crawledEmail = crawled?.emails?.[0] ?? "";
+        const crawledPhone = crawled?.phones?.[0] ?? "";
+        return {
+            industry: parsed.industry ?? "",
+            tagline: parsed.tagline ?? "",
+            description: parsed.description ?? "",
+            email: parsed.email || crawledEmail,
+            phone: parsed.phone || crawledPhone,
+            address: parsed.address ?? "",
+            socialLinks: {
+                twitter: parsed.socialLinks?.twitter || crawled?.socialLinks?.twitter || "",
+                linkedin: parsed.socialLinks?.linkedin || crawled?.socialLinks?.linkedin || "",
+                facebook: parsed.socialLinks?.facebook || crawled?.socialLinks?.facebook || "",
+                instagram: parsed.socialLinks?.instagram || crawled?.socialLinks?.instagram || "",
+                youtube: parsed.socialLinks?.youtube || crawled?.socialLinks?.youtube || "",
+            },
+        };
     },
 };
 async function crawlWebsite(url) {
@@ -155,9 +160,68 @@ async function crawlWebsite(url) {
             if (text)
                 headings.push(text);
         });
+        // Extract emails from mailto: links and text
+        const emails = new Set();
+        $('a[href^="mailto:"]').each((_, el) => {
+            const href = $(el).attr("href") ?? "";
+            const email = href.replace("mailto:", "").split("?")[0].trim();
+            if (email && email.includes("@"))
+                emails.add(email);
+        });
+        const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+        const bodyTextForEmails = $("body").text();
+        let m;
+        while ((m = emailRegex.exec(bodyTextForEmails)) !== null) {
+            if (!m[0].includes("sentry") && !m[0].includes("example.com"))
+                emails.add(m[0]);
+        }
+        // Extract phones from tel: links and text
+        const phones = new Set();
+        $('a[href^="tel:"]').each((_, el) => {
+            const href = $(el).attr("href") ?? "";
+            const phone = href.replace("tel:", "").trim();
+            if (phone)
+                phones.add(phone);
+        });
+        const phoneRegex = /(\+?\d[\d\s().-]{8,}\d)/g;
+        while ((m = phoneRegex.exec(bodyTextForEmails)) !== null) {
+            const p = m[0].trim();
+            if (p.length >= 10 && !p.match(/^\d{4}$/))
+                phones.add(p);
+        }
+        // Extract social links from <a> tags
+        const socialLinks = {};
+        $("a[href]").each((_, el) => {
+            const href = $(el).attr("href") ?? "";
+            try {
+                const fullUrl = new URL(href, url).href;
+                if (fullUrl.includes("twitter.com") || fullUrl.includes("x.com"))
+                    socialLinks.twitter = fullUrl;
+                else if (fullUrl.includes("linkedin.com"))
+                    socialLinks.linkedin = fullUrl;
+                else if (fullUrl.includes("facebook.com"))
+                    socialLinks.facebook = fullUrl;
+                else if (fullUrl.includes("instagram.com"))
+                    socialLinks.instagram = fullUrl;
+                else if (fullUrl.includes("youtube.com") || fullUrl.includes("youtu.be"))
+                    socialLinks.youtube = fullUrl;
+            }
+            catch { }
+        });
+        // Extract footer text (often has address)
+        const footerText = $("footer").text().replace(/\s+/g, " ").trim().slice(0, 2000);
         $("script, style, nav, footer, header").remove();
         const text = $("body").text().replace(/\s+/g, " ").trim().slice(0, 8000);
-        return { title, metaDescription, headings, text };
+        return {
+            title,
+            metaDescription,
+            headings,
+            text,
+            emails: [...emails].slice(0, 5),
+            phones: [...phones].slice(0, 5),
+            socialLinks,
+            footerText,
+        };
     }
     catch (error) {
         logger.warn({ url, error }, "Failed to crawl brand website");
