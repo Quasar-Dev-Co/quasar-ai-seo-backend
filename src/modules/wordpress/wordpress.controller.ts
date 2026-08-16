@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
 import { env } from "../../config/env.js";
+import { prisma } from "../../lib/prisma.js";
 import { wordpressService, WordPressServiceError } from "./wordpress.service.js";
 
 export async function generateContentController(request: Request, response: Response) {
@@ -285,16 +286,29 @@ export async function getSiteDataController(request: Request, response: Response
 export async function generateWindsurfController(request: Request, response: Response) {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
   const body = request.body as { prompt?: string; companyName?: string; skillId?: string; model?: string; siteId?: string; images?: string[]; url?: string; brandingId?: string };
-  if (!body.url || !body.companyName) { response.status(400).json({ message: "companyName and url are required." }); return; }
+
+  let companyName = body.companyName;
+  let url = body.url;
+  if (body.brandingId && (!companyName || !url)) {
+    try {
+      const brand = await prisma.branding.findUnique({ where: { id: body.brandingId } });
+      if (brand) {
+        if (!companyName) companyName = brand.companyName;
+        if (!url) url = brand.website;
+      }
+    } catch {}
+  }
+
+  if (!url || !companyName) { response.status(400).json({ message: "companyName and url are required." }); return; }
   try {
     const job = await wordpressService.generateWithWindsurf(request.user.sub, {
       prompt: body.prompt || "",
-      companyName: body.companyName,
+      companyName,
       skillId: body.skillId,
       model: body.model,
       siteId: body.siteId,
       images: body.images,
-      url: body.url,
+      url,
       brandingId: body.brandingId,
     });
     response.json({ job });
