@@ -336,14 +336,22 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             "X-Quasar-Token": site.token,
             "Content-Type": "application/json",
         };
+        // Generated image URLs must be absolute — WordPress renders this HTML on its own
+        // domain, so a relative "/api/wordpress/images/..." src resolves against the WP
+        // site instead of our backend. Older cached generation results can still contain
+        // relative URLs, so normalize them here regardless of when the content was generated.
+        // Quote-anchored so an already-absolute URL (which merely contains this path as a
+        // substring) is never re-prefixed.
+        const absolutizeContentImageUrls = (html) => html.replace(/(["'])\/api\/wordpress\/images\//g, `$1${env.APP_URL}/api/wordpress/images/`);
+        const absolutizeImageUrl = (url) => url.startsWith("/api/wordpress/images/") ? `${env.APP_URL}${url}` : url;
         const wpPostData = {
             title: postData.title,
-            content: postData.content,
+            content: absolutizeContentImageUrls(postData.content),
             excerpt: postData.excerpt ?? "",
             status: postData.status ?? "draft",
             categories: postData.categories ?? [],
             tags: postData.tags ?? [],
-            featured_image: postData.featuredImage ?? "",
+            featured_image: postData.featuredImage ? absolutizeImageUrl(postData.featuredImage) : "",
             scheduled_date: postData.scheduledDate ?? "",
         };
         const wpRes = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts`, {
@@ -365,12 +373,12 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                 siteId: site.id,
                 wpPostId: postId,
                 title: postData.title,
-                content: postData.content,
+                content: wpPostData.content,
                 excerpt: postData.excerpt ?? "",
                 status: (postData.status ?? "draft"),
                 categories: postData.categories ?? [],
                 tags: postData.tags ?? [],
-                featuredImage: postData.featuredImage ?? null,
+                featuredImage: wpPostData.featured_image || null,
                 scheduledDate: postData.scheduledDate ?? null,
                 permalink: permalink,
             },
