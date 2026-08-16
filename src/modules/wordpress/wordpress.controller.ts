@@ -284,7 +284,7 @@ export async function getSiteDataController(request: Request, response: Response
 
 export async function generateWindsurfController(request: Request, response: Response) {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
-  const body = request.body as { prompt?: string; companyName?: string; skillId?: string; model?: string; siteId?: string; images?: string[]; url?: string };
+  const body = request.body as { prompt?: string; companyName?: string; skillId?: string; model?: string; siteId?: string; images?: string[]; url?: string; brandingId?: string };
   if (!body.url || !body.companyName) { response.status(400).json({ message: "companyName and url are required." }); return; }
   try {
     const job = await wordpressService.generateWithWindsurf(request.user.sub, {
@@ -295,6 +295,7 @@ export async function generateWindsurfController(request: Request, response: Res
       siteId: body.siteId,
       images: body.images,
       url: body.url,
+      brandingId: body.brandingId,
     });
     response.json({ job });
   } catch (error) {
@@ -391,13 +392,13 @@ export async function listModelsController(_request: Request, response: Response
 
 export async function generateImagesController(request: Request, response: Response) {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
-  const body = request.body as { imagePrompts?: Array<{ placement: string; prompt: string }> };
+  const body = request.body as { imagePrompts?: Array<{ placement: string; prompt: string }>; brandingId?: string };
   if (!body.imagePrompts || !Array.isArray(body.imagePrompts) || body.imagePrompts.length === 0) {
     response.status(400).json({ message: "imagePrompts array is required." });
     return;
   }
   try {
-    const result = await wordpressService.generateImages(request.user.sub, body.imagePrompts);
+    const result = await wordpressService.generateImages(request.user.sub, body.imagePrompts, body.brandingId);
     response.json(result);
   } catch (error) {
     if (error instanceof WordPressServiceError) {

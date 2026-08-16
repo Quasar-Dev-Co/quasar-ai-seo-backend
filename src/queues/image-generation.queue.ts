@@ -22,6 +22,7 @@ export const imageGenerationQueue = new Queue("image-generation", {
 interface ImageGenerationJobData {
   jobId: string;
   imagePrompts: Array<{ placement: string; prompt: string }>;
+  brandingId?: string;
 }
 
 function insertImagesIntoBody(
@@ -86,7 +87,7 @@ export function startImageGenerationWorker() {
   const worker = new Worker<ImageGenerationJobData>(
     "image-generation",
     async (job) => {
-      const { jobId, imagePrompts } = job.data;
+      const { jobId, imagePrompts, brandingId } = job.data;
       logger.info({ jobId, promptCount: imagePrompts.length }, "Processing image generation job");
 
       const generationJob = await prisma.generationJob.findUnique({ where: { id: jobId } });
@@ -127,6 +128,28 @@ export function startImageGenerationWorker() {
       const s3Prefix = env.AWS_S3_IMAGES_PREFIX || "generated-images/";
       const bucket = env.AWS_S3_BUCKET;
 
+      // Fetch brand info for image styling
+      let brandContext = "";
+      if (brandingId) {
+        try {
+          const brand = await prisma.branding.findUnique({ where: { id: brandingId } });
+          if (brand) {
+            const parts: string[] = [];
+            if (brand.companyName) parts.push("Brand: " + brand.companyName);
+            if (brand.defaultColor) parts.push("Primary brand color: " + brand.defaultColor);
+            if (brand.industry) parts.push("Industry: " + brand.industry);
+            if (brand.tagline) parts.push("Tagline: " + brand.tagline);
+            if (brand.description) parts.push("Description: " + brand.description);
+            if (brand.logoUrl) parts.push("Logo URL: " + brand.logoUrl);
+            if (parts.length > 0) {
+              brandContext = "\n\nBrand context for image style: " + parts.join(", ") + ". Use the brand color " + brand.defaultColor + " as the dominant color in the image. Incorporate the brand logo if provided. Match the brand industry visual style.";
+            }
+          }
+        } catch (e) {
+          logger.warn({ brandingId, error: e }, "Failed to fetch branding for image generation");
+        }
+      }
+
       const generatedImages: Array<{ placement: string; url: string }> = [];
 
       for (const imgPrompt of imagePrompts) {
@@ -144,7 +167,7 @@ export function startImageGenerationWorker() {
             },
             body: JSON.stringify({
               model: env.OPENAI_IMAGE_MODEL,
-              prompt: `${imgPrompt.prompt} — 16:9 aspect ratio, wide landscape format`,
+              prompt: `${imgPrompt.prompt}${brandContext} — 16:9 aspect ratio, wide landscape format`,
               size,
               quality: env.OPENAI_IMAGE_QUALITY,
               n: 1,

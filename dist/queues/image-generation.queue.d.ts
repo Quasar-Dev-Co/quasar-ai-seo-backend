@@ -6,6 +6,7 @@ interface ImageGenerationJobData {
         placement: string;
         prompt: string;
     }>;
+    brandingId?: string;
 }
 export declare function startImageGenerationWorker(): Worker<ImageGenerationJobData, any, string>;
 export {};

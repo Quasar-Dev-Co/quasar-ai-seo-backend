@@ -714,12 +714,12 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                 startedAt: new Date(),
             },
         });
-        this.runGenerationLoop(job.id, userId, params.prompt, params.companyName, params.skillId, params.model, params.siteId, params.images, params.url).catch((error) => {
+        this.runGenerationLoop(job.id, userId, params.prompt, params.companyName, params.skillId, params.model, params.siteId, params.images, params.url, params.brandingId).catch((error) => {
             logger.error({ error }, `Generation job ${job.id} failed`);
         });
         return job;
     },
-    async runGenerationLoop(jobId, userId, prompt, companyName, skillId, model, siteId, images, sourceUrl) {
+    async runGenerationLoop(jobId, userId, prompt, companyName, skillId, model, siteId, images, sourceUrl, brandingId) {
         try {
             // Load skill content if provided
             let skillContent = "";
@@ -984,6 +984,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                 await imageGenerationQueue.add("generate-images", {
                     jobId,
                     imagePrompts: result.imagePrompts,
+                    brandingId,
                 });
                 logger.info({ jobId, promptCount: result.imagePrompts.length }, "Image generation job enqueued");
             }
@@ -1058,7 +1059,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     /**
      * Generate images from prompts using OpenAI gpt-image-2 and upload to S3.
      */
-    async generateImages(userId, imagePrompts) {
+    async generateImages(userId, imagePrompts, brandingId) {
         if (!env.OPENAI_API_KEY) {
             throw new WordPressServiceError("OpenAI API key is not configured for image generation.", 500);
         }
@@ -1077,6 +1078,34 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         });
         const s3Prefix = env.AWS_S3_IMAGES_PREFIX || "generated-images/";
         const bucket = env.AWS_S3_BUCKET;
+        // Fetch brand info for image styling
+        let brandContext = "";
+        if (brandingId) {
+            try {
+                const brand = await prisma.branding.findUnique({ where: { id: brandingId } });
+                if (brand) {
+                    const parts = [];
+                    if (brand.companyName)
+                        parts.push("Brand: " + brand.companyName);
+                    if (brand.defaultColor)
+                        parts.push("Primary brand color: " + brand.defaultColor);
+                    if (brand.industry)
+                        parts.push("Industry: " + brand.industry);
+                    if (brand.tagline)
+                        parts.push("Tagline: " + brand.tagline);
+                    if (brand.description)
+                        parts.push("Description: " + brand.description);
+                    if (brand.logoUrl)
+                        parts.push("Logo URL: " + brand.logoUrl);
+                    if (parts.length > 0) {
+                        brandContext = "\n\nBrand context for image style: " + parts.join(", ") + ". Use the brand color " + brand.defaultColor + " as the dominant color in the image. Incorporate the brand logo if provided. Match the brand industry visual style.";
+                    }
+                }
+            }
+            catch (e) {
+                logger.warn({ brandingId, error: e }, "Failed to fetch branding for image generation");
+            }
+        }
         const results = [];
         for (const imgPrompt of imagePrompts) {
             const isFeatured = imgPrompt.placement === "featured";
@@ -1092,7 +1121,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                     },
                     body: JSON.stringify({
                         model: env.OPENAI_IMAGE_MODEL,
-                        prompt: imgPrompt.prompt,
+                        prompt: imgPrompt.prompt + brandContext,
                         size,
                         quality: env.OPENAI_IMAGE_QUALITY,
                         n: 1,

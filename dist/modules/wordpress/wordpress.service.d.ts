@@ -229,6 +229,7 @@ export declare const wordpressService: {
         model?: string;
         siteId?: string;
         images?: string[];
+        brandingId?: string;
     }): Promise<{
         result: import("@prisma/client/runtime/library").JsonValue | null;
         model: string;
@@ -244,7 +245,7 @@ export declare const wordpressService: {
         completedAt: Date | null;
         siteId: string | null;
     }>;
-    runGenerationLoop(jobId: string, userId: string, prompt: string, companyName?: string, skillId?: string, model?: string, siteId?: string, images?: string[], sourceUrl?: string): Promise<void>;
+    runGenerationLoop(jobId: string, userId: string, prompt: string, companyName?: string, skillId?: string, model?: string, siteId?: string, images?: string[], sourceUrl?: string, brandingId?: string): Promise<void>;
     getGenerationJob(jobId: string): Promise<({
         skill: {
             name: string;
@@ -325,7 +326,7 @@ export declare const wordpressService: {
     generateImages(userId: string, imagePrompts: Array<{
         placement: string;
         prompt: string;
-    }>): Promise<{
+    }>, brandingId?: string): Promise<{
         images: {
             placement: string;
             prompt: string;

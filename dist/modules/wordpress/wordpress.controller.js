@@ -291,6 +291,7 @@ export async function generateWindsurfController(request, response) {
             siteId: body.siteId,
             images: body.images,
             url: body.url,
+            brandingId: body.brandingId,
         });
         response.json({ job });
     }
@@ -427,7 +428,7 @@ export async function generateImagesController(request, response) {
         return;
     }
     try {
-        const result = await wordpressService.generateImages(request.user.sub, body.imagePrompts);
+        const result = await wordpressService.generateImages(request.user.sub, body.imagePrompts, body.brandingId);
         response.json(result);
     }
     catch (error) {
