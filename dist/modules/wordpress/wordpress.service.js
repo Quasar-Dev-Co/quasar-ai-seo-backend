@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import * as cheerio from "cheerio";
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
@@ -1080,6 +1080,8 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         const bucket = env.AWS_S3_BUCKET;
         // Fetch brand info for image styling
         let brandContext = "";
+        let logoBuffer = null;
+        let logoExt = "png";
         if (brandingId) {
             try {
                 const brand = await prisma.branding.findUnique({ where: { id: brandingId } });
@@ -1095,10 +1097,30 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                         parts.push("Tagline: " + brand.tagline);
                     if (brand.description)
                         parts.push("Description: " + brand.description);
-                    if (brand.logoUrl)
-                        parts.push("Logo URL: " + brand.logoUrl);
                     if (parts.length > 0) {
-                        brandContext = "\n\nBrand context for image style: " + parts.join(", ") + ". Use the brand color " + brand.defaultColor + " as the dominant color in the image. Incorporate the brand logo if provided. Match the brand industry visual style.";
+                        brandContext = "\n\nBrand context: " + parts.join(", ") + ". Use the brand color " + brand.defaultColor + " as the dominant color in the image. Match the brand industry visual style. The provided logo image is the brand logo — incorporate it naturally into the generated image (e.g. as a watermark, on a product, on signage, or integrated into the design).";
+                    }
+                    // Fetch logo from S3 if available
+                    if (brand.logoUrl) {
+                        try {
+                            const logoFilename = brand.logoUrl.split("/").pop() || "";
+                            if (logoFilename) {
+                                const logoS3Key = `${env.AWS_S3_LOGOS_PREFIX}${logoFilename}`;
+                                const logoResp = await s3Client.send(new GetObjectCommand({
+                                    Bucket: bucket,
+                                    Key: logoS3Key,
+                                }));
+                                if (logoResp.Body) {
+                                    const logoBytes = await logoResp.Body.transformToByteArray();
+                                    logoBuffer = Buffer.from(logoBytes);
+                                    logoExt = logoFilename.split(".").pop()?.toLowerCase() || "png";
+                                    logger.info({ brandingId, logoS3Key, size: logoBuffer.length }, "Brand logo fetched from S3 for image generation");
+                                }
+                            }
+                        }
+                        catch (logoErr) {
+                            logger.warn({ brandingId, logoUrl: brand.logoUrl, error: logoErr }, "Failed to fetch brand logo from S3");
+                        }
                     }
                 }
             }
@@ -1113,21 +1135,44 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             try {
                 const controller = new AbortController();
                 const timeout = setTimeout(() => controller.abort(), 120000);
-                const response = await fetch("https://api.openai.com/v1/images/generations", {
-                    method: "POST",
-                    headers: {
-                        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({
-                        model: env.OPENAI_IMAGE_MODEL,
-                        prompt: imgPrompt.prompt + brandContext,
-                        size,
-                        quality: env.OPENAI_IMAGE_QUALITY,
-                        n: 1,
-                    }),
-                    signal: controller.signal,
-                });
+                let response;
+                if (logoBuffer) {
+                    // Use edits endpoint with logo as reference image
+                    const formData = new FormData();
+                    formData.append("model", env.OPENAI_IMAGE_MODEL);
+                    formData.append("prompt", imgPrompt.prompt + brandContext);
+                    formData.append("size", size);
+                    formData.append("quality", env.OPENAI_IMAGE_QUALITY);
+                    formData.append("n", "1");
+                    const logoBlob = new Blob([new Uint8Array(logoBuffer)], { type: `image/${logoExt}` });
+                    formData.append("image", logoBlob, `logo.${logoExt}`);
+                    response = await fetch("https://api.openai.com/v1/images/edits", {
+                        method: "POST",
+                        headers: {
+                            Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+                        },
+                        body: formData,
+                        signal: controller.signal,
+                    });
+                }
+                else {
+                    // No logo — use generations endpoint
+                    response = await fetch("https://api.openai.com/v1/images/generations", {
+                        method: "POST",
+                        headers: {
+                            Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+                            "Content-Type": "application/json",
+                        },
+                        body: JSON.stringify({
+                            model: env.OPENAI_IMAGE_MODEL,
+                            prompt: imgPrompt.prompt + brandContext,
+                            size,
+                            quality: env.OPENAI_IMAGE_QUALITY,
+                            n: 1,
+                        }),
+                        signal: controller.signal,
+                    });
+                }
                 clearTimeout(timeout);
                 if (!response.ok) {
                     const errText = await response.text();
