@@ -96,6 +96,12 @@ export class WordPressServiceError extends Error {
   }
 }
 
+// Appended to every AI image-generation prompt so blog images read as clean photography/
+// illustration rather than text-heavy marketing posters (gpt-image models otherwise happily
+// render whatever headline/label text a prompt implies).
+export const IMAGE_STYLE_SUFFIX =
+  " Style: professional photographic or editorial illustration, realistic, high detail, natural lighting. Do NOT render any text, words, letters, numbers, captions, headlines, labels, or typography anywhere in the image — pure visual imagery only, not a poster or infographic design.";
+
 interface GeneratedContent {
   title: string;
   metaDescription: string;
@@ -969,7 +975,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 4. Use proper HTML tags in the body — this is going directly into WordPress
 5. The body must be CLEAN publish-ready HTML: no markdown, no code fences, no image prompt comments, no placeholder text
 6. Put ALL image generation prompts in the separate imagePrompts array, NOT in the body
-7. Each imagePrompts entry must have a "placement" (where in the article it goes, e.g. "featured", "after-intro", "after-section-2") and a "prompt" (the actual image generation prompt)
+7. Each imagePrompts entry must have a "placement" (where in the article it goes, e.g. "featured", "after-intro", "after-section-2") and a "prompt" (the actual image generation prompt). Each prompt must describe a pure photographic or illustrative SCENE only — never ask for headline text, captions, labels, UI mockups, or any words/typography rendered inside the image. It is a photo, not a poster or marketing banner.
 8. Include FAQ schema markup as a <script type="application/ld+json"> tag at the end of the body if the skill requires it
 9. Include internal links to cluster pages using <a href="#slug"> format
 10. If a website URL was provided, use it as the PRIMARY source to determine: business type, target audience, tone, post topic, and image style. If the user prompt is vague or missing, generate a post that best fits the crawled website and company name.
@@ -1327,6 +1333,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     for (const imgPrompt of imagePrompts) {
       const isFeatured = imgPrompt.placement === "featured";
       const size = isFeatured ? "1536x1024" : "1024x1024";
+      const fullPrompt = imgPrompt.prompt + brandContext + IMAGE_STYLE_SUFFIX;
 
       try {
         const controller = new AbortController();
@@ -1338,7 +1345,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
           // Use edits endpoint with logo as reference image
           const formData = new FormData();
           formData.append("model", env.OPENAI_IMAGE_MODEL);
-          formData.append("prompt", imgPrompt.prompt + brandContext);
+          formData.append("prompt", fullPrompt);
           formData.append("size", size);
           formData.append("quality", env.OPENAI_IMAGE_QUALITY);
           formData.append("n", "1");
@@ -1363,7 +1370,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             },
             body: JSON.stringify({
               model: env.OPENAI_IMAGE_MODEL,
-              prompt: imgPrompt.prompt + brandContext,
+              prompt: fullPrompt,
               size,
               quality: env.OPENAI_IMAGE_QUALITY,
               n: 1,

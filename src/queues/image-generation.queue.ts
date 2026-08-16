@@ -25,6 +25,12 @@ interface ImageGenerationJobData {
   brandingId?: string;
 }
 
+// Appended to every AI image-generation prompt so blog images read as clean photography/
+// illustration rather than text-heavy marketing posters (gpt-image models otherwise happily
+// render whatever headline/label text a prompt implies).
+const IMAGE_STYLE_SUFFIX =
+  " Style: professional photographic or editorial illustration, realistic, high detail, natural lighting. Do NOT render any text, words, letters, numbers, captions, headlines, labels, or typography anywhere in the image — pure visual imagery only, not a poster or infographic design.";
+
 function insertImagesIntoBody(
   body: string,
   images: Array<{ placement: string; url: string }>
@@ -176,6 +182,7 @@ export function startImageGenerationWorker() {
 
       for (const imgPrompt of imagePrompts) {
         const size = "1536x1024";
+        const fullPrompt = `${imgPrompt.prompt}${brandContext} — 16:9 aspect ratio, wide landscape format.${IMAGE_STYLE_SUFFIX}`;
 
         try {
           const controller = new AbortController();
@@ -187,7 +194,7 @@ export function startImageGenerationWorker() {
             // Use edits endpoint with logo as reference image
             const formData = new FormData();
             formData.append("model", env.OPENAI_IMAGE_MODEL);
-            formData.append("prompt", `${imgPrompt.prompt}${brandContext} — 16:9 aspect ratio, wide landscape format`);
+            formData.append("prompt", fullPrompt);
             formData.append("size", size);
             formData.append("quality", env.OPENAI_IMAGE_QUALITY);
             formData.append("n", "1");
@@ -212,7 +219,7 @@ export function startImageGenerationWorker() {
               },
               body: JSON.stringify({
                 model: env.OPENAI_IMAGE_MODEL,
-                prompt: `${imgPrompt.prompt}${brandContext} — 16:9 aspect ratio, wide landscape format`,
+                prompt: fullPrompt,
                 size,
                 quality: env.OPENAI_IMAGE_QUALITY,
                 n: 1,

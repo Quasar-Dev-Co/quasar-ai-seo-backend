@@ -2,6 +2,7 @@ export declare class WordPressServiceError extends Error {
     statusCode: number;
     constructor(message: string, statusCode: number);
 }
+export declare const IMAGE_STYLE_SUFFIX = " Style: professional photographic or editorial illustration, realistic, high detail, natural lighting. Do NOT render any text, words, letters, numbers, captions, headlines, labels, or typography anywhere in the image \u2014 pure visual imagery only, not a poster or infographic design.";
 interface GeneratedContent {
     title: string;
     metaDescription: string;
