@@ -59,73 +59,104 @@ const CURATED_OPENAI_MODELS: Array<{ id: string; label: string }> = [
   { id: "gpt-3.5-turbo", label: "GPT-3.5 Turbo (legacy, cheapest)" },
 ];
 
-// Curated OpenRouter models — hand-picked from 300+ available models
-// Organized by provider for easy selection
+// Curated OpenRouter models — hand-picked from 421 available models
+// Organized by provider, with pricing info (per 1M tokens)
+// Prices verified from OpenRouter API on 2025-08-22
 const CURATED_OPENROUTER_MODELS: Array<{ id: string; label: string }> = [
-  // ─── Anthropic Claude ───
-  { id: "anthropic/claude-sonnet-4.6", label: "Claude Sonnet 4.6 (best Claude — recommended)" },
-  { id: "anthropic/claude-sonnet-4.6-thinking", label: "Claude Sonnet 4.6 Thinking (with reasoning)" },
-  { id: "anthropic/claude-opus-4.2", label: "Claude Opus 4.2 (most powerful Claude)" },
-  { id: "anthropic/claude-3.5-sonnet", label: "Claude 3.5 Sonnet (proven, fast)" },
-  { id: "anthropic/claude-3.5-haiku", label: "Claude 3.5 Haiku (fast & cheap)" },
-  { id: "anthropic/claude-3-opus", label: "Claude 3 Opus (legacy)" },
+  // ─── FREE MODELS (cost: $0) ───
+  { id: "z-ai/glm-5.2:free", label: "GLM-5.2 FREE (same as WindsurfAPI — $0, 256K ctx)" },
+  { id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "NVIDIA Nemotron 3 Ultra FREE (550B — $0, 1M ctx)" },
+  { id: "nvidia/nemotron-3.5-lightning:free", label: "NVIDIA Nemotron 3.5 Lightning FREE ($0, 1M ctx)" },
+  { id: "nvidia/nemotron-3-super-120b-a12b:free", label: "NVIDIA Nemotron 3 Super FREE (120B — $0, 262K ctx)" },
+  { id: "google/gemma-4-26b-a4b-it:free", label: "Google Gemma 4 26B FREE ($0, 262K ctx)" },
+  { id: "google/gemma-4-31b-it:free", label: "Google Gemma 4 31B FREE ($0, 262K ctx)" },
+  { id: "poolside/laguna-s-2.1:free", label: "Poolside Laguna S 2.1 FREE ($0, 262K ctx)" },
+  { id: "liquid/lfm-2.5-2.6b:free", label: "Liquid LFM 2.5 2.6B FREE ($0, 65K ctx)" },
 
-  // ─── GLM (Zhipu AI) ───
-  { id: "z-ai/glm-5.2", label: "GLM-5.2 (same as WindsurfAPI default)" },
-  { id: "z-ai/glm-5.2-flash", label: "GLM-5.2 Flash (fast version)" },
-  { id: "z-ai/glm-4.6", label: "GLM-4.6 (previous generation)" },
+  // ─── Anthropic Claude (premium) ───
+  { id: "anthropic/claude-sonnet-4.6", label: "Claude Sonnet 4.6 ($3/$15 per 1M — best Claude, 1M ctx)" },
+  { id: "anthropic/claude-sonnet-5", label: "Claude Sonnet 5 ($2/$10 per 1M — 1M ctx)" },
+  { id: "anthropic/claude-opus-4.8", label: "Claude Opus 4.8 ($5/$25 per 1M — most powerful, 1M ctx)" },
+  { id: "anthropic/claude-opus-5", label: "Claude Opus 5 ($5/$25 per 1M — 1M ctx)" },
+  { id: "anthropic/claude-opus-5-fast", label: "Claude Opus 5 Fast ($10/$50 per 1M — fastest Opus)" },
+  { id: "anthropic/claude-fable-5", label: "Claude Fable 5 ($10/$50 per 1M — creative writing)" },
+  { id: "~anthropic/claude-haiku-latest", label: "Claude Haiku Latest ($1/$5 per 1M — fast & cheap)" },
+  { id: "~anthropic/claude-sonnet-latest", label: "Claude Sonnet Latest ($2/$10 per 1M — always newest)" },
+  { id: "~anthropic/claude-opus-latest", label: "Claude Opus Latest ($5/$25 per 1M — always newest)" },
+
+  // ─── GLM (Zhipu AI / Z.ai) ───
+  { id: "z-ai/glm-5.2", label: "GLM-5.2 ($0.97/$3.04 per 1M — 1M ctx, same as Windsurf)" },
+  { id: "z-ai/glm-5.3", label: "GLM-5.3 ($1.40/$4.40 per 1M — newest GLM, 1M ctx)" },
+  { id: "z-ai/glm-4.6", label: "GLM-4.6 ($0.50/$2.00 per 1M — 204K ctx)" },
+  { id: "~z-ai/glm-latest", label: "GLM Latest ($1.40/$4.40 per 1M — always newest)" },
 
   // ─── OpenAI (via OpenRouter) ───
-  { id: "openai/gpt-4o", label: "GPT-4o (via OpenRouter)" },
-  { id: "openai/gpt-4o-mini", label: "GPT-4o Mini (via OpenRouter)" },
-  { id: "openai/gpt-4.1", label: "GPT-4.1 (via OpenRouter)" },
-  { id: "openai/gpt-4.1-mini", label: "GPT-4.1 Mini (via OpenRouter)" },
-  { id: "openai/o4-mini", label: "o4 Mini (via OpenRouter)" },
-  { id: "openai/o3", label: "o3 (via OpenRouter)" },
-  { id: "openai/o3-mini", label: "o3 Mini (via OpenRouter)" },
+  { id: "openai/gpt-5.5", label: "GPT-5.5 ($5/$30 per 1M — latest, 1M ctx)" },
+  { id: "openai/gpt-5.5-pro", label: "GPT-5.5 Pro ($30/$180 per 1M — most powerful)" },
+  { id: "openai/gpt-5.6-luna-pro", label: "GPT-5.6 Luna Pro ($0.20/$1.20 per 1M — affordable)" },
+  { id: "openai/gpt-5.6-luna", label: "GPT-5.6 Luna ($0.20/$1.20 per 1M — cheap)" },
+  { id: "openai/gpt-5.6-terra-pro", label: "GPT-5.6 Terra Pro ($2/$12 per 1M — strong)" },
+  { id: "openai/gpt-5.6-sol-pro", label: "GPT-5.6 Sol Pro ($2/$10 per 1M — balanced)" },
+  { id: "openai/gpt-5-nano", label: "GPT-5 Nano ($0.05/$0.40 per 1M — cheapest OpenAI)" },
+  { id: "openai/gpt-4o", label: "GPT-4o ($2.50/$10 per 1M — proven, 128K ctx)" },
+  { id: "openai/gpt-4o-mini", label: "GPT-4o Mini ($0.15/$0.60 per 1M — very cheap)" },
+  { id: "openai/gpt-4.1", label: "GPT-4.1 ($2/$8 per 1M — 1M ctx)" },
+  { id: "openai/gpt-4.1-mini", label: "GPT-4.1 Mini ($0.40/$1.60 per 1M — affordable)" },
+  { id: "openai/o3", label: "o3 ($2/$8 per 1M — deep reasoning)" },
+  { id: "openai/o3-mini", label: "o3 Mini ($1.10/$4.40 per 1M — fast reasoning)" },
+  { id: "openai/o4-mini", label: "o4 Mini ($1.10/$4.40 per 1M — reasoning + tools)" },
 
   // ─── Google Gemini ───
-  { id: "google/gemini-2.5-flash", label: "Gemini 2.5 Flash (fast, large context)" },
-  { id: "google/gemini-2.5-pro", label: "Gemini 2.5 Pro (most capable Gemini)" },
-  { id: "google/gemini-2.0-flash", label: "Gemini 2.0 Flash (cheap & fast)" },
-  { id: "google/gemini-2.0-flash-thinking", label: "Gemini 2.0 Flash Thinking (with reasoning)" },
+  { id: "google/gemini-3.5-flash", label: "Gemini 3.5 Flash ($1.50/$9 per 1M — 1M ctx)" },
+  { id: "google/gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite ($0.30/$2.50 per 1M — cheap)" },
+  { id: "google/gemini-3.6-flash", label: "Gemini 3.6 Flash ($0.75/$3.75 per 1M — 1M ctx)" },
+  { id: "google/gemini-3.7-flash", label: "Gemini 3.7 Flash ($0.38/$1.88 per 1M — newest)" },
+  { id: "google/gemini-3-pro-image", label: "Gemini 3 Pro Image ($2/$12 per 1M — with image gen)" },
+  { id: "~google/gemini-flash-latest", label: "Gemini Flash Latest ($0.38/$1.88 — always newest)" },
+  { id: "~google/gemini-pro-latest", label: "Gemini Pro Latest ($2/$12 — always newest)" },
 
   // ─── DeepSeek ───
-  { id: "deepseek/deepseek-chat", label: "DeepSeek Chat (affordable, strong)" },
-  { id: "deepseek/deepseek-r1", label: "DeepSeek R1 (reasoning model)" },
-  { id: "deepseek/deepseek-r1-distill-llama-70b", label: "DeepSeek R1 Distill Llama 70B" },
+  { id: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro ($0.41/$0.83 per 1M — 1M ctx)" },
+  { id: "deepseek/deepseek-v4-flash", label: "DeepSeek V4 Flash ($0.06/$0.12 per 1M — very cheap)" },
+  { id: "deepseek/deepseek-v4-pro-0813", label: "DeepSeek V4 Pro 0813 ($1.19/$3.56 per 1M)" },
+  { id: "deepseek/deepseek-chat", label: "DeepSeek V3 Chat ($0.26/$1.03 per 1M — affordable)" },
+  { id: "deepseek/deepseek-r1", label: "DeepSeek R1 ($0.70/$2.50 per 1M — reasoning)" },
 
   // ─── Meta Llama ───
-  { id: "meta-llama/llama-3.3-70b-instruct", label: "Llama 3.3 70B (open source, strong)" },
-  { id: "meta-llama/llama-3.1-405b-instruct", label: "Llama 3.1 405B (largest open model)" },
-  { id: "meta-llama/llama-3.1-70b-instruct", label: "Llama 3.1 70B (balanced)" },
+  { id: "meta-llama/llama-3.3-70b-instruct", label: "Llama 3.3 70B ($0.10/$0.32 per 1M — very cheap)" },
+  { id: "meta-llama/llama-3.1-8b-instruct", label: "Llama 3.1 8B ($0.05/$0.08 per 1M — cheapest)" },
+  { id: "meta-llama/llama-3.2-3b-instruct", label: "Llama 3.2 3B ($0.05/$0.33 per 1M — tiny)" },
+  { id: "meta-llama/llama-3.2-1b-instruct", label: "Llama 3.2 1B ($0.03/$0.20 per 1M — ultra cheap)" },
 
   // ─── Mistral ───
-  { id: "mistralai/mistral-large", label: "Mistral Large (top Mistral model)" },
-  { id: "mistralai/mistral-medium", label: "Mistral Medium (balanced)" },
-  { id: "mistralai/mistral-small", label: "Mistral Small (fast & cheap)" },
-  { id: "mistralai/codestral-2501", label: "Codestral (code-focused)" },
+  { id: "mistralai/mistral-large", label: "Mistral Large ($2/$6 per 1M — top Mistral)" },
+  { id: "mistralai/mistral-medium-3-5", label: "Mistral Medium 3.5 ($1.50/$7.50 per 1M)" },
+  { id: "mistralai/mistral-small-24b-instruct-2501", label: "Mistral Small 24B ($0.05/$0.08 per 1M — cheap)" },
+  { id: "mistralai/mistral-nemo", label: "Mistral Nemo ($0.02/$0.03 per 1M — cheapest)" },
 
   // ─── Qwen (Alibaba) ───
-  { id: "qwen/qwen-2.5-72b-instruct", label: "Qwen 2.5 72B (strong multilingual)" },
-  { id: "qwen/qwen-2.5-coder-32b-instruct", label: "Qwen 2.5 Coder 32B" },
-  { id: "qwen/qwq-32b", label: "Qwen QwQ 32B (reasoning)" },
+  { id: "qwen/qwen3.8-max", label: "Qwen 3.8 Max ($2/$6 per 1M — top Qwen, 1M ctx)" },
+  { id: "qwen/qwen3.8-27b", label: "Qwen 3.8 27B ($0.45/$3.20 per 1M)" },
+  { id: "qwen/qwen3.7-max", label: "Qwen 3.7 Max ($1.48/$4.42 per 1M)" },
+  { id: "qwen/qwen3.7-flash", label: "Qwen 3.7 Flash ($0.03/$0.13 per 1M — very cheap)" },
+  { id: "qwen/qwen3.6-flash", label: "Qwen 3.6 Flash ($0.19/$1.12 per 1M)" },
+  { id: "qwen/qwen3.6-27b", label: "Qwen 3.6 27B ($0.60/$3.60 per 1M)" },
+  { id: "qwen/qwen-2.5-72b-instruct", label: "Qwen 2.5 72B ($0.36/$0.40 per 1M — multilingual)" },
 
   // ─── xAI Grok ───
-  { id: "x-ai/grok-2", label: "Grok 2 (xAI)" },
-  { id: "x-ai/grok-2-vision", label: "Grok 2 Vision (xAI, with image support)" },
-  { id: "x-ai/grok-beta", label: "Grok Beta (xAI)" },
-
-  // ─── Microsoft Phi ───
-  { id: "microsoft/phi-4", label: "Phi-4 (small but capable)" },
-  { id: "microsoft/phi-3.5-mini-128k-instruct", label: "Phi-3.5 Mini (tiny & fast)" },
+  { id: "x-ai/grok-4.6", label: "Grok 4.6 ($2/$6 per 1M — latest, 500K ctx)" },
+  { id: "x-ai/grok-4.5", label: "Grok 4.5 ($2/$6 per 1M — 500K ctx)" },
+  { id: "x-ai/grok-4.3", label: "Grok 4.3 ($1.25/$2.50 per 1M — 1M ctx)" },
+  { id: "~x-ai/grok-latest", label: "Grok Latest ($2/$6 per 1M — always newest)" },
 
   // ─── Other notable ───
-  { id: "amazon/nova-pro-v1", label: "Amazon Nova Pro" },
-  { id: "amazon/nova-lite-v1", label: "Amazon Nova Lite (affordable)" },
-  { id: "cohere/command-r-plus", label: "Cohere Command R+ (RAG optimized)" },
-  { id: "perplexity/sonar-pro", label: "Perplexity Sonar Pro (with web search)" },
-  { id: "perplexity/sonar", label: "Perplexity Sonar (with web search)" },
+  { id: "microsoft/phi-4", label: "Phi-4 ($0.07/$0.14 per 1M — small but capable)" },
+  { id: "amazon/nova-pro-v1", label: "Amazon Nova Pro ($0.80/$3.20 per 1M — 300K ctx)" },
+  { id: "amazon/nova-lite-v1", label: "Amazon Nova Lite ($0.06/$0.24 per 1M — cheap)" },
+  { id: "amazon/nova-micro-v1", label: "Amazon Nova Micro ($0.04/$0.14 per 1M — cheapest)" },
+  { id: "perplexity/sonar-pro", label: "Perplexity Sonar Pro ($3/$15 per 1M — with web search)" },
+  { id: "perplexity/sonar", label: "Perplexity Sonar ($1/$1 per 1M — with web search)" },
+  { id: "openrouter/auto", label: "OpenRouter Auto (auto-selects best model for your request)" },
 ];
 
 export const aiProviderService = {
