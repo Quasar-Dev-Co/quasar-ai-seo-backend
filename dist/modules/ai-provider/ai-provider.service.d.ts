@@ -31,12 +31,16 @@ export declare const aiProviderService: {
      */
     deleteUserProvider(userId: string): Promise<void>;
     /**
-     * Test the API key by making a simple request to the provider.
+     * Test the API key end-to-end: sends a real chat completion request
+     * and verifies a response comes back. Uses a free/cheap model so it
+     * costs nothing or fractions of a cent.
      */
     testProvider(provider: "openai" | "openrouter", apiKey: string): Promise<{
         success: boolean;
         message: string;
         modelCount?: number;
+        testModel?: string;
+        testResponse?: string;
     }>;
     /**
      * List available models from the user's configured provider.

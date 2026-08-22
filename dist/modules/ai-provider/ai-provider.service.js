@@ -189,35 +189,71 @@ export const aiProviderService = {
         });
     },
     /**
-     * Test the API key by making a simple request to the provider.
+     * Test the API key end-to-end: sends a real chat completion request
+     * and verifies a response comes back. Uses a free/cheap model so it
+     * costs nothing or fractions of a cent.
      */
     async testProvider(provider, apiKey) {
         const config = PROVIDER_DEFAULTS[provider];
+        // Use the cheapest/free model for the test to minimize cost
+        const testModel = provider === "openai"
+            ? "gpt-4o-mini" // ~$0.15 per 1M tokens — practically free for 5 words
+            : "meta-llama/llama-3.3-70b-instruct:free"; // Free on OpenRouter
+        const headers = {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+        };
+        if (provider === "openrouter") {
+            headers["HTTP-Referer"] = env.APP_URL;
+            headers["X-Title"] = env.APP_NAME;
+        }
+        // ─── Step 1: Verify key is valid by fetching model list ───
         try {
-            const headers = {
-                Authorization: `Bearer ${apiKey}`,
-            };
-            if (provider === "openrouter") {
-                headers["HTTP-Referer"] = env.APP_URL;
-                headers["X-Title"] = env.APP_NAME;
-            }
-            const response = await fetch(`${config.url}/models`, {
+            const modelsResponse = await fetch(`${config.url}/models`, {
                 headers,
                 signal: AbortSignal.timeout(15000),
             });
-            if (!response.ok) {
-                const text = await response.text();
+            if (!modelsResponse.ok) {
+                const text = await modelsResponse.text();
                 return {
                     success: false,
-                    message: `API returned ${response.status}: ${text.slice(0, 200)}`,
+                    message: `API key rejected (${modelsResponse.status}): ${text.slice(0, 200)}`,
                 };
             }
-            const data = (await response.json());
-            const modelCount = data.data?.length || 0;
+            const modelsData = (await modelsResponse.json());
+            const modelCount = modelsData.data?.length || 0;
+            // ─── Step 2: Send a real chat completion and get a response ───
+            const chatResponse = await fetch(`${config.url}/chat/completions`, {
+                method: "POST",
+                headers,
+                body: JSON.stringify({
+                    model: testModel,
+                    messages: [
+                        { role: "system", content: "You are a test assistant. Reply with exactly: API connection successful" },
+                        { role: "user", content: "Say hello and confirm you are working." },
+                    ],
+                    max_tokens: 20,
+                    stream: false,
+                }),
+                signal: AbortSignal.timeout(30000),
+            });
+            if (!chatResponse.ok) {
+                const text = await chatResponse.text();
+                return {
+                    success: false,
+                    message: `Key valid, but chat request failed (${chatResponse.status}): ${text.slice(0, 200)}`,
+                    modelCount,
+                    testModel,
+                };
+            }
+            const chatData = (await chatResponse.json());
+            const aiResponse = chatData.choices?.[0]?.message?.content?.trim() || "(empty response)";
             return {
                 success: true,
-                message: `Connected successfully. ${modelCount} models available.`,
+                message: `✅ Perfect! API key works. Sent a test message to ${testModel} and got a response back.`,
                 modelCount,
+                testModel,
+                testResponse: aiResponse,
             };
         }
         catch (error) {
