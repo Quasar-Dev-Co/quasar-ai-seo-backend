@@ -222,7 +222,7 @@ export declare const wordpressService: {
         totalDrafts: number;
         syncedAt: Date;
     } | null>;
-    generateWithWindsurf(userId: string, params: {
+    generateAiContent(userId: string, params: {
         prompt: string;
         companyName?: string;
         url?: string;

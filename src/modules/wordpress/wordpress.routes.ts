@@ -15,7 +15,7 @@ import {
   deletePostSkillController,
   syncSiteDataController,
   getSiteDataController,
-  generateWindsurfController,
+  generateAiContentController,
   getGenerationJobController,
   deleteGenerationJobController,
   deleteAllGenerationJobsController,
@@ -54,7 +54,7 @@ wordpressRouter.post("/skills/upload", requireAuth, uploadPostSkillController);
 wordpressRouter.delete("/skills/:skillId", requireAuth, deletePostSkillController);
 
 // AI generation via user's configured provider (OpenAI/OpenRouter)
-wordpressRouter.post("/generate-windsurf", requireAuth, generateWindsurfController);
+wordpressRouter.post("/generate-content", requireAuth, generateAiContentController);
 wordpressRouter.get("/generation-jobs", requireAuth, listGenerationJobsController);
 wordpressRouter.delete("/generation-jobs/all", requireAuth, deleteAllGenerationJobsController);
 wordpressRouter.get("/generation-jobs/:jobId", requireAuth, getGenerationJobController);

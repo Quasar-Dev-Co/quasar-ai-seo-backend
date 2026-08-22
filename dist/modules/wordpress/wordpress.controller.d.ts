@@ -12,7 +12,7 @@ export declare function uploadPostSkillController(request: Request, response: Re
 export declare function deletePostSkillController(request: Request, response: Response): Promise<void>;
 export declare function syncSiteDataController(request: Request, response: Response): Promise<void>;
 export declare function getSiteDataController(request: Request, response: Response): Promise<void>;
-export declare function generateWindsurfController(request: Request, response: Response): Promise<void>;
+export declare function generateAiContentController(request: Request, response: Response): Promise<void>;
 export declare function getGenerationJobController(request: Request, response: Response): Promise<void>;
 export declare function deleteGenerationJobController(request: Request, response: Response): Promise<void>;
 export declare function deleteAllGenerationJobsController(request: Request, response: Response): Promise<void>;

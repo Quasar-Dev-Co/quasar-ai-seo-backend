@@ -283,7 +283,7 @@ export async function getSiteDataController(request: Request, response: Response
 
 // ─── AI Generation via user's configured provider (OpenAI/OpenRouter) ───
 
-export async function generateWindsurfController(request: Request, response: Response) {
+export async function generateAiContentController(request: Request, response: Response) {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
   const body = request.body as { prompt?: string; companyName?: string; skillId?: string; model?: string; siteId?: string; images?: string[]; url?: string; brandingId?: string };
 
@@ -301,7 +301,7 @@ export async function generateWindsurfController(request: Request, response: Res
 
   if (!url || !companyName) { response.status(400).json({ message: "companyName and url are required." }); return; }
   try {
-    const job = await wordpressService.generateWithWindsurf(request.user.sub, {
+    const job = await wordpressService.generateAiContent(request.user.sub, {
       prompt: body.prompt || "",
       companyName,
       skillId: body.skillId,

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { generateContentController, connectSiteController, disconnectSiteController, getSitesController, getSiteController, publishPostController, getPostsController, syncPostsController, deletePostController, listPostSkillsController, uploadPostSkillController, deletePostSkillController, syncSiteDataController, getSiteDataController, generateWindsurfController, getGenerationJobController, deleteGenerationJobController, deleteAllGenerationJobsController, listGenerationJobsController, updateJobResultController, listModelsController, generateImagesController, serveImageController, } from "./wordpress.controller.js";
+import { generateContentController, connectSiteController, disconnectSiteController, getSitesController, getSiteController, publishPostController, getPostsController, syncPostsController, deletePostController, listPostSkillsController, uploadPostSkillController, deletePostSkillController, syncSiteDataController, getSiteDataController, generateAiContentController, getGenerationJobController, deleteGenerationJobController, deleteAllGenerationJobsController, listGenerationJobsController, updateJobResultController, listModelsController, generateImagesController, serveImageController, } from "./wordpress.controller.js";
 import { requireAuth } from "../auth/auth.middleware.js";
 export const wordpressRouter = Router();
 // Legacy OpenAI generation
@@ -22,7 +22,7 @@ wordpressRouter.get("/skills", requireAuth, listPostSkillsController);
 wordpressRouter.post("/skills/upload", requireAuth, uploadPostSkillController);
 wordpressRouter.delete("/skills/:skillId", requireAuth, deletePostSkillController);
 // AI generation via user's configured provider (OpenAI/OpenRouter)
-wordpressRouter.post("/generate-windsurf", requireAuth, generateWindsurfController);
+wordpressRouter.post("/generate-content", requireAuth, generateAiContentController);
 wordpressRouter.get("/generation-jobs", requireAuth, listGenerationJobsController);
 wordpressRouter.delete("/generation-jobs/all", requireAuth, deleteAllGenerationJobsController);
 wordpressRouter.get("/generation-jobs/:jobId", requireAuth, getGenerationJobController);

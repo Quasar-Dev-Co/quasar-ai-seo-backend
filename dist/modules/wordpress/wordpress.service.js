@@ -715,7 +715,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         return siteData;
     },
     // ─── AI Generation via user's configured provider (OpenAI/OpenRouter) ───
-    async generateWithWindsurf(userId, params) {
+    async generateAiContent(userId, params) {
         const job = await prisma.generationJob.create({
             data: {
                 userId,

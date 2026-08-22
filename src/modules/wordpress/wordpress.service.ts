@@ -864,7 +864,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 
   // ─── AI Generation via user's configured provider (OpenAI/OpenRouter) ───
 
-  async generateWithWindsurf(userId: string, params: {
+  async generateAiContent(userId: string, params: {
     prompt: string;
     companyName?: string;
     url?: string;
