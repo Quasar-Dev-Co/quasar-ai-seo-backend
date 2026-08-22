@@ -422,9 +422,10 @@ export async function updateJobResultController(request, response) {
     }
 }
 // ─── AI Models ───
-export async function listModelsController(_request, response) {
+export async function listModelsController(request, response) {
+    const userId = request.user?.sub;
     try {
-        const models = await wordpressService.listModels();
+        const models = await wordpressService.listModels(userId);
         response.json({ models });
     }
     catch {

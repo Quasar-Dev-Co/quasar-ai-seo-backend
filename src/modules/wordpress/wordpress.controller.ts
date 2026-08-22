@@ -393,9 +393,10 @@ export async function updateJobResultController(request: Request, response: Resp
 
 // ─── AI Models ───
 
-export async function listModelsController(_request: Request, response: Response) {
+export async function listModelsController(request: Request, response: Response) {
+  const userId = request.user?.sub;
   try {
-    const models = await wordpressService.listModels();
+    const models = await wordpressService.listModels(userId);
     response.json({ models });
   } catch {
     response.status(500).json({ message: "Failed to fetch models." });

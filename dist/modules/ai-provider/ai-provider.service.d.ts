@@ -1,0 +1,56 @@
+export interface AiProviderConfig {
+    provider: "openai" | "openrouter";
+    apiKey: string;
+    defaultModel: string;
+}
+export declare const aiProviderService: {
+    /**
+     * Get the user's saved AI provider settings (with decrypted API key).
+     * Falls back to server-level env vars if no per-user setting exists.
+     */
+    getUserProvider(userId: string): Promise<AiProviderConfig | null>;
+    /**
+     * Get the user's provider info WITHOUT the raw API key (for frontend display).
+     */
+    getUserProviderSafe(userId: string): Promise<{
+        provider: string;
+        defaultModel: string;
+        hasApiKey: boolean;
+        apiKeyPreview: string;
+    } | null>;
+    /**
+     * Save or update the user's AI provider settings.
+     */
+    saveUserProvider(userId: string, data: {
+        provider: "openai" | "openrouter";
+        apiKey: string;
+        defaultModel?: string;
+    }): Promise<void>;
+    /**
+     * Delete the user's AI provider settings.
+     */
+    deleteUserProvider(userId: string): Promise<void>;
+    /**
+     * Test the API key by making a simple request to the provider.
+     */
+    testProvider(provider: "openai" | "openrouter", apiKey: string): Promise<{
+        success: boolean;
+        message: string;
+        modelCount?: number;
+    }>;
+    /**
+     * List available models from the user's configured provider.
+     */
+    listModels(userId: string): Promise<Array<{
+        id: string;
+        label?: string;
+    }>>;
+    /**
+     * Get the API URL for a provider.
+     */
+    getProviderUrl(provider: "openai" | "openrouter"): string;
+    /**
+     * Get the default model for a provider.
+     */
+    getProviderDefaultModel(provider: "openai" | "openrouter"): string;
+};

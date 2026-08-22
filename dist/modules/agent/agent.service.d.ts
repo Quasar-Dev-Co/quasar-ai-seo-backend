@@ -85,7 +85,7 @@ export declare const agentService: {
         completedAt: Date | null;
     }>;
     runAgentLoop(jobId: string, userId: string, prompt: string, skillId?: string, model?: string): Promise<void>;
-    callWindsurfAPI(messages: Array<Record<string, unknown>>, tools: Array<Record<string, unknown>>, model?: string): Promise<WindsurfApiResponse>;
+    callWindsurfAPI(messages: Array<Record<string, unknown>>, tools: Array<Record<string, unknown>>, model?: string, userId?: string): Promise<WindsurfApiResponse>;
     parseTextToolCalls(content: string): Array<{
         name: string;
         args: Record<string, unknown>;
@@ -200,7 +200,7 @@ export declare const agentService: {
         fileType: import("@prisma/client").$Enums.GeneratedFileType;
         mimeType: string;
     }) | null>;
-    listModels(): Promise<Array<{
+    listModels(userId?: string): Promise<Array<{
         id: string;
         label?: string;
     }>>;

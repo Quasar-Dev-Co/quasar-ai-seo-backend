@@ -317,9 +317,9 @@ export declare const wordpressService: {
     updateJobResult(userId: string, jobId: string, result: Record<string, unknown>): Promise<{
         success: boolean;
     }>;
-    listModels(): Promise<{
+    listModels(userId?: string): Promise<{
         id: string;
-        label: string | undefined;
+        label?: string;
     }[]>;
     /**
      * Generate images from prompts using OpenAI gpt-image-2 and upload to S3.

@@ -1,9 +1,10 @@
 import { agentService } from "./agent.service.js";
 import { createAgentJobSchema, uploadSkillSchema } from "./agent.schema.js";
 import fs from "node:fs";
-export async function listModelsController(_request, response) {
+export async function listModelsController(request, response) {
+    const userId = request.user?.sub;
     try {
-        const models = await agentService.listModels();
+        const models = await agentService.listModels(userId);
         response.json({ models });
     }
     catch (error) {

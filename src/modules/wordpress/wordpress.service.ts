@@ -10,6 +10,7 @@ import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
 import { imageGenerationQueue } from "../../queues/image-generation.queue.js";
+import { aiProviderService } from "../ai-provider/ai-provider.service.js";
 
 async function crawlUrl(url: string): Promise<{ title: string; metaDescription: string; headings: string[]; text: string; images: string[] } | null> {
   try {
@@ -999,17 +1000,40 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         { role: "user", content: userContent as unknown as string },
       ];
 
-      const url = `${env.WINDSURF_API_URL}/v1/chat/completions`;
+      // Resolve user's AI provider (OpenAI / OpenRouter / fallback to WindsurfAPI)
+      let apiUrl: string;
+      let apiKey: string;
+      let defaultModel: string;
+
+      const providerConfig = await aiProviderService.getUserProvider(userId);
+      if (providerConfig) {
+        apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
+        apiKey = providerConfig.apiKey;
+        defaultModel = providerConfig.defaultModel;
+      } else {
+        // Fallback to server-level WindsurfAPI
+        apiUrl = env.WINDSURF_API_URL;
+        apiKey = env.WINDSURF_API_KEY || "";
+        defaultModel = env.WINDSURF_DEFAULT_MODEL;
+      }
+
+      const url = `${apiUrl}/chat/completions`;
       const body: Record<string, unknown> = {
-        model: model || env.WINDSURF_DEFAULT_MODEL,
+        model: model || defaultModel,
         messages,
         max_tokens: env.WINDSURF_MAX_TOKENS,
         stream: false,
       };
 
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (env.WINDSURF_API_KEY) {
-        headers.Authorization = `Bearer ${env.WINDSURF_API_KEY}`;
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      };
+
+      // OpenRouter requires these headers
+      if (apiUrl.includes("openrouter.ai")) {
+        headers["HTTP-Referer"] = env.APP_URL;
+        headers["X-Title"] = env.APP_NAME;
       }
 
       let resp: Response | null = null;
@@ -1032,14 +1056,14 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 
           if (!resp.ok) {
             const text = await resp.text();
-            throw new Error(`WindsurfAPI ${resp.status}: ${text.slice(0, 500)}`);
+            throw new Error(`AI API ${resp.status}: ${text.slice(0, 500)}`);
           }
 
           break; // success
         } catch (err) {
           clearTimeout(timeoutId);
           lastError = err as Error;
-          console.error(`[WindsurfAPI] Attempt ${attempt}/${maxRetries} failed: ${(err as Error).message}`);
+          console.error(`[AI API] Attempt ${attempt}/${maxRetries} failed: ${(err as Error).message}`);
 
           if (attempt < maxRetries) {
             await new Promise(r => setTimeout(r, 5000));
@@ -1048,7 +1072,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       }
 
       if (!resp || !resp.ok) {
-        throw new Error(`WindsurfAPI failed after ${maxRetries} attempts: ${lastError?.message || "unknown error"}`);
+        throw new Error(`AI API failed after ${maxRetries} attempts: ${lastError?.message || "unknown error"}`);
       }
 
         const data = await resp.json() as {
@@ -1243,7 +1267,16 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     return { success: true };
   },
 
-  async listModels() {
+  async listModels(userId?: string) {
+    // Use user's configured provider if available
+    if (userId) {
+      try {
+        const models = await aiProviderService.listModels(userId);
+        return models;
+      } catch {
+        // Fall through to server-level WindsurfAPI
+      }
+    }
     const url = `${env.WINDSURF_API_URL}/v1/models`;
     const headers: Record<string, string> = {};
     if (env.WINDSURF_API_KEY) {

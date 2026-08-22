@@ -5,6 +5,7 @@ import path from "node:path";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { prisma } from "../../lib/prisma.js";
+import { aiProviderService } from "../ai-provider/ai-provider.service.js";
 const execFileAsync = promisify(execFile);
 const STORAGE_DIR = path.resolve(env.STORAGE_DIR);
 const SKILLS_DIR = path.join(STORAGE_DIR, "skills");
@@ -263,7 +264,7 @@ export const agentService = {
             let finalContent = "";
             const maxIterations = env.WINDSURF_MAX_ITERATIONS;
             for (let iteration = 0; iteration < maxIterations; iteration++) {
-                const aiResponse = await this.callWindsurfAPI(messages, tools, model);
+                const aiResponse = await this.callWindsurfAPI(messages, tools, model, userId);
                 const assistantMsg = aiResponse.choices?.[0]?.message;
                 if (!assistantMsg) {
                     throw new Error("No response from AI model");
@@ -332,10 +333,29 @@ export const agentService = {
             });
         }
     },
-    async callWindsurfAPI(messages, tools, model) {
-        const url = `${env.WINDSURF_API_URL}/v1/chat/completions`;
+    async callWindsurfAPI(messages, tools, model, userId) {
+        // Resolve which provider + API key + URL to use
+        let apiUrl;
+        let apiKey;
+        let defaultModel;
+        if (userId) {
+            const providerConfig = await aiProviderService.getUserProvider(userId);
+            if (!providerConfig) {
+                throw new Error("No AI provider configured. Go to Settings → AI Provider to add your OpenAI or OpenRouter API key.");
+            }
+            apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
+            apiKey = providerConfig.apiKey;
+            defaultModel = providerConfig.defaultModel;
+        }
+        else {
+            // Fallback to server-level env (legacy)
+            apiUrl = env.WINDSURF_API_URL;
+            apiKey = env.WINDSURF_API_KEY || "";
+            defaultModel = env.WINDSURF_DEFAULT_MODEL;
+        }
+        const url = `${apiUrl}/chat/completions`;
         const body = {
-            model: model || env.WINDSURF_DEFAULT_MODEL,
+            model: model || defaultModel,
             messages,
             max_tokens: env.WINDSURF_MAX_TOKENS,
             stream: false,
@@ -344,9 +364,12 @@ export const agentService = {
             body.tools = tools;
         const headers = {
             "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
         };
-        if (env.WINDSURF_API_KEY) {
-            headers.Authorization = `Bearer ${env.WINDSURF_API_KEY}`;
+        // OpenRouter requires these headers
+        if (apiUrl.includes("openrouter.ai")) {
+            headers["HTTP-Referer"] = env.APP_URL;
+            headers["X-Title"] = env.APP_NAME;
         }
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), env.WINDSURF_TIMEOUT_MS);
@@ -360,14 +383,14 @@ export const agentService = {
             clearTimeout(timeoutId);
             if (!resp.ok) {
                 const text = await resp.text();
-                throw new Error(`WindsurfAPI ${resp.status}: ${text.slice(0, 300)}`);
+                throw new Error(`AI API ${resp.status}: ${text.slice(0, 300)}`);
             }
             return (await resp.json());
         }
         catch (error) {
             clearTimeout(timeoutId);
             if (error instanceof Error && error.name === "AbortError") {
-                throw new Error(`WindsurfAPI timeout after ${env.WINDSURF_TIMEOUT_MS / 1000}s`);
+                throw new Error(`AI API timeout after ${env.WINDSURF_TIMEOUT_MS / 1000}s`);
             }
             throw error;
         }
@@ -807,7 +830,12 @@ export const agentService = {
             return null;
         return file;
     },
-    async listModels() {
+    async listModels(userId) {
+        if (userId) {
+            const models = await aiProviderService.listModels(userId);
+            return models;
+        }
+        // Fallback to server-level WindsurfAPI
         const url = `${env.WINDSURF_API_URL}/v1/models`;
         const headers = {};
         if (env.WINDSURF_API_KEY) {

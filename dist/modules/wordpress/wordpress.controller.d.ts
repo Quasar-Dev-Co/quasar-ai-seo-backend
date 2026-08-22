@@ -19,6 +19,6 @@ export declare function deleteAllGenerationJobsController(request: Request, resp
 export declare function deletePostController(request: Request, response: Response): Promise<void>;
 export declare function listGenerationJobsController(request: Request, response: Response): Promise<void>;
 export declare function updateJobResultController(request: Request, response: Response): Promise<void>;
-export declare function listModelsController(_request: Request, response: Response): Promise<void>;
+export declare function listModelsController(request: Request, response: Response): Promise<void>;
 export declare function generateImagesController(request: Request, response: Response): Promise<void>;
 export declare function serveImageController(request: Request, response: Response): Promise<void>;

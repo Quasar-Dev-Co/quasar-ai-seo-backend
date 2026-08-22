@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-export declare function listModelsController(_request: Request, response: Response): Promise<void>;
+export declare function listModelsController(request: Request, response: Response): Promise<void>;
 export declare function uploadSkillController(request: Request, response: Response): Promise<void>;
 export declare function listSkillsController(request: Request, response: Response): Promise<void>;
 export declare function deleteSkillController(request: Request, response: Response): Promise<void>;
