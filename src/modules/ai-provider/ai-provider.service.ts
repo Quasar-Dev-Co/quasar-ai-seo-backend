@@ -45,18 +45,51 @@ const PROVIDER_DEFAULTS: Record<string, { model: string; url: string; label: str
   },
 };
 
-// Curated OpenAI models — the most useful ones for SEO content + agent tasks
+// Curated OpenAI models — latest models with pricing (per 1M tokens)
+// Prices verified from OpenAI API pricing page on 2025-08-22
 const CURATED_OPENAI_MODELS: Array<{ id: string; label: string }> = [
-  { id: "gpt-4o", label: "GPT-4o (best overall — recommended)" },
-  { id: "gpt-4o-mini", label: "GPT-4o Mini (fast & cheap)" },
-  { id: "gpt-4.1", label: "GPT-4.1 (latest, strong reasoning)" },
-  { id: "gpt-4.1-mini", label: "GPT-4.1 Mini (fast, affordable)" },
-  { id: "gpt-4.1-nano", label: "GPT-4.1 Nano (cheapest)" },
-  { id: "o4-mini", label: "o4 Mini (reasoning + tools)" },
-  { id: "o3", label: "o3 (deep reasoning)" },
-  { id: "o3-mini", label: "o3 Mini (fast reasoning)" },
-  { id: "gpt-4-turbo", label: "GPT-4 Turbo (legacy)" },
-  { id: "gpt-3.5-turbo", label: "GPT-3.5 Turbo (legacy, cheapest)" },
+  // ─── GPT-5.6 (latest generation) ───
+  { id: "gpt-5.6-sol", label: "GPT-5.6 Sol ($4/$20 per 1M — most powerful, 1M ctx)" },
+  { id: "gpt-5.6-terra", label: "GPT-5.6 Terra ($2/$12 per 1M — balanced, 1M ctx)" },
+  { id: "gpt-5.6-luna", label: "GPT-5.6 Luna ($0.20/$1.20 per 1M — cheapest 5.6, 1M ctx)" },
+
+  // ─── GPT-5.5 (frontier model) ───
+  { id: "gpt-5.5", label: "GPT-5.5 ($5/$30 per 1M — frontier model, 272K ctx)" },
+  { id: "gpt-5.5-pro", label: "GPT-5.5 Pro ($30/$180 per 1M — most advanced, 272K ctx)" },
+
+  // ─── GPT-5.4 ───
+  { id: "gpt-5.4", label: "GPT-5.4 ($2.50/$15 per 1M — 272K ctx)" },
+  { id: "gpt-5.4-mini", label: "GPT-5.4 Mini ($0.75/$4.50 per 1M — affordable)" },
+  { id: "gpt-5.4-nano", label: "GPT-5.4 Nano ($0.20/$1.25 per 1M — cheap)" },
+  { id: "gpt-5.4-pro", label: "GPT-5.4 Pro ($30/$180 per 1M — pro grade)" },
+
+  // ─── GPT-5.2 / 5.1 / 5 ───
+  { id: "gpt-5.2", label: "GPT-5.2 ($1.75/$14 per 1M — strong)" },
+  { id: "gpt-5.2-pro", label: "GPT-5.2 Pro ($21/$168 per 1M — pro)" },
+  { id: "gpt-5.1", label: "GPT-5.1 ($1.25/$10 per 1M — solid)" },
+  { id: "gpt-5", label: "GPT-5 ($1.25/$10 per 1M — base GPT-5)" },
+  { id: "gpt-5-mini", label: "GPT-5 Mini ($0.25/$2 per 1M — cheap)" },
+  { id: "gpt-5-nano", label: "GPT-5 Nano ($0.05/$0.40 per 1M — cheapest GPT-5)" },
+  { id: "gpt-5-pro", label: "GPT-5 Pro ($15/$120 per 1M — pro grade)" },
+
+  // ─── GPT-4.1 (still excellent for tool calling) ───
+  { id: "gpt-4.1", label: "GPT-4.1 ($2/$8 per 1M — 1M ctx, great for tools)" },
+  { id: "gpt-4.1-mini", label: "GPT-4.1 Mini ($0.40/$1.60 per 1M — affordable)" },
+  { id: "gpt-4.1-nano", label: "GPT-4.1 Nano ($0.10/$0.40 per 1M — very cheap)" },
+
+  // ─── GPT-4o (proven, widely used) ───
+  { id: "gpt-4o", label: "GPT-4o ($2.50/$10 per 1M — proven, 128K ctx)" },
+  { id: "gpt-4o-mini", label: "GPT-4o Mini ($0.15/$0.60 per 1M — very cheap)" },
+
+  // ─── Reasoning models (o-series) ───
+  { id: "o3", label: "o3 ($2/$8 per 1M — deep reasoning)" },
+  { id: "o3-mini", label: "o3 Mini ($1.10/$4.40 per 1M — fast reasoning)" },
+  { id: "o3-pro", label: "o3 Pro ($20/$80 per 1M — pro reasoning)" },
+  { id: "o4-mini", label: "o4 Mini ($1.10/$4.40 per 1M — reasoning + tools)" },
+
+  // ─── Legacy (still available) ───
+  { id: "gpt-4-turbo", label: "GPT-4 Turbo ($10/$30 per 1M — legacy)" },
+  { id: "gpt-3.5-turbo", label: "GPT-3.5 Turbo ($0.50/$1.50 per 1M — legacy, cheapest)" },
 ];
 
 // Curated OpenRouter models — hand-picked from 421 available models
@@ -286,7 +319,7 @@ export const aiProviderService = {
       "qwen/qwen-2.5-72b-instruct:free",            // Qwen free
       "meta-llama/llama-3.3-70b-instruct",          // Fallback: paid but very cheap (~$0.23/1M)
     ];
-    const openaiTestModel = "gpt-4o-mini";  // ~$0.15 per 1M tokens — practically free for 5 words
+    const openaiTestModel = "gpt-5-nano";  // $0.05/$0.40 per 1M — cheapest OpenAI model, test costs ~$0.0001
 
     const headers: Record<string, string> = {
       Authorization: `Bearer ${apiKey}`,
