@@ -196,9 +196,16 @@ export const aiProviderService = {
     async testProvider(provider, apiKey) {
         const config = PROVIDER_DEFAULTS[provider];
         // Use the cheapest/free model for the test to minimize cost
-        const testModel = provider === "openai"
-            ? "gpt-4o-mini" // ~$0.15 per 1M tokens — practically free for 5 words
-            : "meta-llama/llama-3.3-70b-instruct:free"; // Free on OpenRouter
+        // OpenRouter has free models that change — we try multiple in order
+        const openRouterTestModels = [
+            "z-ai/glm-5.2:free", // GLM 5.2 free (currently available)
+            "google/gemini-2.0-flash-exp:free", // Gemini Flash free
+            "meta-llama/llama-3.3-70b-instruct:free", // Llama 3.3 free (may not always be available)
+            "deepseek/deepseek-r1:free", // DeepSeek R1 free
+            "qwen/qwen-2.5-72b-instruct:free", // Qwen free
+            "meta-llama/llama-3.3-70b-instruct", // Fallback: paid but very cheap (~$0.23/1M)
+        ];
+        const openaiTestModel = "gpt-4o-mini"; // ~$0.15 per 1M tokens — practically free for 5 words
         const headers = {
             Authorization: `Bearer ${apiKey}`,
             "Content-Type": "application/json",
@@ -223,37 +230,51 @@ export const aiProviderService = {
             const modelsData = (await modelsResponse.json());
             const modelCount = modelsData.data?.length || 0;
             // ─── Step 2: Send a real chat completion and get a response ───
-            const chatResponse = await fetch(`${config.url}/chat/completions`, {
-                method: "POST",
-                headers,
-                body: JSON.stringify({
-                    model: testModel,
-                    messages: [
-                        { role: "system", content: "You are a test assistant. Reply with exactly: API connection successful" },
-                        { role: "user", content: "Say hello and confirm you are working." },
-                    ],
-                    max_tokens: 20,
-                    stream: false,
-                }),
-                signal: AbortSignal.timeout(30000),
-            });
-            if (!chatResponse.ok) {
-                const text = await chatResponse.text();
-                return {
-                    success: false,
-                    message: `Key valid, but chat request failed (${chatResponse.status}): ${text.slice(0, 200)}`,
-                    modelCount,
-                    testModel,
-                };
+            // For OpenRouter, try multiple free models until one works
+            const modelsToTry = provider === "openrouter" ? openRouterTestModels : [openaiTestModel];
+            let lastError = "";
+            for (const testModel of modelsToTry) {
+                try {
+                    const chatResponse = await fetch(`${config.url}/chat/completions`, {
+                        method: "POST",
+                        headers,
+                        body: JSON.stringify({
+                            model: testModel,
+                            messages: [
+                                { role: "system", content: "You are a test assistant. Reply with exactly: API connection successful" },
+                                { role: "user", content: "Say hello and confirm you are working." },
+                            ],
+                            max_tokens: 20,
+                            stream: false,
+                        }),
+                        signal: AbortSignal.timeout(30000),
+                    });
+                    if (!chatResponse.ok) {
+                        const text = await chatResponse.text();
+                        lastError = `(${chatResponse.status}): ${text.slice(0, 200)}`;
+                        continue; // Try next model
+                    }
+                    const chatData = (await chatResponse.json());
+                    const aiResponse = chatData.choices?.[0]?.message?.content?.trim() || "(empty response)";
+                    const isFree = testModel.includes(":free");
+                    return {
+                        success: true,
+                        message: `Perfect! API key works. Sent a test message and got a response back.`,
+                        modelCount,
+                        testModel,
+                        testResponse: aiResponse,
+                    };
+                }
+                catch (err) {
+                    lastError = err instanceof Error ? err.message : "Request failed";
+                    continue; // Try next model
+                }
             }
-            const chatData = (await chatResponse.json());
-            const aiResponse = chatData.choices?.[0]?.message?.content?.trim() || "(empty response)";
+            // All models failed
             return {
-                success: true,
-                message: `✅ Perfect! API key works. Sent a test message to ${testModel} and got a response back.`,
+                success: false,
+                message: `Key is valid but all test models failed. Last error: ${lastError}`,
                 modelCount,
-                testModel,
-                testResponse: aiResponse,
             };
         }
         catch (error) {
