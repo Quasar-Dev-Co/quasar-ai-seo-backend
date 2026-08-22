@@ -40,6 +40,7 @@ export declare const aiProviderService: {
     }>;
     /**
      * List available models from the user's configured provider.
+     * Returns a curated list of popular models for each provider.
      */
     listModels(userId: string): Promise<Array<{
         id: string;

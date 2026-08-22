@@ -45,6 +45,89 @@ const PROVIDER_DEFAULTS: Record<string, { model: string; url: string; label: str
   },
 };
 
+// Curated OpenAI models — the most useful ones for SEO content + agent tasks
+const CURATED_OPENAI_MODELS: Array<{ id: string; label: string }> = [
+  { id: "gpt-4o", label: "GPT-4o (best overall — recommended)" },
+  { id: "gpt-4o-mini", label: "GPT-4o Mini (fast & cheap)" },
+  { id: "gpt-4.1", label: "GPT-4.1 (latest, strong reasoning)" },
+  { id: "gpt-4.1-mini", label: "GPT-4.1 Mini (fast, affordable)" },
+  { id: "gpt-4.1-nano", label: "GPT-4.1 Nano (cheapest)" },
+  { id: "o4-mini", label: "o4 Mini (reasoning + tools)" },
+  { id: "o3", label: "o3 (deep reasoning)" },
+  { id: "o3-mini", label: "o3 Mini (fast reasoning)" },
+  { id: "gpt-4-turbo", label: "GPT-4 Turbo (legacy)" },
+  { id: "gpt-3.5-turbo", label: "GPT-3.5 Turbo (legacy, cheapest)" },
+];
+
+// Curated OpenRouter models — hand-picked from 300+ available models
+// Organized by provider for easy selection
+const CURATED_OPENROUTER_MODELS: Array<{ id: string; label: string }> = [
+  // ─── Anthropic Claude ───
+  { id: "anthropic/claude-sonnet-4.6", label: "Claude Sonnet 4.6 (best Claude — recommended)" },
+  { id: "anthropic/claude-sonnet-4.6-thinking", label: "Claude Sonnet 4.6 Thinking (with reasoning)" },
+  { id: "anthropic/claude-opus-4.2", label: "Claude Opus 4.2 (most powerful Claude)" },
+  { id: "anthropic/claude-3.5-sonnet", label: "Claude 3.5 Sonnet (proven, fast)" },
+  { id: "anthropic/claude-3.5-haiku", label: "Claude 3.5 Haiku (fast & cheap)" },
+  { id: "anthropic/claude-3-opus", label: "Claude 3 Opus (legacy)" },
+
+  // ─── GLM (Zhipu AI) ───
+  { id: "z-ai/glm-5.2", label: "GLM-5.2 (same as WindsurfAPI default)" },
+  { id: "z-ai/glm-5.2-flash", label: "GLM-5.2 Flash (fast version)" },
+  { id: "z-ai/glm-4.6", label: "GLM-4.6 (previous generation)" },
+
+  // ─── OpenAI (via OpenRouter) ───
+  { id: "openai/gpt-4o", label: "GPT-4o (via OpenRouter)" },
+  { id: "openai/gpt-4o-mini", label: "GPT-4o Mini (via OpenRouter)" },
+  { id: "openai/gpt-4.1", label: "GPT-4.1 (via OpenRouter)" },
+  { id: "openai/gpt-4.1-mini", label: "GPT-4.1 Mini (via OpenRouter)" },
+  { id: "openai/o4-mini", label: "o4 Mini (via OpenRouter)" },
+  { id: "openai/o3", label: "o3 (via OpenRouter)" },
+  { id: "openai/o3-mini", label: "o3 Mini (via OpenRouter)" },
+
+  // ─── Google Gemini ───
+  { id: "google/gemini-2.5-flash", label: "Gemini 2.5 Flash (fast, large context)" },
+  { id: "google/gemini-2.5-pro", label: "Gemini 2.5 Pro (most capable Gemini)" },
+  { id: "google/gemini-2.0-flash", label: "Gemini 2.0 Flash (cheap & fast)" },
+  { id: "google/gemini-2.0-flash-thinking", label: "Gemini 2.0 Flash Thinking (with reasoning)" },
+
+  // ─── DeepSeek ───
+  { id: "deepseek/deepseek-chat", label: "DeepSeek Chat (affordable, strong)" },
+  { id: "deepseek/deepseek-r1", label: "DeepSeek R1 (reasoning model)" },
+  { id: "deepseek/deepseek-r1-distill-llama-70b", label: "DeepSeek R1 Distill Llama 70B" },
+
+  // ─── Meta Llama ───
+  { id: "meta-llama/llama-3.3-70b-instruct", label: "Llama 3.3 70B (open source, strong)" },
+  { id: "meta-llama/llama-3.1-405b-instruct", label: "Llama 3.1 405B (largest open model)" },
+  { id: "meta-llama/llama-3.1-70b-instruct", label: "Llama 3.1 70B (balanced)" },
+
+  // ─── Mistral ───
+  { id: "mistralai/mistral-large", label: "Mistral Large (top Mistral model)" },
+  { id: "mistralai/mistral-medium", label: "Mistral Medium (balanced)" },
+  { id: "mistralai/mistral-small", label: "Mistral Small (fast & cheap)" },
+  { id: "mistralai/codestral-2501", label: "Codestral (code-focused)" },
+
+  // ─── Qwen (Alibaba) ───
+  { id: "qwen/qwen-2.5-72b-instruct", label: "Qwen 2.5 72B (strong multilingual)" },
+  { id: "qwen/qwen-2.5-coder-32b-instruct", label: "Qwen 2.5 Coder 32B" },
+  { id: "qwen/qwq-32b", label: "Qwen QwQ 32B (reasoning)" },
+
+  // ─── xAI Grok ───
+  { id: "x-ai/grok-2", label: "Grok 2 (xAI)" },
+  { id: "x-ai/grok-2-vision", label: "Grok 2 Vision (xAI, with image support)" },
+  { id: "x-ai/grok-beta", label: "Grok Beta (xAI)" },
+
+  // ─── Microsoft Phi ───
+  { id: "microsoft/phi-4", label: "Phi-4 (small but capable)" },
+  { id: "microsoft/phi-3.5-mini-128k-instruct", label: "Phi-3.5 Mini (tiny & fast)" },
+
+  // ─── Other notable ───
+  { id: "amazon/nova-pro-v1", label: "Amazon Nova Pro" },
+  { id: "amazon/nova-lite-v1", label: "Amazon Nova Lite (affordable)" },
+  { id: "cohere/command-r-plus", label: "Cohere Command R+ (RAG optimized)" },
+  { id: "perplexity/sonar-pro", label: "Perplexity Sonar Pro (with web search)" },
+  { id: "perplexity/sonar", label: "Perplexity Sonar (with web search)" },
+];
+
 export const aiProviderService = {
   /**
    * Get the user's saved AI provider settings (with decrypted API key).
@@ -199,6 +282,7 @@ export const aiProviderService = {
 
   /**
    * List available models from the user's configured provider.
+   * Returns a curated list of popular models for each provider.
    */
   async listModels(userId: string): Promise<Array<{ id: string; label?: string }>> {
     const config = await this.getUserProvider(userId);
@@ -206,7 +290,16 @@ export const aiProviderService = {
       throw new Error("No AI provider configured. Go to Settings to add your API key.");
     }
 
-    const providerConfig = PROVIDER_DEFAULTS[config.provider];
+    if (config.provider === "openrouter") {
+      return CURATED_OPENROUTER_MODELS;
+    }
+
+    if (config.provider === "openai") {
+      return CURATED_OPENAI_MODELS;
+    }
+
+    // Fallback: fetch from provider API
+    const providerConfig = PROVIDER_DEFAULTS[config.provider as "openai" | "openrouter"];
     const headers: Record<string, string> = {
       Authorization: `Bearer ${config.apiKey}`,
     };
