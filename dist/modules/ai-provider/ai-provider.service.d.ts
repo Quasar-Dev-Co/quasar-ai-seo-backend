@@ -38,23 +38,40 @@ export declare const aiProviderService: {
     getUserProvider(userId: string): Promise<AiProviderConfig | null>;
     /**
      * Get the user's provider info WITHOUT the raw API key (for frontend display).
+     * Returns BOTH providers' status so frontend can show both.
      */
     getUserProviderSafe(userId: string): Promise<{
-        provider: string;
-        defaultModel: string;
-        hasApiKey: boolean;
-        apiKeyPreview: string;
+        activeProvider: string;
+        openai: {
+            hasApiKey: boolean;
+            apiKeyPreview: string;
+            defaultModel: string;
+        };
+        openrouter: {
+            hasApiKey: boolean;
+            apiKeyPreview: string;
+            defaultModel: string;
+        };
     } | null>;
     /**
-     * Save or update the user's AI provider settings.
+     * Save API key for a specific provider (does NOT switch active provider).
+     * Both keys can be saved simultaneously.
      */
-    saveUserProvider(userId: string, data: {
+    saveProviderKey(userId: string, data: {
         provider: "openai" | "openrouter";
         apiKey: string;
         defaultModel?: string;
     }): Promise<void>;
     /**
-     * Delete the user's AI provider settings.
+     * Switch the active provider (does NOT delete the other key).
+     */
+    switchProvider(userId: string, provider: "openai" | "openrouter"): Promise<void>;
+    /**
+     * Delete a specific provider's key (does NOT delete the other).
+     */
+    deleteProviderKey(userId: string, provider: "openai" | "openrouter"): Promise<void>;
+    /**
+     * Delete ALL provider settings (both keys).
      */
     deleteUserProvider(userId: string): Promise<void>;
     /**

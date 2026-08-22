@@ -4,12 +4,16 @@ import { requireAuth } from "../auth/auth.middleware.js";
 import { aiProviderService } from "./ai-provider.service.js";
 export const aiProviderRouter = Router();
 aiProviderRouter.use(requireAuth);
-const saveSchema = z.object({
+const saveKeySchema = z.object({
     provider: z.enum(["openai", "openrouter"]),
     apiKey: z.string().min(1, "API key is required"),
     defaultModel: z.string().optional(),
 });
-// GET /api/ai-provider — get current user's provider settings (safe, no raw key)
+const switchSchema = z.object({
+    provider: z.enum(["openai", "openrouter"]),
+});
+// GET /api/ai-provider — get current user's provider settings (safe, no raw keys)
+// Returns BOTH providers' status + which one is active
 aiProviderRouter.get("/", async (request, response) => {
     if (!request.user) {
         response.status(401).json({ message: "Not authenticated." });
@@ -20,29 +24,83 @@ aiProviderRouter.get("/", async (request, response) => {
         response.json({ settings });
     }
     catch (error) {
-        response.status(500).json({ message: "Failed to fetch AI provider settings." });
+        response.status(500).json({
+            message: error instanceof Error ? error.message : "Failed to fetch AI provider settings.",
+        });
     }
 });
-// POST /api/ai-provider — save/update provider settings
-aiProviderRouter.post("/", async (request, response) => {
+// POST /api/ai-provider/save-key — save API key for a specific provider
+// Both OpenAI and OpenRouter keys can be saved at the same time
+aiProviderRouter.post("/save-key", async (request, response) => {
     if (!request.user) {
         response.status(401).json({ message: "Not authenticated." });
         return;
     }
     try {
-        const data = saveSchema.parse(request.body);
-        await aiProviderService.saveUserProvider(request.user.sub, data);
-        response.json({ success: true, message: "AI provider settings saved." });
+        const data = saveKeySchema.parse(request.body);
+        await aiProviderService.saveProviderKey(request.user.sub, data);
+        response.json({
+            success: true,
+            message: `${data.provider === "openai" ? "OpenAI" : "OpenRouter"} API key saved successfully.`,
+        });
     }
     catch (error) {
         if (error instanceof z.ZodError) {
             response.status(400).json({ message: "Validation failed.", issues: error.flatten() });
             return;
         }
-        response.status(500).json({ message: "Failed to save AI provider settings." });
+        response.status(500).json({
+            message: error instanceof Error ? error.message : "Failed to save API key.",
+        });
     }
 });
-// DELETE /api/ai-provider — remove provider settings
+// POST /api/ai-provider/switch — switch active provider (keeps both keys)
+aiProviderRouter.post("/switch", async (request, response) => {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    try {
+        const { provider } = switchSchema.parse(request.body);
+        await aiProviderService.switchProvider(request.user.sub, provider);
+        response.json({
+            success: true,
+            message: `Switched to ${provider === "openai" ? "OpenAI" : "OpenRouter"}.`,
+        });
+    }
+    catch (error) {
+        if (error instanceof z.ZodError) {
+            response.status(400).json({ message: "Validation failed.", issues: error.flatten() });
+            return;
+        }
+        response.status(400).json({
+            message: error instanceof Error ? error.message : "Failed to switch provider.",
+        });
+    }
+});
+// DELETE /api/ai-provider/key/:provider — remove a specific provider's key
+aiProviderRouter.delete("/key/:provider", async (request, response) => {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    try {
+        const provider = request.params.provider;
+        if (provider !== "openai" && provider !== "openrouter") {
+            response.status(400).json({ message: "Invalid provider." });
+            return;
+        }
+        await aiProviderService.deleteProviderKey(request.user.sub, provider);
+        response.json({
+            success: true,
+            message: `${provider === "openai" ? "OpenAI" : "OpenRouter"} API key removed.`,
+        });
+    }
+    catch {
+        response.status(500).json({ message: "Failed to remove API key." });
+    }
+});
+// DELETE /api/ai-provider — remove ALL provider settings
 aiProviderRouter.delete("/", async (request, response) => {
     if (!request.user) {
         response.status(401).json({ message: "Not authenticated." });
@@ -50,7 +108,7 @@ aiProviderRouter.delete("/", async (request, response) => {
     }
     try {
         await aiProviderService.deleteUserProvider(request.user.sub);
-        response.json({ success: true, message: "AI provider settings removed." });
+        response.json({ success: true, message: "All AI provider settings removed." });
     }
     catch {
         response.status(500).json({ message: "Failed to remove AI provider settings." });
@@ -63,7 +121,7 @@ aiProviderRouter.post("/test", async (request, response) => {
         return;
     }
     try {
-        const { provider, apiKey } = saveSchema.pick({ provider: true, apiKey: true }).parse(request.body);
+        const { provider, apiKey } = saveKeySchema.pick({ provider: true, apiKey: true }).parse(request.body);
         const result = await aiProviderService.testProvider(provider, apiKey);
         response.json(result);
     }
@@ -75,7 +133,7 @@ aiProviderRouter.post("/test", async (request, response) => {
         response.status(500).json({ message: "Test failed." });
     }
 });
-// GET /api/ai-provider/models — list models from the user's configured provider
+// GET /api/ai-provider/models — list models from the user's active provider
 aiProviderRouter.get("/models", async (request, response) => {
     if (!request.user) {
         response.status(401).json({ message: "Not authenticated." });

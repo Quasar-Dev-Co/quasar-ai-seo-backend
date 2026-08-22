@@ -41,14 +41,16 @@ model User {
 }
 
 model UserAiSetting {
-  id              String   @id @default(uuid())
-  userId          String   @unique
-  provider        String   @default("openai") // "openai" | "openrouter"
-  apiKey          String   // encrypted at rest by backend
-  defaultModel    String   @default("gpt-4o")
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                String   @id @default(uuid())
+  userId            String   @unique
+  activeProvider    String   @default("openai") // "openai" | "openrouter"
+  openaiApiKey      String?  // encrypted at rest by backend
+  openaiDefaultModel String? @default("gpt-4o")
+  openrouterApiKey  String?  // encrypted at rest by backend
+  openrouterDefaultModel String? @default("anthropic/claude-3.5-sonnet")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Branding {

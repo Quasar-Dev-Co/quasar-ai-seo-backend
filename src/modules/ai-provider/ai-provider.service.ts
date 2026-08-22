@@ -290,80 +290,184 @@ export const aiProviderService = {
       return null;
     }
 
+    // Use the active provider's key
+    const activeProvider = setting.activeProvider as "openai" | "openrouter";
+    const apiKey = activeProvider === "openai"
+      ? (setting.openaiApiKey ? decrypt(setting.openaiApiKey) : "")
+      : (setting.openrouterApiKey ? decrypt(setting.openrouterApiKey) : "");
+
+    if (!apiKey) {
+      // Active provider has no key — try the other one
+      if (activeProvider === "openai" && setting.openrouterApiKey) {
+        return {
+          provider: "openrouter",
+          apiKey: decrypt(setting.openrouterApiKey),
+          defaultModel: setting.openrouterDefaultModel || PROVIDER_DEFAULTS["openrouter"].model,
+        };
+      }
+      if (activeProvider === "openrouter" && setting.openaiApiKey) {
+        return {
+          provider: "openai",
+          apiKey: decrypt(setting.openaiApiKey),
+          defaultModel: setting.openaiDefaultModel || PROVIDER_DEFAULTS["openai"].model,
+        };
+      }
+      return null;
+    }
+
     return {
-      provider: setting.provider as "openai" | "openrouter",
-      apiKey: decrypt(setting.apiKey),
-      defaultModel: setting.defaultModel,
+      provider: activeProvider,
+      apiKey,
+      defaultModel: activeProvider === "openai"
+        ? (setting.openaiDefaultModel || PROVIDER_DEFAULTS["openai"].model)
+        : (setting.openrouterDefaultModel || PROVIDER_DEFAULTS["openrouter"].model),
     };
   },
 
   /**
    * Get the user's provider info WITHOUT the raw API key (for frontend display).
+   * Returns BOTH providers' status so frontend can show both.
    */
   async getUserProviderSafe(userId: string): Promise<{
-    provider: string;
-    defaultModel: string;
-    hasApiKey: boolean;
-    apiKeyPreview: string;
+    activeProvider: string;
+    openai: { hasApiKey: boolean; apiKeyPreview: string; defaultModel: string };
+    openrouter: { hasApiKey: boolean; apiKeyPreview: string; defaultModel: string };
   } | null> {
     const setting = await prisma.userAiSetting.findUnique({
       where: { userId },
     });
 
     if (!setting) {
-      if (env.OPENAI_API_KEY) {
-        return {
-          provider: "openai",
-          defaultModel: env.OPENAI_MODEL,
-          hasApiKey: true,
-          apiKeyPreview: env.OPENAI_API_KEY.slice(0, 7) + "..." + env.OPENAI_API_KEY.slice(-4),
-        };
-      }
-      return null;
+      // Return empty state with server fallback info
+      return {
+        activeProvider: "openai",
+        openai: {
+          hasApiKey: !!env.OPENAI_API_KEY,
+          apiKeyPreview: env.OPENAI_API_KEY
+            ? env.OPENAI_API_KEY.slice(0, 7) + "..." + env.OPENAI_API_KEY.slice(-4)
+            : "",
+          defaultModel: env.OPENAI_MODEL || "gpt-4o",
+        },
+        openrouter: {
+          hasApiKey: false,
+          apiKeyPreview: "",
+          defaultModel: "anthropic/claude-3.5-sonnet",
+        },
+      };
     }
 
-    const decrypted = decrypt(setting.apiKey);
+    const openaiKey = setting.openaiApiKey ? decrypt(setting.openaiApiKey) : "";
+    const openrouterKey = setting.openrouterApiKey ? decrypt(setting.openrouterApiKey) : "";
+
     return {
-      provider: setting.provider,
-      defaultModel: setting.defaultModel,
-      hasApiKey: true,
-      apiKeyPreview: decrypted.slice(0, 7) + "..." + decrypted.slice(-4),
+      activeProvider: setting.activeProvider,
+      openai: {
+        hasApiKey: !!openaiKey,
+        apiKeyPreview: openaiKey ? openaiKey.slice(0, 7) + "..." + openaiKey.slice(-4) : "",
+        defaultModel: setting.openaiDefaultModel || "gpt-4o",
+      },
+      openrouter: {
+        hasApiKey: !!openrouterKey,
+        apiKeyPreview: openrouterKey ? openrouterKey.slice(0, 7) + "..." + openrouterKey.slice(-4) : "",
+        defaultModel: setting.openrouterDefaultModel || "anthropic/claude-3.5-sonnet",
+      },
     };
   },
 
   /**
-   * Save or update the user's AI provider settings.
+   * Save API key for a specific provider (does NOT switch active provider).
+   * Both keys can be saved simultaneously.
    */
-  async saveUserProvider(userId: string, data: {
+  async saveProviderKey(userId: string, data: {
     provider: "openai" | "openrouter";
     apiKey: string;
     defaultModel?: string;
   }): Promise<void> {
     const defaults = PROVIDER_DEFAULTS[data.provider];
     const model = data.defaultModel || defaults.model;
-
     const encryptedKey = encrypt(data.apiKey);
 
-    await prisma.userAiSetting.upsert({
-      where: { userId },
-      update: {
-        provider: data.provider,
-        apiKey: encryptedKey,
-        defaultModel: model,
-      },
-      create: {
-        userId,
-        provider: data.provider,
-        apiKey: encryptedKey,
-        defaultModel: model,
-      },
-    });
+    const existing = await prisma.userAiSetting.findUnique({ where: { userId } });
 
-    logger.info({ userId, provider: data.provider }, "AI provider settings saved");
+    if (data.provider === "openai") {
+      await prisma.userAiSetting.upsert({
+        where: { userId },
+        update: {
+          openaiApiKey: encryptedKey,
+          openaiDefaultModel: model,
+        },
+        create: {
+          userId,
+          activeProvider: "openai",
+          openaiApiKey: encryptedKey,
+          openaiDefaultModel: model,
+        },
+      });
+    } else {
+      await prisma.userAiSetting.upsert({
+        where: { userId },
+        update: {
+          openrouterApiKey: encryptedKey,
+          openrouterDefaultModel: model,
+        },
+        create: {
+          userId,
+          activeProvider: "openrouter",
+          openrouterApiKey: encryptedKey,
+          openrouterDefaultModel: model,
+        },
+      });
+    }
+
+    logger.info({ userId, provider: data.provider }, "AI provider key saved");
   },
 
   /**
-   * Delete the user's AI provider settings.
+   * Switch the active provider (does NOT delete the other key).
+   */
+  async switchProvider(userId: string, provider: "openai" | "openrouter"): Promise<void> {
+    // Verify the target provider has a key
+    const setting = await prisma.userAiSetting.findUnique({ where: { userId } });
+    if (!setting) {
+      throw new Error("No AI provider settings found. Save an API key first.");
+    }
+
+    if (provider === "openai" && !setting.openaiApiKey) {
+      throw new Error("OpenAI API key not saved. Please save your OpenAI key first.");
+    }
+    if (provider === "openrouter" && !setting.openrouterApiKey) {
+      throw new Error("OpenRouter API key not saved. Please save your OpenRouter key first.");
+    }
+
+    await prisma.userAiSetting.update({
+      where: { userId },
+      data: { activeProvider: provider },
+    });
+
+    logger.info({ userId, provider }, "Active AI provider switched");
+  },
+
+  /**
+   * Delete a specific provider's key (does NOT delete the other).
+   */
+  async deleteProviderKey(userId: string, provider: "openai" | "openrouter"): Promise<void> {
+    if (provider === "openai") {
+      await prisma.userAiSetting.updateMany({
+        where: { userId },
+        data: { openaiApiKey: null, openaiDefaultModel: null },
+      });
+    } else {
+      await prisma.userAiSetting.updateMany({
+        where: { userId },
+        data: { openrouterApiKey: null, openrouterDefaultModel: null },
+      });
+    }
+
+    logger.info({ userId, provider }, "AI provider key deleted");
+  },
+
+  /**
+   * Delete ALL provider settings (both keys).
    */
   async deleteUserProvider(userId: string): Promise<void> {
     await prisma.userAiSetting.deleteMany({
