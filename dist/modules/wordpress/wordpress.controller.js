@@ -272,7 +272,7 @@ export async function getSiteDataController(request, response) {
         response.status(500).json({ message: "Internal server error." });
     }
 }
-// ─── AI Generation via WindsurfAPI ───
+// ─── AI Generation via user's configured provider (OpenAI/OpenRouter) ───
 export async function generateWindsurfController(request, response) {
     if (!request.user) {
         response.status(401).json({ message: "Not authenticated." });

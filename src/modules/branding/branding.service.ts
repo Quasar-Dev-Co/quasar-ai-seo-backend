@@ -2,7 +2,7 @@ import * as cheerio from "cheerio";
 import { logger } from "../../config/logger.js";
 import { brandingRepository, type BrandingCreateInput, type BrandingUpdateInput } from "./branding.repository.js";
 import { env } from "../../config/env.js";
-import { buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
+import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
 
 export class BrandingServiceError extends Error {
   statusCode: number;
@@ -86,7 +86,7 @@ export const brandingService = {
     return { success: true };
   },
 
-  async extractBrandInfoFromWebsite(companyName: string, website: string) {
+  async extractBrandInfoFromWebsite(companyName: string, website: string, userId?: string) {
     if (!website || !companyName) {
       throw new BrandingServiceError("Company name and website are required.", 400);
     }
@@ -121,14 +121,38 @@ export const brandingService = {
 
     const userPrompt = `Company name: ${companyName}\nWebsite: ${website}\n\nCrawled website content:\n${crawled ? JSON.stringify(crawled) : "Could not fetch website."}\n\nExtract the brand details and return as JSON.`;
 
-    const res = await fetch(`${env.WINDSURF_API_URL}/v1/chat/completions`, {
+    // Resolve AI provider: user's saved key → server OpenAI key
+    let apiUrl = "https://api.openai.com/v1";
+    let apiKey = env.OPENAI_API_KEY || "";
+    let model = env.OPENAI_MODEL;
+
+    if (userId) {
+      const providerConfig = await aiProviderService.getUserProvider(userId);
+      if (providerConfig) {
+        apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
+        apiKey = providerConfig.apiKey;
+        model = providerConfig.defaultModel;
+      }
+    }
+
+    if (!apiKey) {
+      throw new BrandingServiceError("No AI provider configured. Go to Settings → AI Provider to add your API key.", 400);
+    }
+
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    };
+    if (apiUrl.includes("openrouter.ai")) {
+      headers["HTTP-Referer"] = env.APP_URL;
+      headers["X-Title"] = env.APP_NAME;
+    }
+
+    const res = await fetch(`${apiUrl}/chat/completions`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${env.WINDSURF_API_KEY ?? ""}`,
-      },
+      headers,
       body: JSON.stringify(buildChatRequestBody({
-        model: env.WINDSURF_DEFAULT_MODEL,
+        model,
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },

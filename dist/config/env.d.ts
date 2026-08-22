@@ -19,11 +19,9 @@ export declare const env: {
     JWT_EXPIRES_IN: string;
     BCRYPT_ROUNDS: number;
     GOOGLE_REDIRECT_URI: string;
-    WINDSURF_API_URL: string;
-    WINDSURF_DEFAULT_MODEL: string;
-    WINDSURF_TIMEOUT_MS: number;
-    WINDSURF_MAX_ITERATIONS: number;
-    WINDSURF_MAX_TOKENS: number;
+    AI_TIMEOUT_MS: number;
+    AI_MAX_ITERATIONS: number;
+    AI_MAX_TOKENS: number;
     STORAGE_DIR: string;
     AWS_REGION: string;
     AWS_S3_IMAGES_PREFIX: string;
@@ -34,7 +32,6 @@ export declare const env: {
     PAGESPEED_API_KEY?: string | undefined;
     GOOGLE_CLIENT_ID?: string | undefined;
     GOOGLE_CLIENT_SECRET?: string | undefined;
-    WINDSURF_API_KEY?: string | undefined;
     AWS_ACCESS_KEY_ID?: string | undefined;
     AWS_SECRET_ACCESS_KEY?: string | undefined;
     AWS_S3_BUCKET?: string | undefined;

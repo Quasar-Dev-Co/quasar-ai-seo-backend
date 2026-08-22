@@ -281,7 +281,7 @@ export async function getSiteDataController(request: Request, response: Response
   }
 }
 
-// ─── AI Generation via WindsurfAPI ───
+// ─── AI Generation via user's configured provider (OpenAI/OpenRouter) ───
 
 export async function generateWindsurfController(request: Request, response: Response) {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }

@@ -862,7 +862,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     return siteData;
   },
 
-  // ─── AI Generation via WindsurfAPI ───
+  // ─── AI Generation via user's configured provider (OpenAI/OpenRouter) ───
 
   async generateWithWindsurf(userId: string, params: {
     prompt: string;
@@ -1000,7 +1000,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         { role: "user", content: userContent as unknown as string },
       ];
 
-      // Resolve user's AI provider (OpenAI / OpenRouter / fallback to WindsurfAPI)
+      // Resolve user's AI provider (OpenAI / OpenRouter / fallback to server OpenAI)
       let apiUrl: string;
       let apiKey: string;
       let defaultModel: string;
@@ -1011,17 +1011,20 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         apiKey = providerConfig.apiKey;
         defaultModel = providerConfig.defaultModel;
       } else {
-        // Fallback to server-level WindsurfAPI
-        apiUrl = env.WINDSURF_API_URL;
-        apiKey = env.WINDSURF_API_KEY || "";
-        defaultModel = env.WINDSURF_DEFAULT_MODEL;
+        // Fallback to server-level OpenAI key
+        if (!env.OPENAI_API_KEY) {
+          throw new WordPressServiceError("No AI provider configured. Go to Settings → AI Provider to add your API key.", 400);
+        }
+        apiUrl = "https://api.openai.com/v1";
+        apiKey = env.OPENAI_API_KEY;
+        defaultModel = env.OPENAI_MODEL;
       }
 
       const url = `${apiUrl}/chat/completions`;
       const body = buildChatRequestBody({
         model: model || defaultModel,
         messages,
-        maxTokens: env.WINDSURF_MAX_TOKENS,
+        maxTokens: env.AI_MAX_TOKENS,
         stream: false,
       });
 
@@ -1042,7 +1045,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), env.WINDSURF_TIMEOUT_MS);
+        const timeoutId = setTimeout(() => controller.abort(), env.AI_TIMEOUT_MS);
 
         try {
           resp = await fetch(url, {
@@ -1274,20 +1277,10 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         const models = await aiProviderService.listModels(userId);
         return models;
       } catch {
-        // Fall through to server-level WindsurfAPI
+        // Fall through to error below
       }
     }
-    const url = `${env.WINDSURF_API_URL}/v1/models`;
-    const headers: Record<string, string> = {};
-    if (env.WINDSURF_API_KEY) {
-      headers.Authorization = `Bearer ${env.WINDSURF_API_KEY}`;
-    }
-    const resp = await fetch(url, { headers });
-    if (!resp.ok) {
-      throw new WordPressServiceError(`WindsurfAPI ${resp.status}`, 502);
-    }
-    const data = await resp.json() as { data: Array<{ id: string; _label?: string }> };
-    return data.data.map((m) => ({ id: m.id, label: m._label }));
+    throw new WordPressServiceError("No AI provider configured. Go to Settings → AI Provider to add your API key.", 400);
   },
 
   /**

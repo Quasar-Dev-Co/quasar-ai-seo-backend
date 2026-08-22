@@ -173,7 +173,7 @@ const CURATED_OPENAI_MODELS: Array<{ id: string; label: string }> = [
 // Prices verified from OpenRouter API on 2025-08-22
 const CURATED_OPENROUTER_MODELS: Array<{ id: string; label: string }> = [
   // ─── FREE MODELS (cost: $0) ───
-  { id: "z-ai/glm-5.2:free", label: "GLM-5.2 FREE (same as WindsurfAPI — $0, 256K ctx)" },
+  { id: "z-ai/glm-5.2:free", label: "GLM-5.2 FREE ($0, 256K ctx)" },
   { id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "NVIDIA Nemotron 3 Ultra FREE (550B — $0, 1M ctx)" },
   { id: "nvidia/nemotron-3.5-lightning:free", label: "NVIDIA Nemotron 3.5 Lightning FREE ($0, 1M ctx)" },
   { id: "nvidia/nemotron-3-super-120b-a12b:free", label: "NVIDIA Nemotron 3 Super FREE (120B — $0, 262K ctx)" },
@@ -194,7 +194,7 @@ const CURATED_OPENROUTER_MODELS: Array<{ id: string; label: string }> = [
   { id: "~anthropic/claude-opus-latest", label: "Claude Opus Latest ($5/$25 per 1M — always newest)" },
 
   // ─── GLM (Zhipu AI / Z.ai) ───
-  { id: "z-ai/glm-5.2", label: "GLM-5.2 ($0.97/$3.04 per 1M — 1M ctx, same as Windsurf)" },
+  { id: "z-ai/glm-5.2", label: "GLM-5.2 ($0.97/$3.04 per 1M — 1M ctx)" },
   { id: "z-ai/glm-5.3", label: "GLM-5.3 ($1.40/$4.40 per 1M — newest GLM, 1M ctx)" },
   { id: "z-ai/glm-4.6", label: "GLM-4.6 ($0.50/$2.00 per 1M — 204K ctx)" },
   { id: "~z-ai/glm-latest", label: "GLM Latest ($1.40/$4.40 per 1M — always newest)" },

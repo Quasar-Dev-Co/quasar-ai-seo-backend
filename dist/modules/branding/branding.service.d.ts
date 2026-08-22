@@ -92,7 +92,7 @@ export declare const brandingService: {
     deleteBranding(userId: string, brandingId: string): Promise<{
         success: boolean;
     }>;
-    extractBrandInfoFromWebsite(companyName: string, website: string): Promise<{
+    extractBrandInfoFromWebsite(companyName: string, website: string, userId?: string): Promise<{
         industry: string;
         tagline: string;
         description: string;

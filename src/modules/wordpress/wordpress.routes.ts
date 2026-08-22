@@ -53,7 +53,7 @@ wordpressRouter.get("/skills", requireAuth, listPostSkillsController);
 wordpressRouter.post("/skills/upload", requireAuth, uploadPostSkillController);
 wordpressRouter.delete("/skills/:skillId", requireAuth, deletePostSkillController);
 
-// AI generation via WindsurfAPI
+// AI generation via user's configured provider (OpenAI/OpenRouter)
 wordpressRouter.post("/generate-windsurf", requireAuth, generateWindsurfController);
 wordpressRouter.get("/generation-jobs", requireAuth, listGenerationJobsController);
 wordpressRouter.delete("/generation-jobs/all", requireAuth, deleteAllGenerationJobsController);

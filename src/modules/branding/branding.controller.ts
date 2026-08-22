@@ -162,7 +162,7 @@ export async function extractBrandInfoController(request: Request, response: Res
   }
   const { companyName, website } = request.body as { companyName?: string; website?: string };
   try {
-    const info = await brandingService.extractBrandInfoFromWebsite(companyName ?? "", website ?? "");
+    const info = await brandingService.extractBrandInfoFromWebsite(companyName ?? "", website ?? "", request.user.sub);
     response.json(info);
   } catch (error) {
     if (error instanceof BrandingServiceError) {

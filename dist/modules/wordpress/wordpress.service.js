@@ -714,7 +714,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         const siteData = await prisma.wordPressSiteData.findUnique({ where: { siteId } });
         return siteData;
     },
-    // ─── AI Generation via WindsurfAPI ───
+    // ─── AI Generation via user's configured provider (OpenAI/OpenRouter) ───
     async generateWithWindsurf(userId, params) {
         const job = await prisma.generationJob.create({
             data: {
@@ -832,7 +832,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                 { role: "system", content: systemPrompt },
                 { role: "user", content: userContent },
             ];
-            // Resolve user's AI provider (OpenAI / OpenRouter / fallback to WindsurfAPI)
+            // Resolve user's AI provider (OpenAI / OpenRouter / fallback to server OpenAI)
             let apiUrl;
             let apiKey;
             let defaultModel;
@@ -843,16 +843,19 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                 defaultModel = providerConfig.defaultModel;
             }
             else {
-                // Fallback to server-level WindsurfAPI
-                apiUrl = env.WINDSURF_API_URL;
-                apiKey = env.WINDSURF_API_KEY || "";
-                defaultModel = env.WINDSURF_DEFAULT_MODEL;
+                // Fallback to server-level OpenAI key
+                if (!env.OPENAI_API_KEY) {
+                    throw new WordPressServiceError("No AI provider configured. Go to Settings → AI Provider to add your API key.", 400);
+                }
+                apiUrl = "https://api.openai.com/v1";
+                apiKey = env.OPENAI_API_KEY;
+                defaultModel = env.OPENAI_MODEL;
             }
             const url = `${apiUrl}/chat/completions`;
             const body = buildChatRequestBody({
                 model: model || defaultModel,
                 messages,
-                maxTokens: env.WINDSURF_MAX_TOKENS,
+                maxTokens: env.AI_MAX_TOKENS,
                 stream: false,
             });
             const headers = {
@@ -869,7 +872,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             const maxRetries = 3;
             for (let attempt = 1; attempt <= maxRetries; attempt++) {
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), env.WINDSURF_TIMEOUT_MS);
+                const timeoutId = setTimeout(() => controller.abort(), env.AI_TIMEOUT_MS);
                 try {
                     resp = await fetch(url, {
                         method: "POST",
@@ -1085,20 +1088,10 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                 return models;
             }
             catch {
-                // Fall through to server-level WindsurfAPI
+                // Fall through to error below
             }
         }
-        const url = `${env.WINDSURF_API_URL}/v1/models`;
-        const headers = {};
-        if (env.WINDSURF_API_KEY) {
-            headers.Authorization = `Bearer ${env.WINDSURF_API_KEY}`;
-        }
-        const resp = await fetch(url, { headers });
-        if (!resp.ok) {
-            throw new WordPressServiceError(`WindsurfAPI ${resp.status}`, 502);
-        }
-        const data = await resp.json();
-        return data.data.map((m) => ({ id: m.id, label: m._label }));
+        throw new WordPressServiceError("No AI provider configured. Go to Settings → AI Provider to add your API key.", 400);
     },
     /**
      * Generate images from prompts using OpenAI gpt-image-2 and upload to S3.

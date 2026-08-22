@@ -136,7 +136,7 @@ export async function extractBrandInfoController(request, response) {
     }
     const { companyName, website } = request.body;
     try {
-        const info = await brandingService.extractBrandInfoFromWebsite(companyName ?? "", website ?? "");
+        const info = await brandingService.extractBrandInfoFromWebsite(companyName ?? "", website ?? "", request.user.sub);
         response.json(info);
     }
     catch (error) {

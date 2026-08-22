@@ -262,9 +262,9 @@ export const agentService = {
             ];
             const tools = this.getBuiltInTools(jobId);
             let finalContent = "";
-            const maxIterations = env.WINDSURF_MAX_ITERATIONS;
+            const maxIterations = env.AI_MAX_ITERATIONS;
             for (let iteration = 0; iteration < maxIterations; iteration++) {
-                const aiResponse = await this.callWindsurfAPI(messages, tools, model, userId);
+                const aiResponse = await this.callAIProvider(messages, tools, model, userId);
                 const assistantMsg = aiResponse.choices?.[0]?.message;
                 if (!assistantMsg) {
                     throw new Error("No response from AI model");
@@ -333,7 +333,7 @@ export const agentService = {
             });
         }
     },
-    async callWindsurfAPI(messages, tools, model, userId) {
+    async callAIProvider(messages, tools, model, userId) {
         // Resolve which provider + API key + URL to use
         let apiUrl;
         let apiKey;
@@ -348,16 +348,19 @@ export const agentService = {
             defaultModel = providerConfig.defaultModel;
         }
         else {
-            // Fallback to server-level env (legacy)
-            apiUrl = env.WINDSURF_API_URL;
-            apiKey = env.WINDSURF_API_KEY || "";
-            defaultModel = env.WINDSURF_DEFAULT_MODEL;
+            // Fallback to server-level OpenAI key
+            if (!env.OPENAI_API_KEY) {
+                throw new Error("No AI provider configured. Go to Settings → AI Provider to add your OpenAI or OpenRouter API key.");
+            }
+            apiUrl = "https://api.openai.com/v1";
+            apiKey = env.OPENAI_API_KEY;
+            defaultModel = env.OPENAI_MODEL;
         }
         const url = `${apiUrl}/chat/completions`;
         const body = buildChatRequestBody({
             model: model || defaultModel,
             messages,
-            maxTokens: env.WINDSURF_MAX_TOKENS,
+            maxTokens: env.AI_MAX_TOKENS,
             tools: tools && tools.length > 0 ? tools : undefined,
             stream: false,
         });
@@ -371,7 +374,7 @@ export const agentService = {
             headers["X-Title"] = env.APP_NAME;
         }
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), env.WINDSURF_TIMEOUT_MS);
+        const timeoutId = setTimeout(() => controller.abort(), env.AI_TIMEOUT_MS);
         try {
             const resp = await fetch(url, {
                 method: "POST",
@@ -389,7 +392,7 @@ export const agentService = {
         catch (error) {
             clearTimeout(timeoutId);
             if (error instanceof Error && error.name === "AbortError") {
-                throw new Error(`AI API timeout after ${env.WINDSURF_TIMEOUT_MS / 1000}s`);
+                throw new Error(`AI API timeout after ${env.AI_TIMEOUT_MS / 1000}s`);
             }
             throw error;
         }
@@ -834,18 +837,8 @@ export const agentService = {
             const models = await aiProviderService.listModels(userId);
             return models;
         }
-        // Fallback to server-level WindsurfAPI
-        const url = `${env.WINDSURF_API_URL}/v1/models`;
-        const headers = {};
-        if (env.WINDSURF_API_KEY) {
-            headers.Authorization = `Bearer ${env.WINDSURF_API_KEY}`;
-        }
-        const resp = await fetch(url, { headers });
-        if (!resp.ok) {
-            throw new Error(`WindsurfAPI ${resp.status}: ${await resp.text()}`);
-        }
-        const data = await resp.json();
-        return data.data.map((m) => ({ id: m.id, label: m._label }));
+        // Fallback: return curated OpenAI models (server-level)
+        throw new Error("No AI provider configured. Go to Settings → AI Provider to add your API key.");
     },
 };
 //# sourceMappingURL=agent.service.js.map

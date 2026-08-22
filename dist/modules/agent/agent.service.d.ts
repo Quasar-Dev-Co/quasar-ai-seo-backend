@@ -1,15 +1,15 @@
-interface WindsurfToolCall {
+interface AiToolCall {
     id: string;
     function: {
         name: string;
         arguments: string;
     };
 }
-interface WindsurfApiResponse {
+interface AiApiResponse {
     choices: Array<{
         message: {
             content: string | null;
-            tool_calls?: WindsurfToolCall[];
+            tool_calls?: AiToolCall[];
         };
         finish_reason: string;
     }>;
@@ -85,7 +85,7 @@ export declare const agentService: {
         completedAt: Date | null;
     }>;
     runAgentLoop(jobId: string, userId: string, prompt: string, skillId?: string, model?: string): Promise<void>;
-    callWindsurfAPI(messages: Array<Record<string, unknown>>, tools: Array<Record<string, unknown>>, model?: string, userId?: string): Promise<WindsurfApiResponse>;
+    callAIProvider(messages: Array<Record<string, unknown>>, tools: Array<Record<string, unknown>>, model?: string, userId?: string): Promise<AiApiResponse>;
     parseTextToolCalls(content: string): Array<{
         name: string;
         args: Record<string, unknown>;
