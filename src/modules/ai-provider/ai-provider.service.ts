@@ -32,6 +32,82 @@ export interface AiProviderConfig {
   defaultModel: string;
 }
 
+/**
+ * Detects whether a model is a "new-style" OpenAI model that requires
+ * `max_completion_tokens` instead of `max_tokens`.
+ *
+ * GPT-5.x models and o-series reasoning models (o1, o3, o4) use
+ * `max_completion_tokens`. Legacy models (gpt-4o, gpt-4.1, gpt-3.5)
+ * still use `max_tokens`.
+ *
+ * OpenRouter models generally accept both, but when routing to OpenAI
+ * models they may enforce the same restrictions.
+ */
+export function isNewStyleModel(model: string): boolean {
+  const m = model.toLowerCase();
+  // GPT-5.x family (gpt-5, gpt-5-mini, gpt-5-nano, gpt-5.1, gpt-5.2, gpt-5.4, gpt-5.5, gpt-5.6, etc.)
+  if (m.startsWith("gpt-5")) return true;
+  // o-series reasoning models (o1, o3, o4 and their variants)
+  if (/^o[134]-?/.test(m)) return true;
+  // OpenRouter-prefixed versions of the same models
+  if (m.includes("/gpt-5")) return true;
+  if (/\/o[134]-?/.test(m)) return true;
+  return false;
+}
+
+/**
+ * Builds the correct request body for a chat completion, automatically
+ * using `max_completion_tokens` for new-style models and `max_tokens`
+ * for legacy models. Also omits `temperature` for reasoning models
+ * that don't support it.
+ */
+export function buildChatRequestBody(opts: {
+  model: string;
+  messages: unknown[];
+  maxTokens?: number;
+  tools?: unknown[];
+  temperature?: number;
+  stream?: boolean;
+  responseFormat?: unknown;
+}): Record<string, unknown> {
+  const { model, messages, maxTokens, tools, temperature, stream, responseFormat } = opts;
+  const newStyle = isNewStyleModel(model);
+
+  const body: Record<string, unknown> = {
+    model,
+    messages,
+    stream: stream ?? false,
+  };
+
+  // Use the correct token parameter
+  if (maxTokens !== undefined) {
+    if (newStyle) {
+      body.max_completion_tokens = maxTokens;
+    } else {
+      body.max_tokens = maxTokens;
+    }
+  }
+
+  // Temperature: o-series reasoning models (o1, o3, o4) don't support
+  // temperature well — they use a fixed temperature of 1.
+  // GPT-5.x models DO support temperature.
+  const m = model.toLowerCase();
+  const isReasoningModel = /^o[134]-?/.test(m) || /\/o[134]-?/.test(m);
+  if (temperature !== undefined && !isReasoningModel) {
+    body.temperature = temperature;
+  }
+
+  if (tools && tools.length > 0) {
+    body.tools = tools;
+  }
+
+  if (responseFormat) {
+    body.response_format = responseFormat;
+  }
+
+  return body;
+}
+
 const PROVIDER_DEFAULTS: Record<string, { model: string; url: string; label: string }> = {
   openai: {
     model: "gpt-4o",
@@ -359,15 +435,15 @@ export const aiProviderService = {
           const chatResponse = await fetch(`${config.url}/chat/completions`, {
             method: "POST",
             headers,
-            body: JSON.stringify({
+            body: JSON.stringify(buildChatRequestBody({
               model: testModel,
               messages: [
                 { role: "system", content: "You are a test assistant. Reply with exactly: API connection successful" },
                 { role: "user", content: "Say hello and confirm you are working." },
               ],
-              max_tokens: 20,
+              maxTokens: 50,
               stream: false,
-            }),
+            })),
             signal: AbortSignal.timeout(30000),
           });
 

@@ -7,7 +7,7 @@ import path from "node:path";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { prisma } from "../../lib/prisma.js";
-import { aiProviderService } from "../ai-provider/ai-provider.service.js";
+import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -392,13 +392,13 @@ export const agentService = {
     }
 
     const url = `${apiUrl}/chat/completions`;
-    const body: Record<string, unknown> = {
+    const body = buildChatRequestBody({
       model: model || defaultModel,
       messages,
-      max_tokens: env.WINDSURF_MAX_TOKENS,
+      maxTokens: env.WINDSURF_MAX_TOKENS,
+      tools: tools && tools.length > 0 ? tools : undefined,
       stream: false,
-    };
-    if (tools && tools.length > 0) body.tools = tools;
+    });
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",

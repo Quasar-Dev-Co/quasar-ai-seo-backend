@@ -3,6 +3,33 @@ export interface AiProviderConfig {
     apiKey: string;
     defaultModel: string;
 }
+/**
+ * Detects whether a model is a "new-style" OpenAI model that requires
+ * `max_completion_tokens` instead of `max_tokens`.
+ *
+ * GPT-5.x models and o-series reasoning models (o1, o3, o4) use
+ * `max_completion_tokens`. Legacy models (gpt-4o, gpt-4.1, gpt-3.5)
+ * still use `max_tokens`.
+ *
+ * OpenRouter models generally accept both, but when routing to OpenAI
+ * models they may enforce the same restrictions.
+ */
+export declare function isNewStyleModel(model: string): boolean;
+/**
+ * Builds the correct request body for a chat completion, automatically
+ * using `max_completion_tokens` for new-style models and `max_tokens`
+ * for legacy models. Also omits `temperature` for reasoning models
+ * that don't support it.
+ */
+export declare function buildChatRequestBody(opts: {
+    model: string;
+    messages: unknown[];
+    maxTokens?: number;
+    tools?: unknown[];
+    temperature?: number;
+    stream?: boolean;
+    responseFormat?: unknown;
+}): Record<string, unknown>;
 export declare const aiProviderService: {
     /**
      * Get the user's saved AI provider settings (with decrypted API key).

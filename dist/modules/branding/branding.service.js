@@ -2,6 +2,7 @@ import * as cheerio from "cheerio";
 import { logger } from "../../config/logger.js";
 import { brandingRepository } from "./branding.repository.js";
 import { env } from "../../config/env.js";
+import { buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
 export class BrandingServiceError extends Error {
     statusCode;
     constructor(message, statusCode = 400) {
@@ -97,15 +98,15 @@ export const brandingService = {
                 "Content-Type": "application/json",
                 Authorization: `Bearer ${env.WINDSURF_API_KEY ?? ""}`,
             },
-            body: JSON.stringify({
+            body: JSON.stringify(buildChatRequestBody({
                 model: env.WINDSURF_DEFAULT_MODEL,
                 messages: [
                     { role: "system", content: systemPrompt },
                     { role: "user", content: userPrompt },
                 ],
                 temperature: 0.2,
-                max_tokens: 2048,
-            }),
+                maxTokens: 2048,
+            })),
         });
         if (!res.ok) {
             const text = await res.text().catch(() => "Unknown error");

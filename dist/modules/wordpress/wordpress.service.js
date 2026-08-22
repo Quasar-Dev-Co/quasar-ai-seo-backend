@@ -8,7 +8,7 @@ import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
 import { imageGenerationQueue } from "../../queues/image-generation.queue.js";
-import { aiProviderService } from "../ai-provider/ai-provider.service.js";
+import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
 async function crawlUrl(url) {
     try {
         const res = await fetch(url, {
@@ -142,16 +142,16 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                     Authorization: `Bearer ${env.OPENAI_API_KEY}`,
                     "Content-Type": "application/json",
                 },
-                body: JSON.stringify({
+                body: JSON.stringify(buildChatRequestBody({
                     model: env.OPENAI_MODEL,
                     messages: [
                         { role: "system", content: systemPrompt },
                         { role: "user", content: userPrompt },
                     ],
-                    max_completion_tokens: Math.min(targetWordCount * 3, 16000),
+                    maxTokens: Math.min(targetWordCount * 3, 16000),
                     temperature: 0.7,
-                    response_format: { type: "json_object" },
-                }),
+                    responseFormat: { type: "json_object" },
+                })),
                 signal: controller.signal,
             });
             clearTimeout(timeout);
@@ -849,12 +849,12 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                 defaultModel = env.WINDSURF_DEFAULT_MODEL;
             }
             const url = `${apiUrl}/chat/completions`;
-            const body = {
+            const body = buildChatRequestBody({
                 model: model || defaultModel,
                 messages,
-                max_tokens: env.WINDSURF_MAX_TOKENS,
+                maxTokens: env.WINDSURF_MAX_TOKENS,
                 stream: false,
-            };
+            });
             const headers = {
                 "Content-Type": "application/json",
                 Authorization: `Bearer ${apiKey}`,
