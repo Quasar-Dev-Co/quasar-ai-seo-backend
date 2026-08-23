@@ -1,0 +1,16 @@
+# Universal SEO Keyword Research Report Generator — Dependencies
+# Install: pip install -r requirements.txt
+
+# Excel report generation (12-tab spreadsheet with charts)
+openpyxl>=3.1.0
+
+# PowerPoint presentation generation (16-slide deck)
+python-pptx>=0.6.21
+
+# Chart generation (8 PNG charts embedded in PowerPoint)
+matplotlib>=3.7.0
+
+# Gmail API — email delivery (optional, skip if using --no-email)
+google-auth>=2.22.0
+google-auth-oauthlib>=1.0.0
+google-api-python-client>=2.90.0
