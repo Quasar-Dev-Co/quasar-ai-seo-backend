@@ -16,6 +16,40 @@ keywordMcpRouter.get("/session", requireAuth, async (request: Request, response:
   }
 });
 
+// List all sessions
+keywordMcpRouter.get("/sessions", requireAuth, async (request: Request, response: Response) => {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    const sessions = await keywordMcpService.listSessions(request.user.sub);
+    response.json({ sessions });
+  } catch (err) {
+    response.status(500).json({ message: err instanceof Error ? err.message : "Failed to list sessions" });
+  }
+});
+
+// Create new session
+keywordMcpRouter.post("/session", requireAuth, async (request: Request, response: Response) => {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    const session = await keywordMcpService.createNewSession(request.user.sub);
+    response.json({ session });
+  } catch (err) {
+    response.status(500).json({ message: err instanceof Error ? err.message : "Failed to create session" });
+  }
+});
+
+// Get specific session
+keywordMcpRouter.get("/session/:sessionId", requireAuth, async (request: Request, response: Response) => {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    const session = await keywordMcpService.getSession(request.user.sub, String(request.params.sessionId));
+    if (!session) { response.status(404).json({ message: "Session not found" }); return; }
+    response.json({ session });
+  } catch (err) {
+    response.status(500).json({ message: err instanceof Error ? err.message : "Failed to get session" });
+  }
+});
+
 // Send message to agent
 keywordMcpRouter.post("/chat", requireAuth, async (request: Request, response: Response) => {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }

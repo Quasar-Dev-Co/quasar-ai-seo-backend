@@ -371,6 +371,32 @@ export const keywordMcpService = {
     return session;
   },
 
+  async createNewSession(userId: string) {
+    return prisma.keywordChatSession.create({
+      data: { userId, messages: [] },
+    });
+  },
+
+  async listSessions(userId: string) {
+    const sessions = await prisma.keywordChatSession.findMany({
+      where: { userId },
+      orderBy: { updatedAt: "desc" },
+      take: 50,
+    });
+    // Return with a preview (first user message) and message count
+    return sessions.map((s) => {
+      const msgs = (s.messages as unknown as ChatMessage[]) || [];
+      const firstUserMsg = msgs.find((m) => m.role === "user");
+      return {
+        id: s.id,
+        preview: firstUserMsg ? firstUserMsg.content.slice(0, 60) : "New chat",
+        messageCount: msgs.length,
+        updatedAt: s.updatedAt,
+        createdAt: s.createdAt,
+      };
+    });
+  },
+
   async getSession(userId: string, sessionId: string) {
     return prisma.keywordChatSession.findFirst({
       where: { id: sessionId, userId },
