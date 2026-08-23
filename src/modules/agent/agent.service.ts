@@ -8,6 +8,7 @@ import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { prisma } from "../../lib/prisma.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
+import { SEO_AUDIT_PDF_DESIGN_SYSTEM } from "./report-design-system.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -282,8 +283,10 @@ export const agentService = {
 ## Workflow for SEO audit reports:
 1. Use http_request to fetch the website
 2. Analyze the content
-3. Call create_document with format="pdf", filename="seo_audit_report", and html containing your full report with sections, tables, and styling
-4. The system will generate the PDF and make it available for download${skillContent ? `\n\n## Skill Context:\n${skillContent}` : ""}`;
+3. Call create_document with format="pdf", filename="seo_audit_report", and html containing your full report with sections, tables, and styling — follow the mandatory design system below EXACTLY, do not improvise a different look
+4. The system will generate the PDF and make it available for download
+${SEO_AUDIT_PDF_DESIGN_SYSTEM}
+${skillContent ? `\n\n## Skill Context:\n${skillContent}` : ""}`;
 
       const messages: Array<{ role: string; content: string }> = [
         { role: "system", content: systemPrompt },
