@@ -414,24 +414,42 @@ export const keywordMcpService = {
       headers["X-Title"] = env.APP_NAME;
     }
 
-    // Build messages for AI
+    // Build messages for AI — must include tool responses after tool_calls
     const aiMessages: Array<Record<string, unknown>> = [
       { role: "system", content: buildSystemPrompt() },
-      // Include conversation history (last 20 messages to keep context manageable)
-      ...history.slice(-20).map((m) => {
-        const msg: Record<string, unknown> = { role: m.role, content: m.content };
+    ];
+
+    // Rebuild history with tool responses (AI providers require tool_calls → tool responses)
+    for (const m of history.slice(-20)) {
+      if (m.role === "user" || m.role === "system") {
+        aiMessages.push({ role: m.role, content: m.content });
+      } else if (m.role === "assistant") {
+        const msg: Record<string, unknown> = { role: "assistant", content: m.content || "" };
         if (m.toolCalls && m.toolCalls.length > 0) {
           msg.tool_calls = m.toolCalls.map((tc, i) => ({
-            id: `hist_tc_${i}`,
+            id: `hist_tc_${m.timestamp}_${i}`,
             type: "function",
             function: { name: tc.name, arguments: JSON.stringify(tc.args) },
           }));
         }
-        return msg;
-      }),
-      // Current user message
-      { role: "user", content: userMessage },
-    ];
+        aiMessages.push(msg);
+
+        // MUST add tool response messages after assistant tool_calls
+        if (m.toolCalls && m.toolCalls.length > 0) {
+          for (let i = 0; i < m.toolCalls.length; i++) {
+            const tc = m.toolCalls[i];
+            aiMessages.push({
+              role: "tool",
+              content: tc.result || "Tool completed.",
+              tool_call_id: `hist_tc_${m.timestamp}_${i}`,
+            });
+          }
+        }
+      }
+    }
+
+    // Current user message
+    aiMessages.push({ role: "user", content: userMessage });
 
     const allToolCalls: Array<{ name: string; args: Record<string, unknown>; result?: string }> = [];
     const allFiles: Array<{ fileId: string; fileName: string; fileType: string }> = [];
