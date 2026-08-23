@@ -216,6 +216,7 @@ export const agentService = {
         logger.info({ jobId, model, skillId }, `Agent job STARTED`);
         try {
             let skillContent = "";
+            let skillFileList = "";
             if (skillId) {
                 const skill = await prisma.skill.findFirst({
                     where: { id: skillId, userId },
@@ -223,16 +224,14 @@ export const agentService = {
                 if (skill) {
                     const mainFilePath = path.join(skill.filePath, skill.mainFile);
                     if (fs.existsSync(mainFilePath)) {
-                        const rawContent = fs.readFileSync(mainFilePath, "utf8");
-                        skillContent = rawContent.length > 8000
-                            ? rawContent.slice(0, 8000) + "\n\n... (truncated, use read_file tool to read full content)"
-                            : rawContent;
+                        // Pass FULL skill content — no truncation
+                        skillContent = fs.readFileSync(mainFilePath, "utf8");
                     }
                     const allFiles = listSkillFiles(skill.filePath);
                     if (allFiles.length > 1) {
-                        skillContent += `\n\n## Files in this skill (use read_file tool to access):\n${allFiles.map((f) => `- ${f}`).join("\n")}`;
+                        skillFileList = allFiles.map((f) => `- ${f}`).join("\n");
                     }
-                    logger.info({ jobId, skillName: skill.name, fileCount: allFiles.length }, `Skill loaded`);
+                    logger.info({ jobId, skillName: skill.name, fileCount: allFiles.length, skillContentLen: skillContent.length }, `Skill loaded (FULL content)`);
                 }
             }
             const systemPrompt = `You are Quasar AI, an intelligent SEO and business assistant. You have access to tools to read files, write files, run commands, create documents (PDF/DOCX/XLSX), and generate images.
@@ -254,14 +253,37 @@ export const agentService = {
 - list_directory: List directory. Parameters: path.
 - deliver_file: Deliver existing file. Parameters: path, display_name.
 
-## Workflow for SEO audit reports:
-1. Use http_request to fetch the website
-2. Analyze the content
-3. Gather real evidence first — fetch every page you intend to report on, plus robots.txt, sitemaps and response headers. Base every finding on what you actually measured.
-4. Call create_document with format="pdf", filename="seo_audit_report", and html containing your COMPLETE audit — all sections, all findings, all table rows. Apply the visual styling below to that content. The styling controls appearance only; it must never cause you to shorten, summarise or drop analysis.
-5. The system will generate the PDF and make it available for download
-${SEO_AUDIT_PDF_DESIGN_SYSTEM}
-${skillContent ? `\n\n## Skill Context:\n${skillContent}` : ""}`;
+${skillContent ? `## ═══════════════════════════════════════════════════════════════
+## YOUR SKILL — THIS IS YOUR COMPLETE WORKFLOW & ANALYSIS GUIDE
+## ═══════════════════════════════════════════════════════════════
+
+The skill below defines your ENTIRE audit process — what to analyze, which sections to produce, what data to collect, what checks to run, and what content the final report must contain. Follow it COMPLETELY. Do not skip sections. Do not summarise. Do not shorten. Every sub-skill, every check, every analysis step in the skill MUST be executed and represented in your final output.
+
+If the skill lists 44 sub-skills, you run all 44. If the skill lists 18 sub-agents, you cover all 18 areas. If the skill defines specific sections, you produce ALL of them with full depth.
+
+The skill content:
+
+${skillContent}
+
+${skillFileList ? `## Additional skill files (use read_file tool to access full content):
+${skillFileList}
+
+IMPORTANT: The main skill file above is your primary guide. Use read_file to access the additional files above when the skill references them — they contain the sub-skills, sub-agents, and scripts that give you the full audit workflow.` : ""}
+` : "## No skill selected — produce a general SEO audit based on standard best practices."}
+
+## ═══════════════════════════════════════════════════════════════
+## PDF VISUAL DESIGN SYSTEM — APPEARANCE ONLY
+## ═══════════════════════════════════════════════════════════════
+
+The design system below controls ONLY how your PDF looks — the colors, fonts, CSS classes, page layout, cover page, table of contents, and closing page. It does NOT control what content to produce (that comes from your skill above). 
+
+Your workflow:
+1. Follow the skill above to gather evidence and run your full analysis
+2. When ALL analysis is complete, call create_document with format="pdf", filename="seo_audit_report"
+3. Wrap your COMPLETE analysis content in the CSS classes below — every section, every finding, every table row from your skill-driven analysis must be present in the PDF
+4. The styling makes it look professional — it must NEVER cause you to drop, shorten, or summarise content from your skill
+
+${SEO_AUDIT_PDF_DESIGN_SYSTEM}`;
             const messages = [
                 { role: "system", content: systemPrompt },
                 { role: "user", content: prompt },
