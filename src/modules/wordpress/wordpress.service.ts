@@ -115,7 +115,7 @@ interface GeneratedContent {
 
 export const wordpressService = {
   /**
-   * Generate SEO-optimized content from a prompt using OpenAI.
+   * Generate SEO-optimized content from a prompt using the user's configured AI provider.
    */
   async generateContent(userId: string, params: {
     prompt: string;
@@ -128,9 +128,15 @@ export const wordpressService = {
     secondaryKeywords?: string;
     outline?: string;
   }): Promise<GeneratedContent> {
-    if (!env.OPENAI_API_KEY) {
-      throw new WordPressServiceError("OpenAI API key is not configured.", 500);
+    // Resolve user's AI provider (OpenAI / OpenRouter)
+    const providerConfig = await aiProviderService.getUserProvider(userId);
+    if (!providerConfig) {
+      throw new WordPressServiceError("No AI provider configured. Go to Settings → AI Provider to add your API key.", 400);
     }
+
+    const apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
+    const apiKey = providerConfig.apiKey;
+    const model = providerConfig.defaultModel;
 
     const targetWordCount = params.wordCount ?? 1500;
     const contentType = params.contentType ?? "Blog Post";
@@ -163,14 +169,20 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     const timeout = setTimeout(() => controller.abort(), 120000);
 
     try {
-      const response = await fetch("https://api.openai.com/v1/chat/completions", {
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      };
+      if (apiUrl.includes("openrouter.ai")) {
+        headers["HTTP-Referer"] = env.APP_URL;
+        headers["X-Title"] = env.APP_NAME;
+      }
+
+      const response = await fetch(`${apiUrl}/chat/completions`, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${env.OPENAI_API_KEY}`,
-          "Content-Type": "application/json",
-        },
+        headers,
         body: JSON.stringify(buildChatRequestBody({
-          model: env.OPENAI_MODEL,
+          model,
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: userPrompt },
@@ -186,7 +198,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 
       if (!response.ok) {
         const errText = await response.text();
-        logger.error({ errText }, "OpenAI content generation failed");
+        logger.error({ errText, provider: providerConfig.provider, model }, "AI content generation failed");
         throw new WordPressServiceError("Failed to generate content with AI.", 502);
       }
 
@@ -1000,25 +1012,15 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         { role: "user", content: userContent as unknown as string },
       ];
 
-      // Resolve user's AI provider (OpenAI / OpenRouter / fallback to server OpenAI)
-      let apiUrl: string;
-      let apiKey: string;
-      let defaultModel: string;
-
+      // Resolve user's AI provider (OpenAI / OpenRouter) — no server fallback
       const providerConfig = await aiProviderService.getUserProvider(userId);
-      if (providerConfig) {
-        apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
-        apiKey = providerConfig.apiKey;
-        defaultModel = providerConfig.defaultModel;
-      } else {
-        // Fallback to server-level OpenAI key
-        if (!env.OPENAI_API_KEY) {
-          throw new WordPressServiceError("No AI provider configured. Go to Settings → AI Provider to add your API key.", 400);
-        }
-        apiUrl = "https://api.openai.com/v1";
-        apiKey = env.OPENAI_API_KEY;
-        defaultModel = env.OPENAI_MODEL;
+      if (!providerConfig) {
+        throw new WordPressServiceError("No AI provider configured. Go to Settings → AI Provider to add your API key.", 400);
       }
+
+      const apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
+      const apiKey = providerConfig.apiKey;
+      const defaultModel = providerConfig.defaultModel;
 
       const url = `${apiUrl}/chat/completions`;
       const body = buildChatRequestBody({
@@ -1285,10 +1287,21 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 
   /**
    * Generate images from prompts using OpenAI gpt-image-2 and upload to S3.
+   * Image generation is OpenAI-only (OpenRouter has no image API).
+   * Uses the user's OpenAI key if configured, otherwise server key.
    */
   async generateImages(userId: string, imagePrompts: Array<{ placement: string; prompt: string }>, brandingId?: string) {
-    if (!env.OPENAI_API_KEY) {
-      throw new WordPressServiceError("OpenAI API key is not configured for image generation.", 500);
+    // Try user's OpenAI key first, fall back to server key
+    let imageApiKey = env.OPENAI_API_KEY;
+    try {
+      const providerConfig = await aiProviderService.getUserProvider(userId);
+      if (providerConfig?.provider === "openai" && providerConfig.apiKey) {
+        imageApiKey = providerConfig.apiKey;
+      }
+    } catch { /* fall back to server key */ }
+
+    if (!imageApiKey) {
+      throw new WordPressServiceError("OpenAI API key required for image generation. Configure it in Settings → AI Provider.", 400);
     }
 
     if (!imagePrompts || imagePrompts.length === 0) {
@@ -1381,7 +1394,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
           response = await fetch("https://api.openai.com/v1/images/edits", {
             method: "POST",
             headers: {
-              Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+              Authorization: `Bearer ${imageApiKey}`,
             },
             body: formData,
             signal: controller.signal,
@@ -1391,7 +1404,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
           response = await fetch("https://api.openai.com/v1/images/generations", {
             method: "POST",
             headers: {
-              Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+              Authorization: `Bearer ${imageApiKey}`,
               "Content-Type": "application/json",
             },
             body: JSON.stringify({

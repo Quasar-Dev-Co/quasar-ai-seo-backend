@@ -14,7 +14,7 @@ interface GeneratedContent {
 }
 export declare const wordpressService: {
     /**
-     * Generate SEO-optimized content from a prompt using OpenAI.
+     * Generate SEO-optimized content from a prompt using the user's configured AI provider.
      */
     generateContent(userId: string, params: {
         prompt: string;
@@ -323,6 +323,8 @@ export declare const wordpressService: {
     }[]>;
     /**
      * Generate images from prompts using OpenAI gpt-image-2 and upload to S3.
+     * Image generation is OpenAI-only (OpenRouter has no image API).
+     * Uses the user's OpenAI key if configured, otherwise server key.
      */
     generateImages(userId: string, imagePrompts: Array<{
         placement: string;
