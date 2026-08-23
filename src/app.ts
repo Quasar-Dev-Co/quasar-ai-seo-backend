@@ -9,7 +9,6 @@ import { ZodError } from "zod";
 
 import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
-import { auditRouter } from "./modules/audits/audit.routes.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { agentRouter } from "./modules/agent/agent.routes.js";
 import { googleRouter } from "./modules/google/google.routes.js";
@@ -73,7 +72,6 @@ export function createApp() {
       docs: {
         health: "/health",
         auth: "/api/auth",
-        audits: "/api/audits",
         agent: "/api/agent",
         ai_provider: "/api/ai-provider",
       },
@@ -82,7 +80,6 @@ export function createApp() {
 
   app.use("/health", healthRouter);
   app.use("/api/auth", authRouter);
-  app.use("/api/audits", auditRouter);
   app.use("/api/agent", agentRouter);
   app.use("/api/google", googleRouter);
   app.use("/api/security", securityRouter);

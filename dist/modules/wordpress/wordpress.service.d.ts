@@ -72,15 +72,15 @@ export declare const wordpressService: {
      */
     getSite(userId: string, siteId: string): Promise<{
         posts: {
-            content: string;
-            title: string;
             id: string;
             createdAt: Date;
             updatedAt: Date;
+            title: string;
             status: import("@prisma/client").$Enums.WordPressPostStatus;
             tags: string[];
             siteId: string;
             wpPostId: number | null;
+            content: string;
             excerpt: string;
             categories: string[];
             featuredImage: string | null;
@@ -123,15 +123,15 @@ export declare const wordpressService: {
      * Get posts for a WordPress site (from our database).
      */
     getPosts(userId: string, siteId: string): Promise<{
-        content: string;
-        title: string;
         id: string;
         createdAt: Date;
         updatedAt: Date;
+        title: string;
         status: import("@prisma/client").$Enums.WordPressPostStatus;
         tags: string[];
         siteId: string;
         wpPostId: number | null;
+        content: string;
         excerpt: string;
         categories: string[];
         featuredImage: string | null;
@@ -187,12 +187,12 @@ export declare const wordpressService: {
         success: boolean;
     }>;
     syncSiteData(userId: string, siteId: string): Promise<{
-        language: string;
         id: string;
         tags: import("@prisma/client/runtime/library").JsonValue;
         siteUrl: string;
         siteName: string;
         siteId: string;
+        language: string;
         categories: import("@prisma/client/runtime/library").JsonValue;
         siteDesc: string;
         wpVersion: string;
@@ -205,12 +205,12 @@ export declare const wordpressService: {
         syncedAt: Date;
     }>;
     getSiteData(userId: string, siteId: string): Promise<{
-        language: string;
         id: string;
         tags: import("@prisma/client/runtime/library").JsonValue;
         siteUrl: string;
         siteName: string;
         siteId: string;
+        language: string;
         categories: import("@prisma/client/runtime/library").JsonValue;
         siteDesc: string;
         wpVersion: string;
@@ -232,8 +232,8 @@ export declare const wordpressService: {
         images?: string[];
         brandingId?: string;
     }): Promise<{
-        result: import("@prisma/client/runtime/library").JsonValue | null;
         model: string;
+        result: import("@prisma/client/runtime/library").JsonValue | null;
         id: string;
         createdAt: Date;
         updatedAt: Date;
@@ -263,8 +263,8 @@ export declare const wordpressService: {
             mainFile: string;
         } | null;
     } & {
-        result: import("@prisma/client/runtime/library").JsonValue | null;
         model: string;
+        result: import("@prisma/client/runtime/library").JsonValue | null;
         id: string;
         createdAt: Date;
         updatedAt: Date;
@@ -300,8 +300,8 @@ export declare const wordpressService: {
             mainFile: string;
         } | null;
     } & {
-        result: import("@prisma/client/runtime/library").JsonValue | null;
         model: string;
+        result: import("@prisma/client/runtime/library").JsonValue | null;
         id: string;
         createdAt: Date;
         updatedAt: Date;

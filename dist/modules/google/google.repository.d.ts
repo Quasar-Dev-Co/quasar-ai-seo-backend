@@ -29,11 +29,11 @@ export declare const googleRepository: {
         locale: string;
         timeZone: string;
     }): Promise<{
-        title: string;
         id: string;
         createdAt: Date;
         updatedAt: Date;
         userId: string;
+        title: string;
         spreadsheetId: string;
         spreadsheetUrl: string;
         sheetTabName: string;
@@ -41,11 +41,11 @@ export declare const googleRepository: {
         timeZone: string;
     }>;
     getSheetRecords(userId: string): Promise<{
-        title: string;
         id: string;
         createdAt: Date;
         updatedAt: Date;
         userId: string;
+        title: string;
         spreadsheetId: string;
         spreadsheetUrl: string;
         sheetTabName: string;
