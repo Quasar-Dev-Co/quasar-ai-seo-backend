@@ -7,3 +7,6 @@ export declare function createAgentJobController(request: Request, response: Res
 export declare function listAgentJobsController(request: Request, response: Response): Promise<void>;
 export declare function getAgentJobController(request: Request, response: Response): Promise<void>;
 export declare function downloadFileController(request: Request, response: Response): Promise<void>;
+export declare function deleteAgentJobController(request: Request, response: Response): Promise<void>;
+export declare function retryAgentJobController(request: Request, response: Response): Promise<void>;
+export declare function deleteAllAgentJobsController(request: Request, response: Response): Promise<void>;

@@ -122,3 +122,50 @@ export async function downloadFileController(request: Request, response: Respons
   response.setHeader("Content-Disposition", `attachment; filename="${file.fileName}"`);
   fs.createReadStream(file.filePath).pipe(response);
 }
+
+export async function deleteAgentJobController(request: Request, response: Response) {
+  const userId = request.user?.sub;
+  if (!userId) {
+    response.status(401).json({ message: "Authentication required." });
+    return;
+  }
+
+  const jobId = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
+  const job = await agentService.deleteAgentJob(userId, jobId);
+
+  if (!job) {
+    response.status(404).json({ message: "Agent job not found." });
+    return;
+  }
+
+  response.json({ success: true });
+}
+
+export async function retryAgentJobController(request: Request, response: Response) {
+  const userId = request.user?.sub;
+  if (!userId) {
+    response.status(401).json({ message: "Authentication required." });
+    return;
+  }
+
+  const jobId = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
+  const newJob = await agentService.retryAgentJob(userId, jobId);
+
+  if (!newJob) {
+    response.status(404).json({ message: "Agent job not found." });
+    return;
+  }
+
+  response.status(202).json({ job: newJob });
+}
+
+export async function deleteAllAgentJobsController(request: Request, response: Response) {
+  const userId = request.user?.sub;
+  if (!userId) {
+    response.status(401).json({ message: "Authentication required." });
+    return;
+  }
+
+  const count = await agentService.deleteAllAgentJobs(userId);
+  response.json({ success: true, count });
+}

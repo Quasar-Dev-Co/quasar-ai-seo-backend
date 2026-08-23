@@ -875,6 +875,60 @@ ${skillContent ? `\n\n## Skill Context:\n${skillContent}` : ""}`;
     });
   },
 
+  async deleteAgentJob(userId: string, jobId: string) {
+    const job = await prisma.agentJob.findFirst({
+      where: { id: jobId, userId },
+      include: { outputFiles: true },
+    });
+    if (!job) return null;
+
+    // Delete generated files from disk
+    for (const file of job.outputFiles) {
+      try {
+        if (fs.existsSync(file.filePath)) {
+          fs.unlinkSync(file.filePath);
+        }
+      } catch {}
+    }
+
+    // Delete job (outputFiles cascade delete in DB)
+    await prisma.agentJob.delete({ where: { id: jobId } });
+    return job;
+  },
+
+  async retryAgentJob(userId: string, jobId: string) {
+    const job = await prisma.agentJob.findFirst({
+      where: { id: jobId, userId },
+    });
+    if (!job) return null;
+
+    // Create a new job with the same prompt + skill
+    const newJob = await this.createAgentJob(userId, job.prompt, job.skillId || undefined);
+    return newJob;
+  },
+
+  async deleteAllAgentJobs(userId: string) {
+    const jobs = await prisma.agentJob.findMany({
+      where: { userId },
+      include: { outputFiles: true },
+    });
+
+    // Delete all generated files from disk
+    for (const job of jobs) {
+      for (const file of job.outputFiles) {
+        try {
+          if (fs.existsSync(file.filePath)) {
+            fs.unlinkSync(file.filePath);
+          }
+        } catch {}
+      }
+    }
+
+    // Delete all jobs (outputFiles cascade delete)
+    const result = await prisma.agentJob.deleteMany({ where: { userId } });
+    return result.count;
+  },
+
   async getGeneratedFile(userId: string, fileId: string) {
     const file = await prisma.generatedFile.findUnique({
       where: { id: fileId },

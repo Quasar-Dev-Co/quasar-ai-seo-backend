@@ -176,6 +176,44 @@ export declare const agentService: {
         startedAt: Date | null;
         completedAt: Date | null;
     }) | null>;
+    deleteAgentJob(userId: string, jobId: string): Promise<({
+        outputFiles: {
+            id: string;
+            createdAt: Date;
+            fileName: string;
+            filePath: string;
+            fileSize: number;
+            agentJobId: string;
+            fileType: import("@prisma/client").$Enums.GeneratedFileType;
+            mimeType: string;
+        }[];
+    } & {
+        result: string | null;
+        id: string;
+        createdAt: Date;
+        updatedAt: Date;
+        userId: string;
+        status: import("@prisma/client").$Enums.AgentJobStatus;
+        skillId: string | null;
+        prompt: string;
+        errorMessage: string | null;
+        startedAt: Date | null;
+        completedAt: Date | null;
+    }) | null>;
+    retryAgentJob(userId: string, jobId: string): Promise<{
+        result: string | null;
+        id: string;
+        createdAt: Date;
+        updatedAt: Date;
+        userId: string;
+        status: import("@prisma/client").$Enums.AgentJobStatus;
+        skillId: string | null;
+        prompt: string;
+        errorMessage: string | null;
+        startedAt: Date | null;
+        completedAt: Date | null;
+    } | null>;
+    deleteAllAgentJobs(userId: string): Promise<number>;
     getGeneratedFile(userId: string, fileId: string): Promise<({
         agentJob: {
             result: string | null;
