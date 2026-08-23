@@ -118,12 +118,14 @@ async function executeWebSearch(args: Record<string, unknown>): Promise<string> 
   if (!query) return "Error: query is required";
 
   try {
-    // Use DuckDuckGo HTML endpoint (free, no API key needed)
-    const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-    const resp = await fetch(url, {
+    // Use DuckDuckGo Lite (POST) — works from servers, no API key needed
+    const resp = await fetch("https://lite.duckduckgo.com/lite/", {
+      method: "POST",
       headers: {
         "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Content-Type": "application/x-www-form-urlencoded",
       },
+      body: new URLSearchParams({ q: query, kl: "us-en" }),
       signal: AbortSignal.timeout(15000),
     });
 
@@ -131,31 +133,25 @@ async function executeWebSearch(args: Record<string, unknown>): Promise<string> 
 
     const html = await resp.text();
 
-    // Parse DuckDuckGo HTML results
-    const results: Array<{ title: string; url: string; snippet: string }> = [];
-    const resultRegex = /<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)<\/a>[\s\S]*?<a[^>]*class="result__snippet"[^>]*>(.*?)<\/a>/g;
+    // Parse DDG Lite results — links with rel="nofollow"
+    const linkRegex = /<a[^>]*rel="nofollow"[^>]*href="(https?:\/\/[^"]+)"[^>]*>(.*?)<\/a>/g;
+    const results: Array<{ title: string; url: string }> = [];
     let match: RegExpExecArray | null;
     let count = 0;
-    while ((match = resultRegex.exec(html)) !== null && count < numResults) {
-      const rawUrl = match[1];
-      const title = match[2].replace(/<[^>]*>/g, "").trim();
-      const snippet = match[3].replace(/<[^>]*>/g, "").trim();
-      // DuckDuckGo redirects — extract actual URL
-      const uduMatch = rawUrl.match(/uddg=([^&]+)/);
-      const actualUrl = uduMatch ? decodeURIComponent(uduMatch[1]) : rawUrl;
-      results.push({ title, url: actualUrl, snippet });
-      count++;
+    while ((match = linkRegex.exec(html)) !== null && count < numResults) {
+      const url = match[1];
+      const title = match[2].replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").trim();
+      if (title.length > 5 && !url.includes("duckduckgo.com")) {
+        results.push({ title, url });
+        count++;
+      }
     }
 
     if (results.length === 0) {
-      // Fallback: try to extract any links
-      const linkRegex = /<a[^>]*href="(https?:\/\/[^"]*)"[^>]*>(.*?)<\/a>/g;
-      while ((match = linkRegex.exec(html)) !== null && count < numResults) {
-        const title = match[2].replace(/<[^>]*>/g, "").trim();
-        if (title.length > 5) {
-          results.push({ title, url: match[1], snippet: "" });
-          count++;
-        }
+      const fallbackRegex = /href="(https?:\/\/(?!duckduckgo)[^"]+)"/g;
+      while ((match = fallbackRegex.exec(html)) !== null && count < numResults) {
+        results.push({ title: match[1], url: match[1] });
+        count++;
       }
     }
 
@@ -164,7 +160,7 @@ async function executeWebSearch(args: Record<string, unknown>): Promise<string> 
     }
 
     return results.map((r, i) =>
-      `[${i + 1}] ${r.title}\n    URL: ${r.url}\n    ${r.snippet}`
+      `[${i + 1}] ${r.title}\n    URL: ${r.url}`
     ).join("\n\n");
   } catch (err) {
     return `Search error: ${err instanceof Error ? err.message : "Unknown error"}`;
