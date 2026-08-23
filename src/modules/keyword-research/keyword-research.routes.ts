@@ -1,10 +1,10 @@
 import { Router, Request, Response } from "express";
 import { requireAuth } from "../auth/auth.middleware.js";
-import { keywordResearchService } from "./keyword-research.service.js";
+import { keywordResearchAgentService } from "./keyword-research-agent.service.js";
 
 export const keywordResearchRouter = Router();
 
-// Start a keyword research job
+// Start a keyword research job (real agent loop)
 keywordResearchRouter.post("/", requireAuth, async (request: Request, response: Response) => {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
   const { seed, location, industryType, businessName } = request.body as {
@@ -15,7 +15,7 @@ keywordResearchRouter.post("/", requireAuth, async (request: Request, response: 
     return;
   }
   try {
-    const job = await keywordResearchService.startResearch(request.user.sub, {
+    const job = await keywordResearchAgentService.startResearch(request.user.sub, {
       seed,
       location: location || null,
       industryType: industryType || null,
@@ -28,11 +28,11 @@ keywordResearchRouter.post("/", requireAuth, async (request: Request, response: 
   }
 });
 
-// Get job status + results
+// Get job status + steps + results
 keywordResearchRouter.get("/:jobId", requireAuth, async (request: Request, response: Response) => {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
   try {
-    const job = await keywordResearchService.getJob(String(request.params.jobId), request.user.sub);
+    const job = await keywordResearchAgentService.getJob(String(request.params.jobId), request.user.sub);
     if (!job) { response.status(404).json({ message: "Job not found" }); return; }
     response.json({ job });
   } catch (err) {
@@ -45,7 +45,7 @@ keywordResearchRouter.get("/:jobId", requireAuth, async (request: Request, respo
 keywordResearchRouter.get("/", requireAuth, async (request: Request, response: Response) => {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
   try {
-    const jobs = await keywordResearchService.listJobs(request.user.sub);
+    const jobs = await keywordResearchAgentService.listJobs(request.user.sub);
     response.json({ jobs });
   } catch {
     response.status(500).json({ message: "Failed to list jobs" });
@@ -56,7 +56,7 @@ keywordResearchRouter.get("/", requireAuth, async (request: Request, response: R
 keywordResearchRouter.delete("/:jobId", requireAuth, async (request: Request, response: Response) => {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
   try {
-    await keywordResearchService.deleteJob(String(request.params.jobId), request.user.sub);
+    await keywordResearchAgentService.deleteJob(String(request.params.jobId), request.user.sub);
     response.json({ success: true });
   } catch {
     response.status(500).json({ message: "Failed to delete job" });
