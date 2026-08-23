@@ -38,6 +38,7 @@ model User {
   generationJobs   GenerationJob[]
   brandings        Branding[]
   aiSetting        UserAiSetting?
+  keywordResearchJobs KeywordResearchJob[]
 }
 
 model UserAiSetting {
@@ -493,4 +494,22 @@ model PostSkill {
 
   @@index([userId])
   @@index([userId, slug])
+}
+
+model KeywordResearchJob {
+  id           String   @id @default(uuid())
+  userId       String
+  seed         String
+  location     String?
+  industryType String?
+  businessName String?
+  status       String   @default("running") // running | completed | failed
+  result       Json?
+  errorMessage String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  completedAt  DateTime?
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }

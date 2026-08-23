@@ -16,6 +16,7 @@ import { taskRouter } from "./modules/tasks/task.routes.js";
 import { wordpressRouter } from "./modules/wordpress/wordpress.routes.js";
 import { brandingRouter } from "./modules/branding/branding.routes.js";
 import { aiProviderRouter } from "./modules/ai-provider/ai-provider.routes.js";
+import { keywordResearchRouter } from "./modules/keyword-research/keyword-research.routes.js";
 const require = createRequire(import.meta.url);
 const pinoHttp = require("pino-http");
 const allowedOrigins = [
@@ -62,6 +63,7 @@ export function createApp() {
                 auth: "/api/auth",
                 agent: "/api/agent",
                 ai_provider: "/api/ai-provider",
+                keyword_research: "/api/keyword-research",
             },
         });
     });
@@ -74,6 +76,7 @@ export function createApp() {
     app.use("/api/wordpress", wordpressRouter);
     app.use("/api/branding", brandingRouter);
     app.use("/api/ai-provider", aiProviderRouter);
+    app.use("/api/keyword-research", keywordResearchRouter);
     app.use((error, _request, response, _next) => {
         if (error instanceof ZodError) {
             response.status(400).json({

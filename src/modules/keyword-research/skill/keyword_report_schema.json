@@ -1,0 +1,240 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Universal Keyword Research Report Data",
+  "description": "Standardized data contract between Claude orchestration and the Python report generator. Claude assembles this JSON; the script renders it into XLSX + PPTX + email.",
+  "type": "object",
+  "required": ["meta", "primary_keywords", "service_keywords", "longtail_keywords", "competitors", "content_strategy", "topic_clusters", "quick_wins", "serp_features", "seasonality", "kpi_summary"],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": ["niche", "industry_type", "generated_at", "data_source", "total_keywords", "total_monthly_volume", "avg_cpc", "top_opportunity", "highest_cpc", "competitor_count", "has_location_data"],
+      "properties": {
+        "niche": { "type": "string", "description": "Business niche, e.g. 'dentist', 'CRM software', 'running shoes'" },
+        "location": { "type": ["string", "null"], "description": "Target location, e.g. 'New York, NY'. Null for non-local industries." },
+        "industry_type": { "type": "string", "enum": ["local_service", "saas", "ecommerce", "publisher", "agency"] },
+        "business_name": { "type": ["string", "null"], "description": "Optional business name for branding" },
+        "generated_at": { "type": "string", "format": "date-time" },
+        "data_source": { "type": "string", "enum": ["dataforseo", "websearch+ai", "ai_estimation"] },
+        "total_keywords": { "type": "integer", "minimum": 1 },
+        "total_monthly_volume": { "type": "integer" },
+        "avg_cpc": { "type": "number" },
+        "top_opportunity": {
+          "type": "object",
+          "properties": {
+            "keyword": { "type": "string" },
+            "volume": { "type": "integer" }
+          },
+          "required": ["keyword", "volume"]
+        },
+        "highest_cpc": {
+          "type": "object",
+          "properties": {
+            "keyword": { "type": "string" },
+            "cpc": { "type": "number" }
+          },
+          "required": ["keyword", "cpc"]
+        },
+        "competitor_count": { "type": "integer" },
+        "location_count": { "type": "integer", "default": 0 },
+        "has_location_data": { "type": "boolean" },
+        "market_population": { "type": ["integer", "null"], "description": "Target market population for context" },
+        "market_description": { "type": ["string", "null"], "description": "One-liner about the target market" }
+      }
+    },
+    "primary_keywords": {
+      "type": "array",
+      "description": "15-25 high-intent money keywords",
+      "items": {
+        "type": "object",
+        "required": ["keyword", "volume", "kd", "cpc", "intent", "priority"],
+        "properties": {
+          "keyword": { "type": "string" },
+          "volume": { "type": "integer" },
+          "kd": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "cpc": { "type": "number" },
+          "traffic_potential": { "type": ["integer", "null"] },
+          "intent": { "type": "string" },
+          "priority": { "type": "string", "enum": ["Critical", "High", "Medium", "Low"] },
+          "serp_features": { "type": "array", "items": { "type": "string" } },
+          "recommended_page": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "service_keywords": {
+      "type": "array",
+      "description": "80-200 keywords organized by service/product/feature category",
+      "items": {
+        "type": "object",
+        "required": ["category", "keyword", "volume", "kd", "cpc", "intent", "priority"],
+        "properties": {
+          "category": { "type": "string", "description": "Service, product, feature, or topic category" },
+          "keyword": { "type": "string" },
+          "volume": { "type": "integer" },
+          "kd": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "cpc": { "type": "number" },
+          "intent": { "type": "string" },
+          "priority": { "type": "string", "enum": ["Critical", "High", "Medium", "Low"] },
+          "page_url_suggestion": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "location_keywords": {
+      "type": "array",
+      "description": "80-120 location/neighborhood keywords (local industries only, empty array for non-local)",
+      "items": {
+        "type": "object",
+        "required": ["location", "keyword", "volume", "kd", "cpc", "intent", "priority"],
+        "properties": {
+          "location": { "type": "string", "description": "Neighborhood, city, or area name" },
+          "keyword": { "type": "string" },
+          "volume": { "type": "integer" },
+          "kd": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "cpc": { "type": "number" },
+          "intent": { "type": "string" },
+          "priority": { "type": "string", "enum": ["Critical", "High", "Medium", "Low"] },
+          "landing_page_url": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "longtail_keywords": {
+      "type": "array",
+      "description": "40-80 long-tail and question keywords",
+      "items": {
+        "type": "object",
+        "required": ["keyword", "volume", "kd", "cpc", "intent", "priority"],
+        "properties": {
+          "keyword": { "type": "string" },
+          "volume": { "type": "integer" },
+          "kd": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "cpc": { "type": "number" },
+          "intent": { "type": "string" },
+          "priority": { "type": "string", "enum": ["Critical", "High", "Medium", "Low"] },
+          "content_type": { "type": "string", "description": "Blog, FAQ, Guide, Landing Page, etc." },
+          "title_suggestion": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "competitors": {
+      "type": "array",
+      "description": "5+ competitor profiles",
+      "items": {
+        "type": "object",
+        "required": ["name", "strengths", "weaknesses", "opportunity"],
+        "properties": {
+          "name": { "type": "string" },
+          "domain": { "type": ["string", "null"] },
+          "reviews": { "type": ["integer", "null"], "description": "GMB reviews (local) or G2/Capterra reviews (SaaS)" },
+          "rating": { "type": ["number", "null"] },
+          "domain_rating": { "type": ["integer", "null"], "description": "Domain authority/rating (0-100)" },
+          "estimated_traffic": { "type": ["integer", "null"] },
+          "strengths": { "type": "string" },
+          "weaknesses": { "type": "string" },
+          "opportunity": { "type": "string" },
+          "top_keywords": { "type": "array", "items": { "type": "string" }, "description": "Top 5 keywords they rank for" }
+        }
+      }
+    },
+    "content_strategy": {
+      "type": "array",
+      "description": "20-30 content pieces in a phased roadmap",
+      "items": {
+        "type": "object",
+        "required": ["priority_phase", "content_type", "target_keywords", "est_volume", "page_url"],
+        "properties": {
+          "priority_phase": { "type": "string", "description": "e.g. 'P0 - Week 1-2', 'P1 - Month 2'" },
+          "content_type": { "type": "string", "description": "Homepage, Service Page, Blog Post, Landing Page, etc." },
+          "target_keywords": { "type": "string" },
+          "est_volume": { "type": "string" },
+          "page_url": { "type": "string" },
+          "status": { "type": "string", "default": "To Do" }
+        }
+      }
+    },
+    "topic_clusters": {
+      "type": "array",
+      "description": "8-15 topic clusters with pillar and supporting keywords",
+      "items": {
+        "type": "object",
+        "required": ["cluster_name", "pillar_keyword", "supporting_keywords", "total_volume", "avg_kd", "page_type"],
+        "properties": {
+          "cluster_name": { "type": "string" },
+          "pillar_keyword": { "type": "string" },
+          "pillar_volume": { "type": "integer" },
+          "supporting_keywords": { "type": "array", "items": { "type": "string" } },
+          "total_volume": { "type": "integer" },
+          "avg_kd": { "type": "integer" },
+          "page_type": { "type": "string" },
+          "content_gap": { "type": ["string", "null"], "description": "Gap vs competitors, if any" }
+        }
+      }
+    },
+    "quick_wins": {
+      "type": "array",
+      "description": "15-30 quick win keywords (low KD, decent volume)",
+      "items": {
+        "type": "object",
+        "required": ["keyword", "volume", "kd", "action", "expected_impact"],
+        "properties": {
+          "keyword": { "type": "string" },
+          "volume": { "type": "integer" },
+          "kd": { "type": "integer" },
+          "cpc": { "type": "number" },
+          "current_position_est": { "type": ["string", "null"], "description": "Estimated current position range, e.g. '5-20'" },
+          "action": { "type": "string", "description": "What to do: optimize existing page, create new content, etc." },
+          "expected_impact": { "type": "string", "enum": ["Very High", "High", "Medium", "Low"] },
+          "target_page": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "serp_features": {
+      "type": "array",
+      "description": "8+ SERP feature opportunity types",
+      "items": {
+        "type": "object",
+        "required": ["feature", "keyword_count", "example_keywords", "how_to_win", "opportunity_level"],
+        "properties": {
+          "feature": { "type": "string", "description": "Featured Snippet, PAA, Local Pack, AI Overview, etc." },
+          "keyword_count": { "type": "integer" },
+          "example_keywords": { "type": "array", "items": { "type": "string" } },
+          "how_to_win": { "type": "string" },
+          "opportunity_level": { "type": "string", "enum": ["Very High", "High", "Medium", "Low"] }
+        }
+      }
+    },
+    "seasonality": {
+      "type": "array",
+      "description": "10-20 keywords with seasonal patterns",
+      "items": {
+        "type": "object",
+        "required": ["keyword", "peak_months", "low_months", "trend_direction"],
+        "properties": {
+          "keyword": { "type": "string" },
+          "volume": { "type": "integer" },
+          "peak_months": { "type": "array", "items": { "type": "string" } },
+          "low_months": { "type": "array", "items": { "type": "string" } },
+          "trend_direction": { "type": "string", "enum": ["growing", "stable", "declining", "seasonal"] },
+          "yoy_change": { "type": ["string", "null"], "description": "e.g. '+15%', '-8%', 'flat'" }
+        }
+      }
+    },
+    "kpi_summary": {
+      "type": "object",
+      "description": "Roll-up KPIs for executive summary",
+      "required": ["total_addressable_volume", "categories_count", "quick_win_count", "content_pieces_planned"],
+      "properties": {
+        "total_addressable_volume": { "type": "integer" },
+        "estimated_traffic_12mo": { "type": "string", "description": "Estimated organic traffic in 12 months" },
+        "estimated_leads_12mo": { "type": "string", "description": "Estimated leads/conversions in 12 months" },
+        "categories_count": { "type": "integer" },
+        "quick_win_count": { "type": "integer" },
+        "content_pieces_planned": { "type": "integer" },
+        "estimated_investment": { "type": ["string", "null"], "description": "If all keywords were PPC, total monthly spend" },
+        "key_findings": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "5-8 key findings for the executive summary"
+        }
+      }
+    }
+  }
+}
