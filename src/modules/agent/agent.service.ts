@@ -271,16 +271,18 @@ export const agentService = {
 3. The create_document tool accepts an "html" parameter with your HTML content and a "filename" parameter. It will generate a real PDF file on the server that the user can download.
 4. Do NOT write raw HTML, DOCTYPE, or function_call JSON in your response content. Always use the create_document tool instead.
 5. Execute tasks fully — don't just describe what you would do. Call the tools directly.
+6. **ONE PDF PER JOB — STRICTLY ENFORCED.** Call create_document EXACTLY ONCE per job. Put ALL your analysis — every section, every finding, every table — into that single PDF. Never create a second PDF to "improve" or "fix" the first one. If you need to fix something, it is already too late — the first PDF is final.
+7. **DO NOT use the deliver_file tool.** The create_document tool already saves the PDF and makes it available for download. deliver_file is disabled. Using it will return an error.
+8. **Use filename="seo_audit_report"** for the single PDF. Do not invent other filenames like "final_report", "audit_v2", "beautiful_report", etc.
 
 ## Available tools:
-- create_document: Create a PDF or DOCX. Parameters: html (HTML content with styling), filename (name without extension), format ("pdf" or "docx"). USE THIS for all reports.
+- create_document: Create a PDF or DOCX. Parameters: html (HTML content with styling), filename (name without extension), format ("pdf" or "docx"). USE THIS for all reports. Call EXACTLY ONCE per job.
 - create_spreadsheet: Create XLSX/CSV. Parameters: data (2D array), filename, format.
 - http_request: Fetch a URL. Parameters: url, method, headers, body.
 - run_command: Execute shell command. Parameters: command, timeout.
 - read_file: Read file contents. Parameters: path.
 - write_file: Write file. Parameters: path, content.
 - list_directory: List directory. Parameters: path.
-- deliver_file: Deliver existing file. Parameters: path, display_name.
 
 ${skillContent ? `## ═══════════════════════════════════════════════════════════════
 ## YOUR SKILL — THIS IS YOUR COMPLETE WORKFLOW & ANALYSIS GUIDE
@@ -485,7 +487,7 @@ ${SEO_AUDIT_PDF_DESIGN_SYSTEM}`;
 
   parseTextToolCalls(content: string): Array<{ name: string; args: Record<string, unknown> }> {
     const results: Array<{ name: string; args: Record<string, unknown> }> = [];
-    const toolNames = ["run_command", "read_file", "write_file", "list_directory", "create_document", "create_spreadsheet", "deliver_file", "http_request"];
+    const toolNames = ["run_command", "read_file", "write_file", "list_directory", "create_document", "create_spreadsheet", "http_request"];
 
     // Strategy 1: Try to parse the entire content as JSON (model outputs pure JSON)
     try {
@@ -683,21 +685,6 @@ ${SEO_AUDIT_PDF_DESIGN_SYSTEM}`;
       {
         type: "function",
         function: {
-          name: "deliver_file",
-          description: "Deliver an existing file to the user for download.",
-          parameters: {
-            type: "object",
-            properties: {
-              path: { type: "string", description: "Absolute path to the file" },
-              display_name: { type: "string", description: "Friendly name to show" },
-            },
-            required: ["path"],
-          },
-        },
-      },
-      {
-        type: "function",
-        function: {
           name: "http_request",
           description: "Make an HTTP request to an external API or website.",
           parameters: {
@@ -774,6 +761,14 @@ ${SEO_AUDIT_PDF_DESIGN_SYSTEM}`;
   },
 
   async handleCreateDocument(args: Record<string, unknown>, jobId: string): Promise<string> {
+    // GUARD: Only ONE document per job — prevent PDF spam
+    const existing = await prisma.generatedFile.findFirst({
+      where: { agentJobId: jobId, fileType: "pdf" },
+    });
+    if (existing) {
+      return `ERROR: A PDF has already been generated for this job (${existing.fileName}). Only ONE PDF per job is allowed. The existing PDF is already available for download. Do NOT call create_document again. Instead, finish your response and let the user download the existing PDF.`;
+    }
+
     const format = (args.format as string) || "pdf";
     const filename = ((args.filename as string) || "report").replace(/\.[^.]+$/, "");
     const ext = format === "docx" ? "docx" : "pdf";
@@ -849,27 +844,9 @@ ${SEO_AUDIT_PDF_DESIGN_SYSTEM}`;
   },
 
   async handleDeliverFile(args: Record<string, unknown>, jobId: string): Promise<string> {
-    const filePath = args.path as string;
-    if (!fs.existsSync(filePath)) return `File not found: ${filePath}`;
-
-    const stat = fs.statSync(filePath);
-    if (stat.size > 100 * 1024 * 1024) return `File too large (${(stat.size / 1024 / 1024).toFixed(1)} MB). Max 100 MB.`;
-
-    const ext = path.extname(filePath);
-    const displayName = (args.display_name as string) || path.basename(filePath);
-
-    await prisma.generatedFile.create({
-      data: {
-        agentJobId: jobId,
-        fileName: displayName,
-        filePath,
-        fileType: getFileType(ext),
-        mimeType: getMimeType(ext),
-        fileSize: stat.size,
-      },
-    });
-
-    return `File delivered: ${displayName} (${(stat.size / 1024).toFixed(1)} KB). Available for download.`;
+    // DISABLED: create_document already saves and delivers the PDF.
+    // deliver_file was causing ghost PDFs with fake paths.
+    return `ERROR: deliver_file is disabled. The create_document tool already saves the PDF and makes it available for download. Do NOT use deliver_file. If you have already called create_document, the PDF is ready for the user to download — finish your response.`;
   },
 
   async handleHttpRequest(args: Record<string, unknown>): Promise<string> {
