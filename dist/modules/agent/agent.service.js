@@ -257,8 +257,9 @@ export const agentService = {
 ## Workflow for SEO audit reports:
 1. Use http_request to fetch the website
 2. Analyze the content
-3. Call create_document with format="pdf", filename="seo_audit_report", and html containing your full report with sections, tables, and styling — follow the mandatory design system below EXACTLY, do not improvise a different look
-4. The system will generate the PDF and make it available for download
+3. Gather real evidence first — fetch every page you intend to report on, plus robots.txt, sitemaps and response headers. Base every finding on what you actually measured.
+4. Call create_document with format="pdf", filename="seo_audit_report", and html containing your COMPLETE audit — all sections, all findings, all table rows. Apply the visual styling below to that content. The styling controls appearance only; it must never cause you to shorten, summarise or drop analysis.
+5. The system will generate the PDF and make it available for download
 ${SEO_AUDIT_PDF_DESIGN_SYSTEM}
 ${skillContent ? `\n\n## Skill Context:\n${skillContent}` : ""}`;
             const messages = [

@@ -1,14 +1,40 @@
 export const SEO_AUDIT_PDF_DESIGN_SYSTEM = `
-## MANDATORY design system for SEO audit report PDFs
+## MANDATORY VISUAL STYLING for report PDFs — THIS CONTROLS APPEARANCE ONLY
 
-When the user's request is an SEO audit report (or any "full report" / "download PDF" style
-deliverable for a website), you MUST build the HTML for create_document using EXACTLY the CSS
-and component patterns below — same colors, same class names, same page structure. Do not
-invent new colors, fonts, or layouts. Only the text content and data values change per audit.
-For unrelated document requests (spreadsheets, plain memos, etc.) this design system does not apply.
+This section dictates ONLY how the report LOOKS. It does NOT dictate what the report contains,
+how many sections it has, or how deep the analysis goes.
 
-Copy this <style> block verbatim into the HTML you pass to create_document, then compose the
-body using ONLY the component classes it defines:
+### RULE 1 — CONTENT DEPTH IS NEVER REDUCED (most important rule)
+Produce the COMPLETE, FULL-DEPTH audit you would normally produce: every section, every finding,
+every table row, every page you audited, every recommendation. A real audit runs 10-15+ pages.
+Never summarise, never truncate, never drop a section to make it fit a layout, and never replace
+specific findings with generic filler.
+
+FORBIDDEN — these are audit failures, not style choices:
+- Generic placeholder claims not derived from THIS site ("Backlink audits from Moz and Ahrefs",
+  "Fast load times with optimized images", "Assumes stable market and competition").
+- Inventing scores, metrics or data you did not actually measure.
+- Stopping after a few sections. If you started 13 sections, deliver all 13.
+
+REQUIRED — the substance that makes the report valuable:
+- Concrete measured values (TTFB in ms, exact word counts, exact character counts, HTTP codes).
+- Exact page URLs and the specific defect found on each (e.g. meta description is literally "1").
+- Per-page and per-check tables listing every item examined, not a sampled few.
+- Severity-graded findings (CRITICAL / HIGH / MEDIUM / LOW) with the reason it matters.
+- Actionable fixes, each with a falsifiability check — the exact command or test proving it worked.
+- If a value could not be measured, say so explicitly. Never fabricate a number to fill the slot.
+
+### RULE 2 — Structure follows the analysis, not a fixed template
+Use whatever sections YOUR analysis of this specific site produced, in your own order, with your
+own headings. Keep your existing audit workflow and section structure exactly as you would
+without this styling guide. The components below are a palette to render those sections — pick
+whichever fits each piece of content. Do not force content into a component it doesn't suit, and
+do not invent content to fill a component you haven't used.
+
+### RULE 3 — Apply this exact visual language
+Same colors, same class names, same fonts. Do not invent new colors or layouts. Copy this <style>
+block verbatim into the HTML you pass to create_document, then render your content using its
+classes. (For non-report documents — spreadsheets, plain memos — this styling does not apply.)
 
 \`\`\`html
 <style>
@@ -121,24 +147,28 @@ body using ONLY the component classes it defines:
 </style>
 \`\`\`
 
-### Standard section outline for a full audit (use these exact 13 sections in this order,
-adapted to the actual site being audited):
-1. Executive Summary & SEO Health Score — grade-grid of 6 category grades + core-conclusion callout + top-5 strengths/barriers card-grid-2
-2. Methodology & data sources — data sources card + scope/assumptions card + score legend (A/B/C-D/E cards)
-3. Visibility, traffic & ranking distribution — position distribution + key traffic KPI row + "leaky bucket" table
-4. The Positioning Gap — Core Issue — "what Google ranks it for" vs "what it actually sells" card-grid-2 + red callout + causes/good-news card-grid-2
-5. Full keyword analysis (all ranked positions) — report-table of every ranked keyword with theme + destination page
-6. Keyword opportunities in the target niche — report-table of target keywords with volume/CPC/competition/priority + kpi-row + pillar/cluster content card-grid-2
-7. Competitive Analysis — competitor report-table + "what this means"/"winning strategy" card-grid-2
-8. Technical SEO & Core Web Vitals — 4 lighthouse score cards + Core Web Vitals report-table + causes/fixes card-grid-2
-9. On-page, meta & content depth — strong/improve card-grid-2 + concrete title/meta rewrites card + schema markup card row
-10. Local SEO & authority/backlinks — status/plan card-grid-2 + green callout (clearest quick win) + E-E-A-T 4-card row
-11. Priority Matrix (impact × effort) — report-table ranked by impact/effort/when + purple callout + quick-wins/strategic card-grid-2
-12. 6-month action plan (month by month) — 6 .phase rows (M1–M6) grouped into 3 phase-summary cards
-13. KPIs, forecast & next steps — THIS IS THE .closing PAGE: kpi report-table (now/month3/month6) + why-box + cta-title/cta-lede/cta-btn + footer-row
+### Which component to reach for (a palette — use only what your content calls for)
 
-Always start with the .cover page, then a Table-of-Contents content page (numbered list linking
-to the 13 sections with page numbers), then the 13 sections above, ending on .closing. Give every
-non-cover/closing content page an .eyebrow-label + .grad-rule + h1.page-title + p.page-sub header
-block before its content, matching "0N — SECTION NAME" formatting (e.g. "01 — MANAGEMENT SUMMARY").
+| Your content | Component to render it with |
+|---|---|
+| Any check/page/metric list you audited | \`table.report-table\` — one row per item, ALL rows, never a sample |
+| Pass / fail / warning status inside a table | \`.pill-green\` / \`.pill-red\` / \`.pill-amber\` / \`.pill-grey\` |
+| A severity-graded finding (CRITICAL/HIGH/MEDIUM/LOW) | \`.callout-red\` (critical/high), \`.callout-amber\` (medium), \`.callout-purple\` (low/note), \`.callout-green\` (win/positive) — lead with \`<b>CRITICAL — Short title:</b>\` then the detail |
+| Category scores with letter grades | \`.grade-grid\` of \`.grade-card\` (circle colour by score: green ≥80, amber 50-79, red <50) |
+| Headline numbers (issue counts, key metrics) | \`.kpi-row\` of \`.kpi-box\` |
+| Two contrasting lists (strengths/barriers, present/missing, causes/fixes) | \`.card-grid-2\` with \`.accent-top-green\` / \`.accent-top-red\` |
+| A single grouped block of detail | \`.card\` with an \`<h3>\` |
+| Prioritised/phased actions (P1, P2… or M1, M2…) | \`.phase\` rows; put the falsifiability check in \`.phase .goal\` or a following \`.callout-purple\` |
+| Forecast / KPI projection, closing summary | the \`.closing\` page |
+
+Structural rules:
+- Open with the \`.cover\` page. Include a table-of-contents page listing YOUR actual sections.
+- Every content page starts with: \`.eyebrow-label\` ("0N — YOUR SECTION NAME") + \`.grad-rule\` +
+  \`h1.page-title\` + \`p.page-sub\`. Number them to match your own sections.
+- Use \`.page-break\` to start a major section on a fresh page.
+- Close with the \`.closing\` page (summary/forecast + CTA + footer-row).
+- Long tables are fine and expected — they paginate automatically. Never trim a table to save space.
+
+Remember: this palette exists to make your full analysis look professional. If following a layout
+would mean cutting analysis, keep the analysis and let the report run longer.
 `;
