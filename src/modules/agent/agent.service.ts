@@ -240,6 +240,8 @@ export const agentService = {
       data: { status: "running", startedAt: new Date() },
     });
 
+    logger.info({ jobId, model, skillId }, `Agent job STARTED`);
+
     try {
       let skillContent = "";
       if (skillId) {
@@ -258,6 +260,7 @@ export const agentService = {
           if (allFiles.length > 1) {
             skillContent += `\n\n## Files in this skill (use read_file tool to access):\n${allFiles.map((f) => `- ${f}`).join("\n")}`;
           }
+          logger.info({ jobId, skillName: skill.name, fileCount: allFiles.length }, `Skill loaded`);
         }
       }
 
@@ -299,7 +302,11 @@ ${skillContent ? `\n\n## Skill Context:\n${skillContent}` : ""}`;
       const maxIterations = env.AI_MAX_ITERATIONS;
 
       for (let iteration = 0; iteration < maxIterations; iteration++) {
+        logger.info({ jobId, iteration, totalMessages: messages.length }, `Iteration ${iteration + 1}/${maxIterations} — calling AI...`);
+        const t0 = Date.now();
         const aiResponse = await this.callAIProvider(messages, tools, model, userId);
+        const elapsed = Date.now() - t0;
+        logger.info({ jobId, iteration, elapsedMs: elapsed, model: model || "default" }, `AI responded in ${(elapsed / 1000).toFixed(1)}s`);
 
         const assistantMsg = aiResponse.choices?.[0]?.message;
         if (!assistantMsg) {
@@ -331,8 +338,12 @@ ${skillContent ? `\n\n## Skill Context:\n${skillContent}` : ""}`;
             let args: Record<string, unknown>;
             try { args = JSON.parse(tc.function.arguments); } catch { args = {}; }
 
+            logger.info({ jobId, iteration, tool: tc.function.name, argsPreview: JSON.stringify(args).slice(0, 200) }, `Tool call: ${tc.function.name}`);
+            const toolT0 = Date.now();
             const result = await this.executeTool(tc.function.name, args, jobId, userId);
+            const toolElapsed = Date.now() - toolT0;
             const resultStr = typeof result === "string" ? result : JSON.stringify(result) ?? "(empty result)";
+            logger.info({ jobId, tool: tc.function.name, elapsedMs: toolElapsed, resultLen: resultStr.length }, `Tool done: ${tc.function.name} in ${(toolElapsed / 1000).toFixed(1)}s`);
 
             messages.push({
               role: "tool",
@@ -360,8 +371,10 @@ ${skillContent ? `\n\n## Skill Context:\n${skillContent}` : ""}`;
           completedAt: new Date(),
         },
       });
+      logger.info({ jobId }, `Agent job COMPLETED`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
+      logger.error({ jobId, error: message }, `Agent job FAILED`);
       await prisma.agentJob.update({
         where: { id: jobId },
         data: {
@@ -405,6 +418,8 @@ ${skillContent ? `\n\n## Skill Context:\n${skillContent}` : ""}`;
       tools: tools && tools.length > 0 ? tools : undefined,
       stream: false,
     });
+
+    logger.info({ url, model: model || defaultModel, messageCount: messages.length, toolsCount: tools?.length || 0 }, `Calling AI provider...`);
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
