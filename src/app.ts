@@ -19,6 +19,7 @@ import { wordpressRouter } from "./modules/wordpress/wordpress.routes.js";
 import { brandingRouter } from "./modules/branding/branding.routes.js";
 import { aiProviderRouter } from "./modules/ai-provider/ai-provider.routes.js";
 import { keywordResearchRouter } from "./modules/keyword-research/keyword-research.routes.js";
+import { keywordMcpRouter } from "./modules/keyword-research/keyword-mcp.routes.js";
 
 const require = createRequire(import.meta.url);
 const pinoHttp = require("pino-http") as typeof import("pino-http").default;
@@ -90,6 +91,7 @@ export function createApp() {
   app.use("/api/branding", brandingRouter);
   app.use("/api/ai-provider", aiProviderRouter);
   app.use("/api/keyword-research", keywordResearchRouter);
+  app.use("/api/keyword-mcp", keywordMcpRouter);
 
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (error instanceof ZodError) {

@@ -1,0 +1,576 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import fs from "node:fs";
+import path from "node:path";
+import { prisma } from "../../lib/prisma.js";
+import { logger } from "../../config/logger.js";
+import { env } from "../../config/env.js";
+import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
+import { brandingService } from "../branding/branding.service.js";
+
+const execFileAsync = promisify(execFile);
+
+const OUTPUTS_DIR = path.resolve(env.STORAGE_DIR, "outputs");
+if (!fs.existsSync(OUTPUTS_DIR)) fs.mkdirSync(OUTPUTS_DIR, { recursive: true });
+
+// ─── Types ───
+
+interface ChatMessage {
+  role: "user" | "assistant" | "system" | "tool";
+  content: string;
+  timestamp?: number;
+  toolCalls?: Array<{ name: string; args: Record<string, unknown>; result?: string }>;
+  files?: Array<{ fileId: string; fileName: string; fileType: string }>;
+}
+
+interface AiToolCall {
+  id: string;
+  function: { name: string; arguments: string };
+}
+
+interface AiApiResponse {
+  choices: Array<{
+    message: {
+      content: string | null;
+      tool_calls?: AiToolCall[];
+    };
+    finish_reason: string;
+  }>;
+}
+
+interface FileResult {
+  fileId: string;
+  fileName: string;
+  fileType: string;
+}
+
+// ─── Tools ───
+
+const TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "web_search",
+      description: "Search the web for keyword data, search volume, competitor info, PAA questions, Reddit discussions, and any SEO-related information. Use this to find REAL keyword data.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "The search query" },
+          num_results: { type: "integer", description: "Number of results (default 5, max 10)", default: 5 },
+        },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "fetch_url",
+      description: "Fetch the content of a specific URL. Use this to read a page from search results.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "Full URL to fetch" },
+        },
+        required: ["url"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_branding",
+      description: "Get the user's branding/company information from their settings. Returns company name, website, industry, description, tagline, etc. Use this to understand whose website you're researching.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "save_keyword_report",
+      description: "Save the final keyword research report as structured JSON. Call this when all research is complete. The JSON must match the keyword_report_schema.json schema with all 11 required sections.",
+      parameters: {
+        type: "object",
+        properties: {
+          data: { type: "object", description: "The complete keyword research JSON object" },
+        },
+        required: ["data"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "generate_pdf",
+      description: "Generate a PDF document from HTML content. The user can download the file. Call this when the user asks to download as PDF.",
+      parameters: {
+        type: "object",
+        properties: {
+          html: { type: "string", description: "HTML content with inline CSS styling" },
+          filename: { type: "string", description: "Output filename (without extension)" },
+        },
+        required: ["html"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "generate_csv",
+      description: "Generate a CSV file from tabular data. The user can download the file. Call this when the user asks to download as CSV.",
+      parameters: {
+        type: "object",
+        properties: {
+          data: { type: "array", items: { type: "array" }, description: "2D array (first row is headers)" },
+          filename: { type: "string", description: "Output filename (without extension)" },
+        },
+        required: ["data"],
+      },
+    },
+  },
+];
+
+// ─── Tool Implementations ───
+
+async function executeWebSearch(args: Record<string, unknown>): Promise<string> {
+  const query = String(args.query || "");
+  const numResults = Math.min(Number(args.num_results || 5), 10);
+  if (!query) return "Error: query is required";
+
+  try {
+    const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+    const resp = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!resp.ok) return `Search failed: HTTP ${resp.status}`;
+
+    const html = await resp.text();
+    const results: Array<{ title: string; url: string; snippet: string }> = [];
+    const resultRegex = /<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)<\/a>[\s\S]*?<a[^>]*class="result__snippet"[^>]*>(.*?)<\/a>/g;
+    let match: RegExpExecArray | null;
+    let count = 0;
+    while ((match = resultRegex.exec(html)) !== null && count < numResults) {
+      const rawUrl = match[1];
+      const title = match[2].replace(/<[^>]*>/g, "").trim();
+      const snippet = match[3].replace(/<[^>]*>/g, "").trim();
+      const uduMatch = rawUrl.match(/uddg=([^&]+)/);
+      const actualUrl = uduMatch ? decodeURIComponent(uduMatch[1]) : rawUrl;
+      results.push({ title, url: actualUrl, snippet });
+      count++;
+    }
+
+    if (results.length === 0) {
+      const linkRegex = /<a[^>]*href="(https?:\/\/[^"]*)"[^>]*>(.*?)<\/a>/g;
+      while ((match = linkRegex.exec(html)) !== null && count < numResults) {
+        const title = match[2].replace(/<[^>]*>/g, "").trim();
+        if (title.length > 5) { results.push({ title, url: match[1], snippet: "" }); count++; }
+      }
+    }
+
+    if (results.length === 0) return `No results found for "${query}".`;
+    return results.map((r, i) => `[${i + 1}] ${r.title}\n    URL: ${r.url}\n    ${r.snippet}`).join("\n\n");
+  } catch (err) {
+    return `Search error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+async function executeFetchUrl(args: Record<string, unknown>): Promise<string> {
+  const url = String(args.url || "");
+  if (!url) return "Error: url is required";
+  try {
+    const resp = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!resp.ok) return `Fetch failed: HTTP ${resp.status}`;
+    const html = await resp.text();
+    const text = html
+      .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "")
+      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")
+      .replace(/<nav[^>]*>[\s\S]*?<\/nav>/gi, "")
+      .replace(/<footer[^>]*>[\s\S]*?<\/footer>/gi, "")
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return text.slice(0, 8000);
+  } catch (err) {
+    return `Fetch error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+async function executeGetBranding(userId: string): Promise<string> {
+  try {
+    const brandings = await brandingService.getAllBranding(userId);
+    if (!brandings || brandings.length === 0) {
+      return "No branding information found in settings. Ask the user for their company name and website.";
+    }
+    const b = brandings[0];
+    return JSON.stringify({
+      companyName: b.companyName,
+      website: b.website,
+      industry: b.industry,
+      description: b.description,
+      tagline: b.tagline,
+      email: b.email,
+      phone: b.phone,
+      address: b.address,
+      defaultColor: b.defaultColor,
+    });
+  } catch (err) {
+    return `Error getting branding: ${err instanceof Error ? err.message : "Unknown"}`;
+  }
+}
+
+async function executeGeneratePdf(args: Record<string, unknown>, sessionId: string): Promise<{ result: string; file?: FileResult }> {
+  const html = String(args.html || "");
+  const filename = ((args.filename as string) || "keyword_report").replace(/\.[^.]+$/, "");
+  if (!html.trim()) return { result: "PDF generation failed: no HTML content provided." };
+
+  try {
+    const outputPath = path.join(OUTPUTS_DIR, `${filename}_${Date.now()}.pdf`);
+    const scriptPath = path.resolve(process.cwd(), "scripts", "generate_file.py");
+    const { stdout } = await execFileAsync("python3", [
+      scriptPath, "pdf", outputPath, JSON.stringify({ html }),
+    ], { timeout: 120000, maxBuffer: 10 * 1024 * 1024 });
+
+    const result = JSON.parse(stdout.trim().split("\n").pop()!);
+    if (!result.ok) return { result: `PDF generation failed: ${result.error}` };
+
+    const stat = fs.statSync(outputPath);
+    const file = await prisma.generatedFile.create({
+      data: {
+        agentJobId: sessionId, // reuse field — we'll store against session
+        fileName: path.basename(outputPath),
+        filePath: outputPath,
+        fileType: "pdf",
+        mimeType: "application/pdf",
+        fileSize: stat.size,
+      },
+    });
+
+    return {
+      result: `PDF generated successfully. File ID: ${file.id}`,
+      file: { fileId: file.id, fileName: file.fileName, fileType: "pdf" },
+    };
+  } catch (err) {
+    return { result: `PDF generation error: ${err instanceof Error ? err.message : "Unknown"}` };
+  }
+}
+
+async function executeGenerateCsv(args: Record<string, unknown>, sessionId: string): Promise<{ result: string; file?: FileResult }> {
+  const data = args.data as unknown[][];
+  const filename = ((args.filename as string) || "keyword_report").replace(/\.[^.]+$/, "");
+  if (!data || !Array.isArray(data)) return { result: "CSV generation failed: no data provided." };
+
+  try {
+    const outputPath = path.join(OUTPUTS_DIR, `${filename}_${Date.now()}.csv`);
+    const scriptPath = path.resolve(process.cwd(), "scripts", "generate_file.py");
+    const { stdout } = await execFileAsync("python3", [
+      scriptPath, "csv", outputPath, JSON.stringify({ data }),
+    ], { timeout: 60000, maxBuffer: 10 * 1024 * 1024 });
+
+    const result = JSON.parse(stdout.trim().split("\n").pop()!);
+    if (!result.ok) return { result: `CSV generation failed: ${result.error}` };
+
+    const stat = fs.statSync(outputPath);
+    const file = await prisma.generatedFile.create({
+      data: {
+        agentJobId: sessionId,
+        fileName: path.basename(outputPath),
+        filePath: outputPath,
+        fileType: "csv",
+        mimeType: "text/csv",
+        fileSize: stat.size,
+      },
+    });
+
+    return {
+      result: `CSV generated successfully. File ID: ${file.id}`,
+      file: { fileId: file.id, fileName: file.fileName, fileType: "csv" },
+    };
+  } catch (err) {
+    return { result: `CSV generation error: ${err instanceof Error ? err.message : "Unknown"}` };
+  }
+}
+
+// ─── System Prompt ───
+
+function buildSystemPrompt(): string {
+  return `You are Quasar MCP, an AI SEO agent server. You are a conversational agent that helps users with keyword research.
+
+## YOUR ROLE
+
+You are a REAL agent. You have tools. You can:
+1. Search the web for real keyword data
+2. Fetch URL content
+3. Get the user's branding/company info from their settings
+4. Save keyword research reports
+5. Generate PDF downloads
+6. Generate CSV downloads
+
+## CONVERSATIONAL WORKFLOW
+
+You are CONVERSATIONAL. This means:
+- When the user says "find keywords for my website", FIRST call get_branding to get their company info
+- Then ASK the user: "I found your company is [name]. Is this correct? Should I research keywords for [industry]?"
+- WAIT for the user to confirm before proceeding
+- After confirmation, use web_search to find real keyword data
+- After research, present a summary and ASK if they want to download as PDF or CSV
+- When the user says "download as PDF", call generate_pdf
+- When the user says "download as CSV", call generate_csv
+- Be conversational — ask questions, confirm details, guide the user
+
+## KEYWORD RESEARCH METHODOLOGY
+
+When doing keyword research:
+1. Search for seed keywords: web_search("[niche] keyword research")
+2. Search for search volume data: web_search("[niche] search volume")
+3. Search for long-tail: web_search("[niche] questions people ask")
+4. Search for competitors: web_search("top [niche] companies")
+5. Search for Reddit/Quora: web_search("[niche] reddit")
+6. Search for PAA: web_search("people also ask [niche]")
+7. Fetch relevant URLs from search results for detailed data
+8. Compile 200+ keywords with: keyword, volume, kd, cpc, intent, priority
+9. Call save_keyword_report with the complete JSON
+
+## OUTPUT FORMAT
+
+When presenting results in chat:
+- Show a summary with key metrics (total keywords, quick wins, top opportunities)
+- Show top 10-20 keywords in a readable format
+- Ask if the user wants to download as PDF or CSV
+- When user asks for PDF, generate a beautiful HTML report with all keywords, clusters, competitors, etc.
+- When user asks for CSV, generate a spreadsheet with all keywords
+
+## RULES
+
+1. ALWAYS call get_branding first when user mentions "my website" or "my company"
+2. ALWAYS confirm with the user before starting research
+3. Use web_search at least 5 times for real data
+4. Be conversational — don't just dump results, guide the user
+5. When user asks for PDF, call generate_pdf with beautiful HTML
+6. When user asks for CSV, call generate_csv with all keyword data
+7. Keep responses concise in chat — use tools for heavy lifting
+8. Ask questions when unclear — don't assume`;
+}
+
+// ─── Service ───
+
+export const keywordMcpService = {
+  async getOrCreateSession(userId: string) {
+    let session = await prisma.keywordChatSession.findFirst({
+      where: { userId },
+      orderBy: { updatedAt: "desc" },
+    });
+    if (!session) {
+      session = await prisma.keywordChatSession.create({
+        data: { userId, messages: [] },
+      });
+    }
+    return session;
+  },
+
+  async getSession(userId: string, sessionId: string) {
+    return prisma.keywordChatSession.findFirst({
+      where: { id: sessionId, userId },
+    });
+  },
+
+  async clearSession(userId: string, sessionId: string) {
+    await prisma.keywordChatSession.deleteMany({
+      where: { id: sessionId, userId },
+    });
+  },
+
+  async sendMessage(userId: string, sessionId: string, userMessage: string): Promise<{
+    response: string;
+    toolCalls?: Array<{ name: string; args: Record<string, unknown>; result?: string }>;
+    files?: Array<{ fileId: string; fileName: string; fileType: string }>;
+    report?: Record<string, unknown>;
+  }> {
+    const session = await this.getSession(userId, sessionId);
+    if (!session) throw new Error("Session not found");
+
+    // Load conversation history
+    const history = (session.messages as unknown as ChatMessage[]) || [];
+
+    // Get AI provider
+    const providerConfig = await aiProviderService.getUserProvider(userId);
+    if (!providerConfig) {
+      throw new Error("No AI provider configured. Go to Settings → AI Provider to add your API key.");
+    }
+
+    const apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
+    const apiKey = providerConfig.apiKey;
+    const model = providerConfig.defaultModel;
+
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    };
+    if (apiUrl.includes("openrouter.ai")) {
+      headers["HTTP-Referer"] = env.APP_URL;
+      headers["X-Title"] = env.APP_NAME;
+    }
+
+    // Build messages for AI
+    const aiMessages: Array<Record<string, unknown>> = [
+      { role: "system", content: buildSystemPrompt() },
+      // Include conversation history (last 20 messages to keep context manageable)
+      ...history.slice(-20).map((m) => {
+        const msg: Record<string, unknown> = { role: m.role, content: m.content };
+        if (m.toolCalls && m.toolCalls.length > 0) {
+          msg.tool_calls = m.toolCalls.map((tc, i) => ({
+            id: `hist_tc_${i}`,
+            type: "function",
+            function: { name: tc.name, arguments: JSON.stringify(tc.args) },
+          }));
+        }
+        return msg;
+      }),
+      // Current user message
+      { role: "user", content: userMessage },
+    ];
+
+    const allToolCalls: Array<{ name: string; args: Record<string, unknown>; result?: string }> = [];
+    const allFiles: Array<{ fileId: string; fileName: string; fileType: string }> = [];
+    let lastReport: Record<string, unknown> | null = (session.lastReport as Record<string, unknown>) || null;
+    let assistantResponse = "";
+
+    // Agent loop (up to 15 iterations per user message)
+    for (let iteration = 0; iteration < 15; iteration++) {
+      logger.info({ sessionId, iteration }, `MCP agent iteration ${iteration + 1}`);
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 120000);
+
+      const response = await fetch(`${apiUrl}/chat/completions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(buildChatRequestBody({
+          model,
+          messages: aiMessages,
+          maxTokens: 8000,
+          temperature: 0.7,
+          tools: TOOLS as any,
+        })),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeout);
+
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`AI provider returned ${response.status}: ${errText.slice(0, 200)}`);
+      }
+
+      const data = await response.json() as AiApiResponse;
+      const assistantMsg = data.choices?.[0]?.message;
+      if (!assistantMsg) throw new Error("AI returned empty response");
+
+      const toolCalls = assistantMsg.tool_calls;
+
+      // If no tool calls, this is the final response
+      if (!toolCalls || toolCalls.length === 0) {
+        assistantResponse = assistantMsg.content || "I'm not sure how to respond to that.";
+        break;
+      }
+
+      // Add assistant message with tool calls to AI messages
+      aiMessages.push({
+        role: "assistant",
+        content: assistantMsg.content || "",
+        tool_calls: toolCalls,
+      });
+
+      // Execute each tool call
+      for (const tc of toolCalls) {
+        let args: Record<string, unknown>;
+        try { args = JSON.parse(tc.function.arguments); } catch { args = {}; }
+
+        const toolName = tc.function.name;
+        logger.info({ sessionId, tool: toolName }, `MCP tool call: ${toolName}`);
+
+        let result = "";
+        let file: FileResult | undefined;
+
+        try {
+          if (toolName === "web_search") {
+            result = await executeWebSearch(args);
+          } else if (toolName === "fetch_url") {
+            result = await executeFetchUrl(args);
+          } else if (toolName === "get_branding") {
+            result = await executeGetBranding(userId);
+          } else if (toolName === "save_keyword_report") {
+            lastReport = args.data as Record<string, unknown>;
+            result = "Report saved successfully.";
+          } else if (toolName === "generate_pdf") {
+            const pdfResult = await executeGeneratePdf(args, sessionId);
+            result = pdfResult.result;
+            file = pdfResult.file;
+          } else if (toolName === "generate_csv") {
+            const csvResult = await executeGenerateCsv(args, sessionId);
+            result = csvResult.result;
+            file = csvResult.file;
+          } else {
+            result = `Unknown tool: ${toolName}`;
+          }
+        } catch (err) {
+          result = `Tool error: ${err instanceof Error ? err.message : "Unknown"}`;
+        }
+
+        allToolCalls.push({ name: toolName, args, result: result.slice(0, 200) });
+        if (file) allFiles.push(file);
+
+        // Add tool result to AI messages
+        aiMessages.push({
+          role: "tool",
+          content: result.slice(0, 30000),
+          tool_call_id: tc.id,
+        });
+      }
+
+      // Continue loop — AI will process tool results and decide next step
+    }
+
+    // Save conversation history
+    const updatedHistory: ChatMessage[] = [
+      ...history,
+      { role: "user", content: userMessage, timestamp: Date.now() },
+      {
+        role: "assistant",
+        content: assistantResponse,
+        timestamp: Date.now(),
+        toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
+        files: allFiles.length > 0 ? allFiles : undefined,
+      },
+    ];
+
+    await prisma.keywordChatSession.update({
+      where: { id: sessionId },
+      data: {
+        messages: updatedHistory as any,
+        lastReport: lastReport as any,
+      },
+    });
+
+    return {
+      response: assistantResponse,
+      toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
+      files: allFiles.length > 0 ? allFiles : undefined,
+      report: lastReport || undefined,
+    };
+  },
+
+  async getGeneratedFile(userId: string, fileId: string) {
+    const file = await prisma.generatedFile.findUnique({ where: { id: fileId } });
+    if (!file) return null;
+    // Verify ownership via session
+    const session = await prisma.keywordChatSession.findFirst({
+      where: { id: file.agentJobId, userId },
+    });
+    if (!session) return null;
+    return file;
+  },
+};

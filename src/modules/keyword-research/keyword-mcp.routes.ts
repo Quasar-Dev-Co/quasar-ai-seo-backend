@@ -1,0 +1,66 @@
+import { Router, Request, Response } from "express";
+import { requireAuth } from "../auth/auth.middleware.js";
+import { keywordMcpService } from "./keyword-mcp.service.js";
+import fs from "fs";
+
+export const keywordMcpRouter = Router();
+
+// Get or create session
+keywordMcpRouter.get("/session", requireAuth, async (request: Request, response: Response) => {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    const session = await keywordMcpService.getOrCreateSession(request.user.sub);
+    response.json({ session });
+  } catch (err) {
+    response.status(500).json({ message: err instanceof Error ? err.message : "Failed to get session" });
+  }
+});
+
+// Send message to agent
+keywordMcpRouter.post("/chat", requireAuth, async (request: Request, response: Response) => {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const { sessionId, message } = request.body as { sessionId?: string; message?: string };
+  if (!message || typeof message !== "string") {
+    response.status(400).json({ message: "Message is required" });
+    return;
+  }
+  try {
+    // Get or create session
+    let sid = sessionId;
+    if (!sid) {
+      const session = await keywordMcpService.getOrCreateSession(request.user.sub);
+      sid = session.id;
+    }
+    const result = await keywordMcpService.sendMessage(request.user.sub, sid!, message);
+    response.json(result);
+  } catch (err) {
+    response.status(500).json({ message: err instanceof Error ? err.message : "Failed to send message" });
+  }
+});
+
+// Clear session
+keywordMcpRouter.delete("/session/:sessionId", requireAuth, async (request: Request, response: Response) => {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    await keywordMcpService.clearSession(request.user.sub, String(request.params.sessionId));
+    response.json({ success: true });
+  } catch {
+    response.status(500).json({ message: "Failed to clear session" });
+  }
+});
+
+// Download generated file
+keywordMcpRouter.get("/files/:fileId", requireAuth, async (request: Request, response: Response) => {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    const fileId = String(request.params.fileId);
+    const file = await keywordMcpService.getGeneratedFile(request.user.sub, fileId);
+    if (!file) { response.status(404).json({ message: "File not found" }); return; }
+    if (!fs.existsSync(file.filePath)) { response.status(404).json({ message: "File no longer exists" }); return; }
+    response.setHeader("Content-Type", file.mimeType);
+    response.setHeader("Content-Disposition", `attachment; filename="${file.fileName}"`);
+    fs.createReadStream(file.filePath).pipe(response);
+  } catch {
+    response.status(500).json({ message: "Failed to download file" });
+  }
+});
