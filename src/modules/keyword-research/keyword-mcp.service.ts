@@ -137,8 +137,31 @@ async function executeWebSearch(args: Record<string, unknown>): Promise<string> 
   const numResults = Math.min(Number(args.num_results || 5), 10);
   if (!query) return "Error: query is required";
 
+  // Try SerpAPI first (real Google results)
+  if (env.SERPAPI_KEY) {
+    try {
+      const serpUrl = `https://serpapi.com/search?engine=google&q=${encodeURIComponent(query)}&num=${numResults}&api_key=${env.SERPAPI_KEY}`;
+      const resp = await fetch(serpUrl, { signal: AbortSignal.timeout(20000) });
+      if (resp.ok) {
+        const data = await resp.json() as any;
+        const organic = data.organic_results || [];
+        if (organic.length > 0) {
+          const results = organic.slice(0, numResults).map((r: any, i: number) => {
+            const title = r.title || "";
+            const link = r.link || "";
+            const snippet = r.snippet || "";
+            return `[${i + 1}] ${title}\n    URL: ${link}\n    ${snippet}`;
+          });
+          return results.join("\n\n");
+        }
+      }
+    } catch (err) {
+      logger.warn({ err }, "SerpAPI search failed, falling back to DDG");
+    }
+  }
+
+  // Fallback: DuckDuckGo Lite (POST)
   try {
-    // Use DuckDuckGo Lite (POST) — works from servers, no API key needed
     const resp = await fetch("https://lite.duckduckgo.com/lite/", {
       method: "POST",
       headers: {
@@ -152,8 +175,6 @@ async function executeWebSearch(args: Record<string, unknown>): Promise<string> 
     if (!resp.ok) return `Search failed: HTTP ${resp.status}`;
 
     const html = await resp.text();
-
-    // Parse DDG Lite results — links with rel="nofollow"
     const linkRegex = /<a[^>]*rel="nofollow"[^>]*href="(https?:\/\/[^"]+)"[^>]*>(.*?)<\/a>/g;
     const results: Array<{ title: string; url: string }> = [];
     let match: RegExpExecArray | null;
@@ -167,25 +188,13 @@ async function executeWebSearch(args: Record<string, unknown>): Promise<string> 
       }
     }
 
-    if (results.length === 0) {
-      // Fallback: try to extract any external links
-      const fallbackRegex = /href="(https?:\/\/(?!duckduckgo)[^"]+)"/g;
-      while ((match = fallbackRegex.exec(html)) !== null && count < numResults) {
-        results.push({ title: match[1], url: match[1] });
-        count++;
-      }
+    if (results.length > 0) {
+      return results.map((r, i) => `[${i + 1}] ${r.title}\n    URL: ${r.url}`).join("\n\n");
     }
+  } catch {}
 
-    if (results.length === 0) {
-      return `No results found for "${query}". Try a different search term.`;
-    }
-
-    return results.map((r, i) =>
-      `[${i + 1}] ${r.title}\n    URL: ${r.url}`
-    ).join("\n\n");
-  } catch (err) {
-    return `Search error: ${err instanceof Error ? err.message : "Unknown error"}`;
-  }
+  // Final fallback: use AI knowledge
+  return `No live search results available (SerpAPI key not configured or DDG blocked). Use your training knowledge to provide keyword estimates for "${query}". Be realistic with search volumes based on industry benchmarks.`;
 }
 
 async function executeFetchUrl(args: Record<string, unknown>): Promise<string> {
