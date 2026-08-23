@@ -81,6 +81,11 @@ export function buildChatRequestBody(opts) {
     }
     if (tools && tools.length > 0) {
         body.tools = tools;
+        // GPT-5.x reasoning models (e.g. gpt-5.6-luna) don't support function tools
+        // with default reasoning_effort. Set to "none" so tools work.
+        if (newStyle) {
+            body.reasoning_effort = "none";
+        }
     }
     if (responseFormat) {
         body.response_format = responseFormat;
