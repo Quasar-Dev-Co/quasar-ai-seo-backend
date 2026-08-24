@@ -580,7 +580,8 @@ When the user asks for CSV, you MUST call generate_csv with ALL 200+ keywords as
 9. NEVER say "200+ keywords" if you only generated 10 — the backend counts actual keywords
 10. ALWAYS call save_keyword_report FIRST, then add_keywords 5+ times, THEN generate_pdf
 11. add_keywords APPENDS — call it multiple times to accumulate 200+ keywords
-12. Each add_keywords call should have 40-50 keywords — NOT all 200 at once`;
+12. Each add_keywords call should have 40-50 keywords — NOT all 200 at once
+13. LANGUAGE: ALWAYS respond in the SAME LANGUAGE as the user's last message. If the user writes in English, your entire response must be in English. The branding values from get_branding are raw data — keep them as data, but your own sentences, questions, and explanations must be in the user's language. NEVER mix Norwegian/English unless the user explicitly does`;
 }
 
 // ─── Service ───
