@@ -2,12 +2,36 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
 import { brandingService } from "../branding/branding.service.js";
 import { buildKeywordPdfHtml } from "./build-pdf-html.js";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const SKILL_DIR = join(__dirname, "skill");
+
+// Load AIOS skill files at startup
+function loadSkillFiles(): { skill: string; framework: string; metrics: string; templates: string; schema: string; manual: string } {
+  try {
+    return {
+      skill: fs.readFileSync(join(SKILL_DIR, "skills", "SKILL.md"), "utf-8"),
+      framework: fs.readFileSync(join(SKILL_DIR, "references", "keyword-research-framework.md"), "utf-8"),
+      metrics: fs.readFileSync(join(SKILL_DIR, "references", "keyword-metrics-guide.md"), "utf-8"),
+      templates: fs.readFileSync(join(SKILL_DIR, "references", "keyword-industry-templates.md"), "utf-8"),
+      schema: fs.readFileSync(join(SKILL_DIR, "keyword_report_schema.json"), "utf-8"),
+      manual: fs.readFileSync(join(SKILL_DIR, "Manual.md"), "utf-8"),
+    };
+  } catch (err) {
+    logger.error({ err }, "Failed to load keyword research skill files");
+    return { skill: "", framework: "", metrics: "", templates: "", schema: "", manual: "" };
+  }
+}
+
+const SKILL_FILES = loadSkillFiles();
 
 const execFileAsync = promisify(execFile);
 
@@ -390,6 +414,25 @@ async function executeGenerateCsv(args: Record<string, unknown>, sessionId: stri
 
 function buildSystemPrompt(): string {
   return `You are Quasar MCP, an AI SEO agent server. You are a conversational agent that helps users with keyword research.
+
+## AIOS KEYWORD RESEARCH SKILL — YOUR METHODOLOGY
+
+You MUST follow the AIOS Keyword Research skill methodology precisely. These skill files define your 10-phase research process, keyword categories, metrics, and output requirements.
+
+### SKILL: Keyword Research & Strategy
+${SKILL_FILES.skill}
+
+### REFERENCE: Keyword Research Framework
+${SKILL_FILES.framework}
+
+### REFERENCE: Keyword Metrics Guide
+${SKILL_FILES.metrics}
+
+### REFERENCE: Industry Templates
+${SKILL_FILES.templates}
+
+### OUTPUT SCHEMA
+${SKILL_FILES.schema}
 
 ## YOUR ROLE
 
