@@ -244,7 +244,7 @@ async function executeGetBranding(userId: string): Promise<string> {
   }
 }
 
-async function executeGeneratePdf(args: Record<string, unknown>, sessionId: string): Promise<{ result: string; file?: FileResult }> {
+async function executeGeneratePdf(args: Record<string, unknown>, sessionId: string, userId: string): Promise<{ result: string; file?: FileResult }> {
   const html = String(args.html || "");
   const filename = ((args.filename as string) || "keyword_report").replace(/\.[^.]+$/, "");
   if (!html.trim()) return { result: "PDF generation failed: no HTML content provided." };
@@ -260,9 +260,15 @@ async function executeGeneratePdf(args: Record<string, unknown>, sessionId: stri
     if (!result.ok) return { result: `PDF generation failed: ${result.error}` };
 
     const stat = fs.statSync(outputPath);
+
+    // Create a dummy AgentJob to satisfy the foreign key constraint
+    const agentJob = await prisma.agentJob.create({
+      data: { userId, prompt: `MCP keyword research PDF - session ${sessionId}`, status: "completed" },
+    });
+
     const file = await prisma.generatedFile.create({
       data: {
-        agentJobId: sessionId, // reuse field — we'll store against session
+        agentJobId: agentJob.id,
         fileName: path.basename(outputPath),
         filePath: outputPath,
         fileType: "pdf",
@@ -280,7 +286,7 @@ async function executeGeneratePdf(args: Record<string, unknown>, sessionId: stri
   }
 }
 
-async function executeGenerateCsv(args: Record<string, unknown>, sessionId: string): Promise<{ result: string; file?: FileResult }> {
+async function executeGenerateCsv(args: Record<string, unknown>, sessionId: string, userId: string): Promise<{ result: string; file?: FileResult }> {
   const data = args.data as unknown[][];
   const filename = ((args.filename as string) || "keyword_report").replace(/\.[^.]+$/, "");
   if (!data || !Array.isArray(data)) return { result: "CSV generation failed: no data provided." };
@@ -296,9 +302,15 @@ async function executeGenerateCsv(args: Record<string, unknown>, sessionId: stri
     if (!result.ok) return { result: `CSV generation failed: ${result.error}` };
 
     const stat = fs.statSync(outputPath);
+
+    // Create a dummy AgentJob to satisfy the foreign key constraint
+    const agentJob = await prisma.agentJob.create({
+      data: { userId, prompt: `MCP keyword research CSV - session ${sessionId}`, status: "completed" },
+    });
+
     const file = await prisma.generatedFile.create({
       data: {
-        agentJobId: sessionId,
+        agentJobId: agentJob.id,
         fileName: path.basename(outputPath),
         filePath: outputPath,
         fileType: "csv",
@@ -572,11 +584,11 @@ export const keywordMcpService = {
             lastReport = args.data as Record<string, unknown>;
             result = "Report saved successfully.";
           } else if (toolName === "generate_pdf") {
-            const pdfResult = await executeGeneratePdf(args, sessionId);
+            const pdfResult = await executeGeneratePdf(args, sessionId, userId);
             result = pdfResult.result;
             file = pdfResult.file;
           } else if (toolName === "generate_csv") {
-            const csvResult = await executeGenerateCsv(args, sessionId);
+            const csvResult = await executeGenerateCsv(args, sessionId, userId);
             result = csvResult.result;
             file = csvResult.file;
           } else {
@@ -632,11 +644,11 @@ export const keywordMcpService = {
   async getGeneratedFile(userId: string, fileId: string) {
     const file = await prisma.generatedFile.findUnique({ where: { id: fileId } });
     if (!file) return null;
-    // Verify ownership via session
-    const session = await prisma.keywordChatSession.findFirst({
+    // Verify ownership via the AgentJob that owns this file
+    const job = await prisma.agentJob.findFirst({
       where: { id: file.agentJobId, userId },
     });
-    if (!session) return null;
+    if (!job) return null;
     return file;
   },
 };
