@@ -4,6 +4,16 @@
  * All 200+ keywords are guaranteed to be included.
  */
 
+import { KEYWORD_PDF_DESIGN_SYSTEM } from "./keyword-report-design-system.js";
+
+/** Extract the <style> CSS from the design system markdown. */
+function getKeywordReportStyles(): string {
+  const match = KEYWORD_PDF_DESIGN_SYSTEM.match(/```html\s*([\s\S]*?)\s*```/);
+  if (!match) return "";
+  const styleMatch = match[1].match(/<style>([\s\S]*?)<\/style>/);
+  return styleMatch ? styleMatch[1].trim() : "";
+}
+
 interface KeywordRow {
   keyword: string;
   volume?: string | number;
@@ -347,7 +357,7 @@ export function buildKeywordPdfHtml(data: KeywordReportData): string {
 
   return `<!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"></head>
+<head><meta charset="utf-8"><style>${getKeywordReportStyles()}</style></head>
 <body>
 
 <!-- ════════ PAGE 1: COVER ════════ -->
