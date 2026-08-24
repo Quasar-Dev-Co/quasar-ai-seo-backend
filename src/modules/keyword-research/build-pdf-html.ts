@@ -166,16 +166,19 @@ export function buildKeywordPdfHtml(data: KeywordReportData): string {
   const date = escapeHtml(data.date || new Date().toLocaleDateString("en-US", { month: "long", year: "numeric" }));
   const reportId = escapeHtml(data.reportId || `RPT${Date.now()}`);
 
-  const totalKeywords = data.totalKeywords || data.allKeywords?.length || data.summary?.totalKeywords || 0;
-  const quickWinsCount = data.quickWinsCount || data.quickWins?.length || 0;
-  const competitorsCount = data.competitorsCount || data.competitors?.length || 0;
-  const clustersCount = data.clustersCount || data.clusters?.length || 0;
+  // ALWAYS use actual array lengths — never trust the AI's claimed counts
+  const totalKeywords = data.allKeywords?.length || 0;
+  const quickWinsCount = data.quickWins?.length || 0;
+  const competitorsCount = data.competitors?.length || 0;
+  const clustersCount = data.clusters?.length || 0;
 
-  const sTotal = data.summary?.totalKeywords || totalKeywords;
-  const sPrimary = data.summary?.primaryKeywords || 0;
-  const sLongTail = data.summary?.longTailKeywords || 0;
-  const sLocal = data.summary?.localKeywords || 0;
-  const sSeasonal = data.summary?.seasonalKeywords || 0;
+  const sTotal = totalKeywords;
+  // Count keywords by intent/priority for real numbers
+  const allKws = data.allKeywords || [];
+  const sPrimary = allKws.filter(k => String(k.priority || "").toLowerCase().includes("high")).length;
+  const sLongTail = allKws.filter(k => (k.keyword || "").split(" ").length >= 4).length;
+  const sLocal = allKws.filter(k => /local|near me|in \w+/.test(String(k.keyword || "").toLowerCase())).length;
+  const sSeasonal = data.seasonalKeywords?.length || 0;
 
   const gIntent = escapeHtml(data.grades?.intentCoverage || "B");
   const gDiff = escapeHtml(data.grades?.difficultySpread || "B");

@@ -89,13 +89,42 @@ const TOOLS = [
     type: "function",
     function: {
       name: "save_keyword_report",
-      description: "Save the final keyword research report as structured JSON. Call this when all research is complete. The JSON must match the keyword_report_schema.json schema with all 11 required sections.",
+      description: "Save the keyword research report metadata (company, industry, summary, grades, clusters, competitors, etc.). Call this FIRST with everything EXCEPT the allKeywords array. This sets up the report. Then use add_keywords to add keywords in batches.",
       parameters: {
         type: "object",
         properties: {
-          data: { type: "object", description: "The complete keyword research JSON object" },
+          data: { type: "object", description: "Report metadata JSON (company, industry, domain, summary, grades, topKeywords, clusters, contentGaps, competitors, quickWins, serpFeatures, seasonalKeywords, phases — but NOT allKeywords)" },
         },
         required: ["data"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "add_keywords",
+      description: "Add a batch of keywords to the report's allKeywords array. Call this MULTIPLE TIMES to add keywords in batches of 40-50. Each call APPENDS to the existing keywords — it does NOT replace them. You MUST call this at least 4-5 times to reach 200+ keywords total.",
+      parameters: {
+        type: "object",
+        properties: {
+          keywords: {
+            type: "array",
+            description: "Array of keyword objects (40-50 per call). Each object: { keyword, volume, kd, cpc, intent, priority, cluster }",
+            items: {
+              type: "object",
+              properties: {
+                keyword: { type: "string" },
+                volume: { type: "string" },
+                kd: { type: "number" },
+                cpc: { type: "string" },
+                intent: { type: "string" },
+                priority: { type: "string" },
+                cluster: { type: "string" },
+              },
+            },
+          },
+        },
+        required: ["keywords"],
       },
     },
   },
@@ -297,10 +326,28 @@ async function executeGeneratePdf(args: Record<string, unknown>, sessionId: stri
   }
 }
 
-async function executeGenerateCsv(args: Record<string, unknown>, sessionId: string, userId: string): Promise<{ result: string; file?: FileResult }> {
-  const data = args.data as unknown[][];
+async function executeGenerateCsv(args: Record<string, unknown>, sessionId: string, userId: string, reportData?: Record<string, unknown> | null): Promise<{ result: string; file?: FileResult }> {
   const filename = ((args.filename as string) || "keyword_report").replace(/\.[^.]+$/, "");
-  if (!data || !Array.isArray(data)) return { result: "CSV generation failed: no data provided." };
+
+  // If no data provided but we have saved report data, build CSV from that
+  let data = args.data as unknown[][];
+  if ((!data || !Array.isArray(data)) && reportData && Array.isArray(reportData.allKeywords)) {
+    const keywords = reportData.allKeywords as Array<Record<string, unknown>>;
+    data = [
+      ["Keyword", "Volume", "Keyword Difficulty", "CPC", "Intent", "Priority", "Cluster"],
+      ...keywords.map(k => [
+        k.keyword || "",
+        k.volume || "",
+        k.kd || k.difficulty || "",
+        k.cpc || "",
+        k.intent || "",
+        k.priority || "",
+        k.cluster || "",
+      ]),
+    ];
+  }
+
+  if (!data || !Array.isArray(data)) return { result: "CSV generation failed: no data provided and no saved report found." };
 
   try {
     const outputPath = path.join(OUTPUTS_DIR, `${filename}_${Date.now()}.csv`);
@@ -376,8 +423,36 @@ When doing keyword research:
 5. Search for Reddit/Quora: web_search("[niche] reddit")
 6. Search for PAA: web_search("people also ask [niche]")
 7. Fetch relevant URLs from search results for detailed data
-8. Compile 200+ keywords with: keyword, volume, kd, cpc, intent, priority
-9. Call save_keyword_report with the complete JSON
+8. Compile 200+ keywords with: keyword, volume, kd, cpc, intent, priority, cluster
+
+## SAVING KEYWORDS — BATCHED WORKFLOW (CRITICAL)
+
+You CANNOT save all 200+ keywords in one call — you will hit token limits.
+Instead, use this EXACT workflow:
+
+### Step 1: Call save_keyword_report with METADATA ONLY
+Call save_keyword_report with everything EXCEPT allKeywords:
+- company, industry, domain, location, date, reportId
+- summary, grades, topQuickWins, biggestOpportunities
+- topKeywords (top 25-30)
+- clusters (8+), contentGaps, competitors (5+)
+- quickWins (15+), serpFeatures (8+), seasonalKeywords (10+)
+- phases (6)
+DO NOT include allKeywords in this call.
+
+### Step 2: Call add_keywords MULTIPLE TIMES to add ALL 200+ keywords
+Each call adds 40-50 keywords. You MUST call add_keywords at least 5 times:
+- Call 1: 40-50 primary/service keywords
+- Call 2: 40-50 more service/product keywords
+- Call 3: 40-50 local/location keywords (or niche keywords if non-local)
+- Call 4: 40-50 long-tail/question keywords
+- Call 5: 20-30 seasonal/trend + remaining keywords
+Each keyword object: { keyword, volume, kd, cpc, intent, priority, cluster }
+The backend APPENDS these — they accumulate across calls.
+Keep calling add_keywords until you have 200+ keywords total.
+
+### Step 3: Call generate_pdf
+The backend reads ALL accumulated keywords and builds the PDF.
 
 ## KEYWORD COUNT REQUIREMENTS — CRITICAL
 
@@ -390,7 +465,7 @@ You MUST generate AT LEAST these keyword counts:
 TOTAL: 200+ keywords minimum
 
 DO NOT say "200+ keywords" in your summary if you have not actually generated 200+ keywords.
-The number in your summary MUST match the actual number of keywords in your report.
+The backend counts the ACTUAL number of keywords in the allKeywords array — not what you claim.
 
 ## OUTPUT FORMAT
 
@@ -401,24 +476,21 @@ When presenting results in chat:
 
 ## PDF GENERATION — HOW IT WORKS
 
-When the user asks for PDF, just call generate_pdf with a filename. You do NOT need to generate HTML.
-The backend will automatically build a beautiful PDF from your saved keyword report data.
+When the user asks for PDF:
+1. Call save_keyword_report with metadata (Step 1 above)
+2. Call add_keywords 5+ times to add ALL 200+ keywords (Step 2 above)
+3. Call generate_pdf with a filename
 
-The generate_pdf tool will:
-1. Read the report data you saved with save_keyword_report
-2. Build a professional 14-page PDF with cover, tables, clusters, competitors, etc.
-3. Include ALL 200+ keywords in a full keyword database table
+The backend will automatically build a beautiful 14-page PDF from the accumulated data.
+You do NOT need to generate HTML.
 
-IMPORTANT: For this to work, you MUST have called save_keyword_report FIRST with complete data.
-The saved report JSON MUST include:
+The saved report JSON (from save_keyword_report) MUST include:
 - company, industry, domain, location, date, reportId
-- totalKeywords, quickWinsCount, competitorsCount, clustersCount
 - summary: { totalKeywords, primaryKeywords, longTailKeywords, localKeywords, seasonalKeywords }
 - grades: { intentCoverage (A/B/C/D), difficultySpread, opportunityScore, clusterStrength }
 - topQuickWins: [3 keyword names]
 - biggestOpportunities: [3 keyword names]
 - topKeywords: [{ keyword, volume, kd, cpc, intent, priority }] (top 25-30)
-- allKeywords: [{ keyword, volume, kd, cpc, intent, priority, cluster }] (ALL 200+)
 - clusters: [{ name, theme, keywords: [5 names], count, strategy }] (8+)
 - contentGaps: [{ competitor, keyword, volume, gap, opportunity }]
 - competitors: [{ name, domain, traffic, topKeywords: [5], overlap }]
@@ -427,7 +499,10 @@ The saved report JSON MUST include:
 - seasonalKeywords: [{ keyword, trend, peakMonth, volume, opportunity }] (10+)
 - phases: [{ title, description, goal, targets: [keywords] }] (6 phases)
 
-If you call generate_pdf without saving a report first, it will fail.
+The add_keywords tool adds to the allKeywords array:
+- { keyword, volume, kd, cpc, intent, priority, cluster }
+
+If you call generate_pdf without saving a report and adding keywords first, it will fail.
 
 ## CSV GENERATION — CRITICAL
 
@@ -443,13 +518,14 @@ When the user asks for CSV, you MUST call generate_csv with ALL 200+ keywords as
 2. ALWAYS confirm with the user before starting research
 3. Use web_search at least 5 times for real data
 4. Be conversational — don't just dump results, guide the user
-5. When user asks for PDF, just call generate_pdf with a filename — the backend builds the PDF from your saved report
+5. When user asks for PDF: save_keyword_report (metadata) → add_keywords x5 (200+ keywords) → generate_pdf
 6. When user asks for CSV, generate a COMPLETE spreadsheet with ALL keywords
 7. Keep responses concise in chat — use tools for heavy lifting
 8. Ask questions when unclear — don't assume
-9. NEVER say "200+ keywords" if you only generated 10 — the count must be real
-10. ALWAYS call save_keyword_report FIRST with all data, THEN call generate_pdf — the PDF is built from the saved data
-11. The save_keyword_report data MUST include allKeywords array with ALL 200+ keyword objects`;
+9. NEVER say "200+ keywords" if you only generated 10 — the backend counts actual keywords
+10. ALWAYS call save_keyword_report FIRST, then add_keywords 5+ times, THEN generate_pdf
+11. add_keywords APPENDS — call it multiple times to accumulate 200+ keywords
+12. Each add_keywords call should have 40-50 keywords — NOT all 200 at once`;
 }
 
 // ─── Service ───
@@ -580,8 +656,8 @@ export const keywordMcpService = {
     let lastReport: Record<string, unknown> | null = (session.lastReport as Record<string, unknown>) || null;
     let assistantResponse = "";
 
-    // Agent loop (up to 15 iterations per user message)
-    for (let iteration = 0; iteration < 15; iteration++) {
+    // Agent loop (up to 25 iterations per user message — need more for batched keyword saving)
+    for (let iteration = 0; iteration < 25; iteration++) {
       logger.info({ sessionId, iteration }, `MCP agent iteration ${iteration + 1}`);
 
       const controller = new AbortController();
@@ -645,14 +721,28 @@ export const keywordMcpService = {
           } else if (toolName === "get_branding") {
             result = await executeGetBranding(userId);
           } else if (toolName === "save_keyword_report") {
-            lastReport = args.data as Record<string, unknown>;
-            result = "Report saved successfully.";
+            // MERGE with existing report instead of overwriting
+            lastReport = { ...lastReport, ...(args.data as Record<string, unknown>) };
+            const kwCount = Array.isArray(lastReport.allKeywords) ? lastReport.allKeywords.length : 0;
+            result = `Report metadata saved. ${kwCount} keywords currently in report. Now call add_keywords to add keywords in batches of 40-50.`;
+          } else if (toolName === "add_keywords") {
+            // APPEND keywords to the report's allKeywords array
+            const newKeywords = Array.isArray(args.keywords) ? args.keywords : [];
+            if (!lastReport) {
+              lastReport = { allKeywords: [] };
+            }
+            if (!Array.isArray(lastReport.allKeywords)) {
+              lastReport.allKeywords = [];
+            }
+            (lastReport.allKeywords as unknown[]).push(...newKeywords);
+            const total = (lastReport.allKeywords as unknown[]).length;
+            result = `Added ${newKeywords.length} keywords. Total now: ${total}. ${total < 200 ? `Keep going — call add_keywords again with more keywords (need ${200 - total} more to reach 200).` : "You have 200+ keywords. You can now call generate_pdf."}`;
           } else if (toolName === "generate_pdf") {
             const pdfResult = await executeGeneratePdf(args, sessionId, userId, lastReport);
             result = pdfResult.result;
             file = pdfResult.file;
           } else if (toolName === "generate_csv") {
-            const csvResult = await executeGenerateCsv(args, sessionId, userId);
+            const csvResult = await executeGenerateCsv(args, sessionId, userId, lastReport);
             result = csvResult.result;
             file = csvResult.file;
           } else {
