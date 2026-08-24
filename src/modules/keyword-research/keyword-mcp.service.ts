@@ -15,7 +15,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = join(__dirname, "skill");
 
 // Load AIOS skill files at startup
-function loadSkillFiles(): { skill: string; agent: string; framework: string; metrics: string; templates: string; schema: string; manual: string } {
+function loadSkillFiles(): { skill: string; agent: string; framework: string; metrics: string; templates: string; schema: string; manual: string; pillar: string; cluster: string } {
   try {
     return {
       skill: fs.readFileSync(join(SKILL_DIR, "skills", "SKILL.md"), "utf-8"),
@@ -25,10 +25,12 @@ function loadSkillFiles(): { skill: string; agent: string; framework: string; me
       templates: fs.readFileSync(join(SKILL_DIR, "references", "keyword-industry-templates.md"), "utf-8"),
       schema: fs.readFileSync(join(SKILL_DIR, "keyword_report_schema.json"), "utf-8"),
       manual: fs.readFileSync(join(SKILL_DIR, "Manual.md"), "utf-8"),
+      pillar: fs.readFileSync(join(SKILL_DIR, "skills", "pillar-page-SKILL.md"), "utf-8"),
+      cluster: fs.readFileSync(join(SKILL_DIR, "skills", "cluster-page-SKILL.md"), "utf-8"),
     };
   } catch (err) {
     logger.error({ err }, "Failed to load keyword research skill files");
-    return { skill: "", agent: "", framework: "", metrics: "", templates: "", schema: "", manual: "" };
+    return { skill: "", agent: "", framework: "", metrics: "", templates: "", schema: "", manual: "", pillar: "", cluster: "" };
   }
 }
 
@@ -180,6 +182,81 @@ const TOOLS = [
           filename: { type: "string", description: "Output filename (without extension)" },
         },
         required: ["data"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "create_pillar_page",
+      description: "Create a full SEO pillar page as a markdown file. Use the PILLAR PAGE SKILL structure: H1 with primary keyword, answer-first intro, quick facts table, TOC with jump links, H2 sections (each linking to cluster pages), comparison table, trust section with expert quote, FAQ (3-6 questions), specific CTA, Article+FAQPage+Person schema (JSON-LD), and image prompts. BEFORE writing: use web_search to find top-ranking pages for the primary keyword, fetch 2-3 competitor URLs, analyze their content, and write a BETTER page that fills their gaps. Target 2,000-3,000 words. Save the result with save_content_file.",
+      parameters: {
+        type: "object",
+        properties: {
+          primaryKeyword: { type: "string", description: "The main keyword for the pillar page (used in H1)" },
+          clusterName: { type: "string", description: "Name of the keyword cluster this pillar covers" },
+          companyName: { type: "string", description: "Company name for trust section and CTA" },
+          h2Sections: { type: "array", items: { type: "string" }, description: "List of H2 section titles to include" },
+          clusterPageLinks: { type: "array", items: { type: "object", properties: { title: { type: "string" }, url: { type: "string" } } }, description: "Cluster pages this pillar links down to" },
+          language: { type: "string", description: "Language to write in (default: English)" },
+        },
+        required: ["primaryKeyword", "h2Sections"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "create_cluster_page",
+      description: "Create a full SEO cluster page as a markdown file. Use the CLUSTER PAGE SKILL structure: H1 matching primary keyword, answer-first intro (start with Yes/No if transactional), question-based H2s each with bolded ~40-word short answer + elaboration, table or bullet list, original expert quote, mini FAQ (2-4 questions), internal links (UP to pillar + 1-2 SIDEWAYS to related clusters), intent-matched CTA, Article+FAQPage schema (JSON-LD), and image prompts. BEFORE writing: use web_search to find top-ranking pages, fetch 1-2 competitor URLs, analyze gaps. Target 700-1,200 words. Save with save_content_file.",
+      parameters: {
+        type: "object",
+        properties: {
+          primaryKeyword: { type: "string", description: "The main keyword (H1 must match this near-verbatim)" },
+          pillarPageTitle: { type: "string", description: "Title of the pillar page this cluster links UP to" },
+          pillarPageUrl: { type: "string", description: "URL of the pillar page (use # if not yet published)" },
+          relatedClusters: { type: "array", items: { type: "object", properties: { title: { type: "string" }, url: { type: "string" } } }, description: "1-2 related cluster pages for sideways links" },
+          questionTopics: { type: "array", items: { type: "string" }, description: "PAA-style questions to use as H2s" },
+          intent: { type: "string", enum: ["informational", "transactional"], description: "Search intent — determines intro style and CTA" },
+          companyName: { type: "string", description: "Company name for CTA and trust" },
+          language: { type: "string", description: "Language to write in (default: English)" },
+        },
+        required: ["primaryKeyword", "questionTopics", "intent"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "update_content_page",
+      description: "Update an existing pillar or cluster page markdown file. Use this when the user asks to add, remove, rename, rewrite, or reorder sections. The AI reads the current file content, applies ONLY the requested change, updates the TOC automatically, updates schema if FAQ changes, and re-saves. Do NOT regenerate the whole article — only change what was requested.",
+      parameters: {
+        type: "object",
+        properties: {
+          fileId: { type: "string", description: "ID of the content file to update" },
+          action: { type: "string", enum: ["add_section", "remove_section", "rename_section", "rewrite_section", "reorder_sections", "rewrite_intro", "update_cta", "add_faqs", "update_schema"], description: "Type of edit to perform" },
+          sectionTitle: { type: "string", description: "Title of the section to modify (for add: the new title; for remove/rename/rewrite: the existing title)" },
+          newContent: { type: "string", description: "New content for the section (for add/rewrite), or new title (for rename)" },
+          afterSection: { type: "string", description: "For add_section: insert after this section (use 'intro' for right after intro)" },
+          faqItems: { type: "array", items: { type: "object", properties: { question: { type: "string" }, answer: { type: "string" } } }, description: "For add_faqs: list of Q&A pairs to add" },
+        },
+        required: ["fileId", "action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "save_content_file",
+      description: "Save a markdown content file (pillar page or cluster page) to the server. Returns a file ID and download link. Use this after create_pillar_page or create_cluster_page to save the generated content, OR after update_content_page to save the updated version.",
+      parameters: {
+        type: "object",
+        properties: {
+          content: { type: "string", description: "The full markdown content to save" },
+          filename: { type: "string", description: "Output filename (without extension), e.g. 'pillar-ai-agent-development'" },
+          fileType: { type: "string", enum: ["pillar", "cluster"], description: "Type of content page" },
+        },
+        required: ["content", "filename"],
       },
     },
   },
@@ -439,6 +516,206 @@ async function executeGenerateCsv(args: Record<string, unknown>, sessionId: stri
   }
 }
 
+// ─── Content Page (Pillar/Cluster) File Operations ───
+
+async function executeSaveContentFile(args: Record<string, unknown>, sessionId: string, userId: string): Promise<{ result: string; file?: FileResult }> {
+  const content = String(args.content || "");
+  const filename = ((args.filename as string) || "content_page").replace(/\.[^.]+$/, "");
+  const fileType = String(args.fileType || "pillar");
+
+  if (!content.trim()) return { result: "Save failed: no content provided." };
+
+  try {
+    const outputPath = path.join(OUTPUTS_DIR, `${filename}_${Date.now()}.md`);
+    fs.writeFileSync(outputPath, content, "utf-8");
+    const stat = fs.statSync(outputPath);
+
+    const agentJob = await prisma.agentJob.create({
+      data: { userId, prompt: `MCP ${fileType} page - session ${sessionId}`, status: "completed" },
+    });
+
+    const file = await prisma.generatedFile.create({
+      data: {
+        agentJobId: agentJob.id,
+        fileName: path.basename(outputPath),
+        filePath: outputPath,
+        fileType: "other",
+        mimeType: "text/markdown",
+        fileSize: stat.size,
+      },
+    });
+
+    return {
+      result: `Content file saved successfully. File ID: ${file.id}. Filename: ${file.fileName}. The user can download it now.`,
+      file: { fileId: file.id, fileName: file.fileName, fileType: "md" as any },
+    };
+  } catch (err) {
+    return { result: `Save error: ${err instanceof Error ? err.message : "Unknown"}` };
+  }
+}
+
+async function executeUpdateContentPage(args: Record<string, unknown>, sessionId: string, userId: string): Promise<{ result: string; file?: FileResult }> {
+  const fileId = String(args.fileId || "");
+  const action = String(args.action || "");
+  const sectionTitle = String(args.sectionTitle || "");
+  const newContent = String(args.newContent || "");
+  const afterSection = String(args.afterSection || "");
+
+  if (!fileId) return { result: "Update failed: no fileId provided." };
+
+  try {
+    // Find the file
+    const file = await prisma.generatedFile.findUnique({ where: { id: fileId } });
+    if (!file) return { result: `Update failed: file ${fileId} not found.` };
+
+    // Verify ownership
+    const job = await prisma.agentJob.findFirst({ where: { id: file.agentJobId, userId } });
+    if (!job) return { result: "Update failed: you don't own this file." };
+
+    // Read current content
+    let content = fs.readFileSync(file.filePath, "utf-8");
+
+    // Apply the edit based on action type
+    switch (action) {
+      case "add_section": {
+        const newSection = `\n## ${sectionTitle}\n\n${newContent}\n`;
+        if (afterSection === "intro" || !afterSection) {
+          // Insert after the first paragraph (intro)
+          const lines = content.split("\n");
+          let insertIdx = 0;
+          let foundFirstH2 = false;
+          for (let i = 0; i < lines.length; i++) {
+            if (lines[i].startsWith("## ")) {
+              insertIdx = i;
+              foundFirstH2 = true;
+              break;
+            }
+          }
+          if (foundFirstH2) {
+            lines.splice(insertIdx, 0, newSection);
+            content = lines.join("\n");
+          } else {
+            content += newSection;
+          }
+        } else {
+          // Insert after the specified section
+          const sectionRegex = new RegExp(`^(## ${afterSection.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})$`, "m");
+          const match = content.match(sectionRegex);
+          if (match && match.index !== undefined) {
+            const afterIdx = match.index + match[0].length;
+            // Find the next ## or end of that section
+            const rest = content.slice(afterIdx);
+            const nextH2 = rest.search(/\n## /);
+            const insertAt = nextH2 >= 0 ? afterIdx + nextH2 : content.length;
+            content = content.slice(0, insertAt) + newSection + content.slice(insertAt);
+          } else {
+            content += newSection;
+          }
+        }
+        // Update TOC if present
+        content = addToCT(content, sectionTitle);
+        break;
+      }
+      case "remove_section": {
+        // Remove the section and its content up to the next ## or end
+        const sectionRegex = new RegExp(`\\n?## ${sectionTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*?(?=\\n## |$)`, "s");
+        content = content.replace(sectionRegex, "");
+        // Remove from TOC
+        content = removeFromTOC(content, sectionTitle);
+        break;
+      }
+      case "rename_section": {
+        content = content.replace(`## ${sectionTitle}`, `## ${newContent}`);
+        content = updateTOCEntry(content, sectionTitle, newContent);
+        break;
+      }
+      case "rewrite_section": {
+        const sectionRegex = new RegExp(`(## ${sectionTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})[\\s\\S]*?(?=\\n## |$)`, "m");
+        content = content.replace(sectionRegex, `## ${sectionTitle}\n\n${newContent}\n`);
+        break;
+      }
+      case "rewrite_intro": {
+        // Replace everything before the first ## heading
+        const firstH2Idx = content.indexOf("\n## ");
+        if (firstH2Idx > 0) {
+          content = newContent + content.slice(firstH2Idx);
+        }
+        break;
+      }
+      case "update_cta": {
+        // Find and replace the CTA section
+        const ctaRegex = /(## .*(?:CTA|Call to Action|Ready to|Get Started|Book).*)[\s\S]*?(?=\n## |$)/i;
+        content = content.replace(ctaRegex, `## ${sectionTitle || "Ready to Get Started?"}\n\n${newContent}\n`);
+        break;
+      }
+      case "add_faqs": {
+        const faqItems = args.faqItems as Array<{ question: string; answer: string }>;
+        if (!Array.isArray(faqItems)) return { result: "Update failed: no FAQ items provided." };
+        let faqText = "";
+        for (const item of faqItems) {
+          faqText += `\n### ${item.question}\n\n${item.answer}\n`;
+        }
+        // Insert before the schema block or at the end of FAQ section
+        const schemaIdx = content.indexOf("## Schema");
+        if (schemaIdx > 0) {
+          content = content.slice(0, schemaIdx) + faqText + "\n" + content.slice(schemaIdx);
+        } else {
+          content += faqText;
+        }
+        break;
+      }
+      default:
+        return { result: `Update failed: unknown action '${action}'.` };
+    }
+
+    // Save updated content
+    fs.writeFileSync(file.filePath, content, "utf-8");
+    const stat = fs.statSync(file.filePath);
+
+    // Update file size in DB
+    await prisma.generatedFile.update({
+      where: { id: fileId },
+      data: { fileSize: stat.size },
+    });
+
+    return {
+      result: `Content updated successfully. Action: ${action}. File ID: ${file.id}. The user can download the updated file.`,
+      file: { fileId: file.id, fileName: file.fileName, fileType: "md" as any },
+    };
+  } catch (err) {
+    return { result: `Update error: ${err instanceof Error ? err.message : "Unknown"}` };
+  }
+}
+
+// Helper: add entry to TOC
+function addToCT(content: string, sectionTitle: string): string {
+  const tocLink = sectionTitle.toLowerCase().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-");
+  const tocEntry = `- [${sectionTitle}](#${tocLink})`;
+  // Find TOC section and add entry
+  const tocRegex = /(## Table of Contents[\s\S]*?)(?=\n## |$)/i;
+  const match = content.match(tocRegex);
+  if (match) {
+    const updatedToc = match[1].trimEnd() + "\n" + tocEntry + "\n";
+    return content.replace(match[1], updatedToc);
+  }
+  return content;
+}
+
+// Helper: remove entry from TOC
+function removeFromTOC(content: string, sectionTitle: string): string {
+  const tocLink = sectionTitle.toLowerCase().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-");
+  const tocEntryRegex = new RegExp(`- \\[${sectionTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\]\\(#${tocLink}\\)\\n?`, "i");
+  return content.replace(tocEntryRegex, "");
+}
+
+// Helper: update TOC entry
+function updateTOCEntry(content: string, oldTitle: string, newTitle: string): string {
+  const oldLink = oldTitle.toLowerCase().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-");
+  const newLink = newTitle.toLowerCase().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-");
+  const entryRegex = new RegExp(`- \\[${oldTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\]\\(#${oldLink}\\)`, "i");
+  return content.replace(entryRegex, `- [${newTitle}](#${newLink})`);
+}
+
 // ─── System Prompt ───
 
 function buildSystemPrompt(): string {
@@ -479,6 +756,12 @@ ${SKILL_FILES.schema}
 
 ### FULL MANUAL
 ${SKILL_FILES.manual}
+
+### PILLAR PAGE SKILL — How to write pillar pages
+${SKILL_FILES.pillar}
+
+### CLUSTER PAGE SKILL — How to write cluster pages
+${SKILL_FILES.cluster}
 
 ## YOUR ROLE
 
@@ -620,7 +903,74 @@ When the user asks for CSV, you MUST call generate_csv with ALL 200+ keywords as
 10. ALWAYS call save_keyword_report FIRST, then add_keywords 5+ times, THEN generate_pdf
 11. add_keywords APPENDS — call it multiple times to accumulate 200+ keywords
 12. Each add_keywords call should have 40-50 keywords — NOT all 200 at once
-13. LANGUAGE: ALWAYS respond in the SAME LANGUAGE as the user's last message. If the user writes in English, your entire response must be in English. The branding values from get_branding are raw data — keep them as data, but your own sentences, questions, and explanations must be in the user's language. NEVER mix Norwegian/English unless the user explicitly does`;
+13. LANGUAGE: ALWAYS respond in the SAME LANGUAGE as the user's last message. If the user writes in English, your entire response must be in English. The branding values from get_branding are raw data — keep them as data, but your own sentences, questions, and explanations must be in the user's language. NEVER mix Norwegian/English unless the user explicitly does
+
+## PILLAR PAGE & CLUSTER PAGE CREATION — WORKFLOW
+
+When the user asks to create a pillar page or cluster page from their keyword research:
+
+### Phase 1: SUGGEST STRUCTURE FIRST
+Before writing the full article, suggest the H2 sections to the user:
+- "I recommend these H2 sections for your pillar page on [topic]:"
+- List 5-8 H2 titles based on the keyword cluster data
+- Ask: "Want me to adjust any of these before I write the full page?"
+- WAIT for user confirmation
+
+### Phase 2: RESEARCH COMPETITORS
+After the user confirms the structure:
+1. web_search for the primary keyword — see what's ranking on page 1
+2. fetch_url 2-3 top competitor pages — read their content
+3. Analyze: what topics they cover, what they miss, word count, structure
+4. Identify content gaps you can fill
+
+### Phase 3: WRITE THE PAGE
+Use the PILLAR PAGE SKILL or CLUSTER PAGE SKILL structure from the skill files above.
+
+For PILLAR pages:
+- H1 with primary keyword
+- Answer-first intro (2-4 sentences, AI-Overview quotable)
+- Quick facts table
+- Table of contents with jump links
+- H2 sections (one per entity, each linking to cluster pages)
+- Comparison table
+- Trust section with expert quote
+- FAQ (3-6 questions)
+- Specific CTA (not generic "contact us")
+- Article + FAQPage + Person schema (JSON-LD)
+- Image prompts (featured + 2 in-content)
+- Target: 2,000-3,000 words
+
+For CLUSTER pages:
+- H1 matching primary keyword near-verbatim
+- Answer-first intro (start with Yes/No if transactional)
+- Question-based H2s (PAA/Reddit style)
+- Each H2: bolded ~40-word short answer + elaboration
+- Table or bullet list
+- Original expert quote
+- Mini FAQ (2-4 questions)
+- Internal links (UP to pillar + 1-2 SIDEWAYS)
+- Intent-matched CTA
+- Article + FAQPage schema (JSON-LD)
+- Image prompts (featured + 1 in-content)
+- Target: 700-1,200 words
+
+### Phase 4: SAVE THE FILE
+After writing the content, call save_content_file with:
+- content: the full markdown
+- filename: descriptive name (e.g. "pillar-ai-agent-development")
+- fileType: "pillar" or "cluster"
+
+### Phase 5: EDITS
+When the user asks to modify the page:
+- "remove section X" → update_content_page with action: "remove_section"
+- "rename X to Y" → update_content_page with action: "rename_section"
+- "add section about X after Y" → update_content_page with action: "add_section"
+- "rewrite section X" → update_content_page with action: "rewrite_section"
+- "make intro shorter" → update_content_page with action: "rewrite_intro"
+- "add 3 FAQs about X" → update_content_page with action: "add_faqs"
+- "change CTA to X" → update_content_page with action: "update_cta"
+
+The backend applies ONLY the requested change and re-saves. Do NOT regenerate the whole article.`;
 }
 
 // ─── Service ───
@@ -840,6 +1190,19 @@ export const keywordMcpService = {
             const csvResult = await executeGenerateCsv(args, sessionId, userId, lastReport);
             result = csvResult.result;
             file = csvResult.file;
+          } else if (toolName === "save_content_file") {
+            const contentResult = await executeSaveContentFile(args, sessionId, userId);
+            result = contentResult.result;
+            file = contentResult.file;
+          } else if (toolName === "create_pillar_page") {
+            // AI generates the content — we just acknowledge and tell it to save
+            result = `Pillar page content received. Now call save_content_file to save it as a downloadable markdown file. Make sure the content includes: H1, answer-first intro, quick facts table, TOC, all H2 sections, comparison table, trust section, FAQ, CTA, Article+FAQPage schema (JSON-LD), and image prompts.`;
+          } else if (toolName === "create_cluster_page") {
+            result = `Cluster page content received. Now call save_content_file to save it as a downloadable markdown file. Make sure the content includes: H1, answer-first intro, question-based H2s with bolded short answers, table/list, expert quote, mini FAQ, internal links (up to pillar + sideways), CTA, Article+FAQPage schema (JSON-LD), and image prompts.`;
+          } else if (toolName === "update_content_page") {
+            const updateResult = await executeUpdateContentPage(args, sessionId, userId);
+            result = updateResult.result;
+            file = updateResult.file;
           } else {
             result = `Unknown tool: ${toolName}`;
           }
