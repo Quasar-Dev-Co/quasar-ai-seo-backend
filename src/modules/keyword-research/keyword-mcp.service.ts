@@ -7,7 +7,7 @@ import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
 import { brandingService } from "../branding/branding.service.js";
-import { KEYWORD_PDF_DESIGN_SYSTEM } from "./keyword-report-design-system.js";
+import { buildKeywordPdfHtml } from "./build-pdf-html.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -103,14 +103,14 @@ const TOOLS = [
     type: "function",
     function: {
       name: "generate_pdf",
-      description: "Generate a PDF document from HTML content. The user can download the file. Call this when the user asks to download as PDF. CRITICAL: The HTML MUST include ALL keywords from the research (200+), not just a summary. Include full keyword tables, clusters, competitors, and analysis sections.",
+      description: "Generate a PDF document from the saved keyword report. The backend builds a professional 14-page PDF automatically from the data you saved with save_keyword_report. You do NOT need to provide HTML — just call this tool with a filename. IMPORTANT: You MUST call save_keyword_report FIRST with all keyword data, otherwise the PDF will be empty.",
       parameters: {
         type: "object",
         properties: {
-          html: { type: "string", description: "HTML content with inline CSS styling" },
+          html: { type: "string", description: "(Optional) Custom HTML. If omitted, the backend builds the PDF from your saved report data automatically." },
           filename: { type: "string", description: "Output filename (without extension)" },
         },
-        required: ["html"],
+        required: [],
       },
     },
   },
@@ -245,17 +245,27 @@ async function executeGetBranding(userId: string): Promise<string> {
   }
 }
 
-async function executeGeneratePdf(args: Record<string, unknown>, sessionId: string, userId: string): Promise<{ result: string; file?: FileResult }> {
-  const html = String(args.html || "");
+async function executeGeneratePdf(args: Record<string, unknown>, sessionId: string, userId: string, reportData?: Record<string, unknown>): Promise<{ result: string; file?: FileResult }> {
   const filename = ((args.filename as string) || "keyword_report").replace(/\.[^.]+$/, "");
-  if (!html.trim()) return { result: "PDF generation failed: no HTML content provided." };
+
+  // If we have saved report data, build the HTML on the backend (no token limits, all keywords included)
+  // Otherwise fall back to AI-provided HTML
+  let html: string;
+  if (reportData && Object.keys(reportData).length > 0) {
+    logger.info({ sessionId }, "Building PDF HTML from saved report data (backend-side, no token limit)");
+    html = buildKeywordPdfHtml(reportData as any);
+    if (!html.trim()) return { result: "PDF generation failed: could not build HTML from report data." };
+  } else {
+    html = String(args.html || "");
+    if (!html.trim()) return { result: "PDF generation failed: no HTML content provided and no saved report found." };
+  }
 
   try {
     const outputPath = path.join(OUTPUTS_DIR, `${filename}_${Date.now()}.pdf`);
     const scriptPath = path.resolve(process.cwd(), "scripts", "generate_file.py");
     const { stdout } = await execFileAsync("python3", [
       scriptPath, "pdf", outputPath, JSON.stringify({ html }),
-    ], { timeout: 120000, maxBuffer: 10 * 1024 * 1024 });
+    ], { timeout: 120000, maxBuffer: 50 * 1024 * 1024 });
 
     const result = JSON.parse(stdout.trim().split("\n").pop()!);
     if (!result.ok) return { result: `PDF generation failed: ${result.error}` };
@@ -389,12 +399,35 @@ When presenting results in chat:
 - Show top 10-20 keywords in a readable table format
 - Ask if the user wants to download as PDF or CSV
 
-## PDF GENERATION — CRITICAL
+## PDF GENERATION — HOW IT WORKS
 
-When the user asks for PDF, you MUST call generate_pdf with HTML that uses the design system below.
-The HTML MUST include ALL 200+ keywords in the Full Keyword Database section.
+When the user asks for PDF, just call generate_pdf with a filename. You do NOT need to generate HTML.
+The backend will automatically build a beautiful PDF from your saved keyword report data.
 
-${KEYWORD_PDF_DESIGN_SYSTEM}
+The generate_pdf tool will:
+1. Read the report data you saved with save_keyword_report
+2. Build a professional 14-page PDF with cover, tables, clusters, competitors, etc.
+3. Include ALL 200+ keywords in a full keyword database table
+
+IMPORTANT: For this to work, you MUST have called save_keyword_report FIRST with complete data.
+The saved report JSON MUST include:
+- company, industry, domain, location, date, reportId
+- totalKeywords, quickWinsCount, competitorsCount, clustersCount
+- summary: { totalKeywords, primaryKeywords, longTailKeywords, localKeywords, seasonalKeywords }
+- grades: { intentCoverage (A/B/C/D), difficultySpread, opportunityScore, clusterStrength }
+- topQuickWins: [3 keyword names]
+- biggestOpportunities: [3 keyword names]
+- topKeywords: [{ keyword, volume, kd, cpc, intent, priority }] (top 25-30)
+- allKeywords: [{ keyword, volume, kd, cpc, intent, priority, cluster }] (ALL 200+)
+- clusters: [{ name, theme, keywords: [5 names], count, strategy }] (8+)
+- contentGaps: [{ competitor, keyword, volume, gap, opportunity }]
+- competitors: [{ name, domain, traffic, topKeywords: [5], overlap }]
+- quickWins: [{ keyword, volume, kd, intent, action }] (15+)
+- serpFeatures: [{ keyword, feature, owner, difficulty, opportunity }] (8+)
+- seasonalKeywords: [{ keyword, trend, peakMonth, volume, opportunity }] (10+)
+- phases: [{ title, description, goal, targets: [keywords] }] (6 phases)
+
+If you call generate_pdf without saving a report first, it will fail.
 
 ## CSV GENERATION — CRITICAL
 
@@ -410,12 +443,13 @@ When the user asks for CSV, you MUST call generate_csv with ALL 200+ keywords as
 2. ALWAYS confirm with the user before starting research
 3. Use web_search at least 5 times for real data
 4. Be conversational — don't just dump results, guide the user
-5. When user asks for PDF, generate a COMPLETE HTML report with ALL keywords
+5. When user asks for PDF, just call generate_pdf with a filename — the backend builds the PDF from your saved report
 6. When user asks for CSV, generate a COMPLETE spreadsheet with ALL keywords
 7. Keep responses concise in chat — use tools for heavy lifting
 8. Ask questions when unclear — don't assume
 9. NEVER say "200+ keywords" if you only generated 10 — the count must be real
-10. The PDF and CSV MUST contain the SAME keywords as the saved report`;
+10. ALWAYS call save_keyword_report FIRST with all data, THEN call generate_pdf — the PDF is built from the saved data
+11. The save_keyword_report data MUST include allKeywords array with ALL 200+ keyword objects`;
 }
 
 // ─── Service ───
@@ -613,7 +647,7 @@ export const keywordMcpService = {
             lastReport = args.data as Record<string, unknown>;
             result = "Report saved successfully.";
           } else if (toolName === "generate_pdf") {
-            const pdfResult = await executeGeneratePdf(args, sessionId, userId);
+            const pdfResult = await executeGeneratePdf(args, sessionId, userId, lastReport);
             result = pdfResult.result;
             file = pdfResult.file;
           } else if (toolName === "generate_csv") {
