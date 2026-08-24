@@ -283,17 +283,45 @@ async function executeGetBranding(userId: string): Promise<string> {
       return "No branding information found in settings. Ask the user for their company name and website.";
     }
     const b = brandings[0];
-    return JSON.stringify({
-      companyName: b.companyName,
-      website: b.website,
-      industry: b.industry,
-      description: b.description,
-      tagline: b.tagline,
-      email: b.email,
-      phone: b.phone,
-      address: b.address,
-      defaultColor: b.defaultColor,
-    });
+
+    // Translate common Norwegian branding fields to English so the AI
+    // doesn't switch to Norwegian when presenting them to the user.
+    const translateNo = (val: string | null | undefined): string => {
+      if (!val) return "";
+      const map: Record<string, string> = {
+        "AI- og webutvikling": "AI & Web Development",
+        "AI- og webutvikling.": "AI & Web Development.",
+        "Skreddersydde AI-systemer": "Custom AI Systems",
+        "SaaS-plattformer": "SaaS Platforms",
+        "AI-agenter": "AI Agents",
+        "RAG-systemer": "RAG Systems",
+        "Arbeidsflytautomatisering": "Workflow Automation",
+        "Høytytende nettsteder": "High-Performance Websites",
+        "arbeidsflytautomatisering": "Workflow Automation",
+        "høytytende nettsteder": "High-Performance Websites",
+        "AI-agenter som driver virksomheten din døgnet rundt": "AI agents that run your business 24/7",
+        "USA og Europa": "USA and Europe",
+      };
+      let result = val;
+      for (const [no, en] of Object.entries(map)) {
+        result = result.replaceAll(no, en);
+      }
+      return result;
+    };
+
+    const data: Record<string, string> = {
+      companyName: b.companyName || "",
+      website: b.website || "",
+      industry: translateNo(b.industry),
+      description: translateNo(b.description),
+      tagline: translateNo(b.tagline),
+      email: b.email || "",
+      phone: b.phone || "",
+      address: b.address || "",
+      defaultColor: b.defaultColor || "",
+    };
+
+    return JSON.stringify(data) + "\n\nIMPORTANT: Present this data to the user in ENGLISH (or whatever language the user is speaking). Do NOT respond in Norwegian.";
   } catch (err) {
     return `Error getting branding: ${err instanceof Error ? err.message : "Unknown"}`;
   }
