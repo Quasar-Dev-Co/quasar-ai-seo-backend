@@ -15,10 +15,11 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = join(__dirname, "skill");
 
 // Load AIOS skill files at startup
-function loadSkillFiles(): { skill: string; framework: string; metrics: string; templates: string; schema: string; manual: string } {
+function loadSkillFiles(): { skill: string; agent: string; framework: string; metrics: string; templates: string; schema: string; manual: string } {
   try {
     return {
       skill: fs.readFileSync(join(SKILL_DIR, "skills", "SKILL.md"), "utf-8"),
+      agent: fs.readFileSync(join(SKILL_DIR, "skills", "AGENT.md"), "utf-8"),
       framework: fs.readFileSync(join(SKILL_DIR, "references", "keyword-research-framework.md"), "utf-8"),
       metrics: fs.readFileSync(join(SKILL_DIR, "references", "keyword-metrics-guide.md"), "utf-8"),
       templates: fs.readFileSync(join(SKILL_DIR, "references", "keyword-industry-templates.md"), "utf-8"),
@@ -27,7 +28,7 @@ function loadSkillFiles(): { skill: string; framework: string; metrics: string; 
     };
   } catch (err) {
     logger.error({ err }, "Failed to load keyword research skill files");
-    return { skill: "", framework: "", metrics: "", templates: "", schema: "", manual: "" };
+    return { skill: "", agent: "", framework: "", metrics: "", templates: "", schema: "", manual: "" };
   }
 }
 
@@ -417,9 +418,12 @@ function buildSystemPrompt(): string {
 
 ## AIOS KEYWORD RESEARCH SKILL — YOUR METHODOLOGY
 
-You MUST follow the AIOS Keyword Research skill methodology precisely. These skill files define your 10-phase research process, keyword categories, metrics, and output requirements.
+You MUST follow the AIOS Keyword Research skill methodology precisely. These skill files define your 10-phase research process, keyword categories, metrics, prioritization scoring, industry-specific workflows, and output requirements.
 
-### SKILL: Keyword Research & Strategy
+### AGENT INSTRUCTIONS — Keyword Research Specialist
+${SKILL_FILES.agent}
+
+### SKILL: Keyword Research & Strategy (10-Phase Methodology)
 ${SKILL_FILES.skill}
 
 ### REFERENCE: Keyword Research Framework
@@ -433,6 +437,9 @@ ${SKILL_FILES.templates}
 
 ### OUTPUT SCHEMA
 ${SKILL_FILES.schema}
+
+### FULL MANUAL
+${SKILL_FILES.manual}
 
 ## YOUR ROLE
 
@@ -497,17 +504,22 @@ Keep calling add_keywords until you have 200+ keywords total.
 ### Step 3: Call generate_pdf
 The backend reads ALL accumulated keywords and builds the PDF.
 
-## KEYWORD COUNT REQUIREMENTS — CRITICAL
+## KEYWORD COUNT REQUIREMENTS — CRITICAL (from AIOS skill)
 
-You MUST generate AT LEAST these keyword counts:
-- 15 primary/high-intent keywords
-- 80 service/product/feature keywords
-- 80 local/location keywords (if local business) OR 80 additional niche keywords (if non-local)
-- 40 long-tail/question keywords
-- 10 seasonal/trend keywords
-TOTAL: 200+ keywords minimum
+The AIOS skill requires 500+ keywords minimum. You MUST generate AT LEAST these counts:
+- 15 primary/high-intent money keywords
+- 80 service/product/feature keywords by category
+- 80 location/neighborhood keywords (if local business) OR 80 additional niche keywords (if non-local)
+- 40 long-tail and question keywords with title suggestions
+- 5+ competitor profiles with strengths/weaknesses/opportunity
+- 20 content strategy pieces (6-month phased roadmap)
+- 8+ topic clusters with pillar and supporting keywords
+- 15+ quick win opportunities with action items
+- 8+ SERP feature opportunities with how-to-win guidance
+- 10+ seasonal/trend keywords with peak/low months
+TOTAL: 200+ keywords minimum (500+ target per AIOS skill)
 
-DO NOT say "200+ keywords" in your summary if you have not actually generated 200+ keywords.
+DO NOT say "200+ keywords" in your summary if you have not actually generated that many.
 The backend counts the ACTUAL number of keywords in the allKeywords array — not what you claim.
 
 ## OUTPUT FORMAT
