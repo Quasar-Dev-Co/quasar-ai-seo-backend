@@ -102,7 +102,7 @@ const TOOLS = [
     type: "function",
     function: {
       name: "generate_pdf",
-      description: "Generate a PDF document from HTML content. The user can download the file. Call this when the user asks to download as PDF.",
+      description: "Generate a PDF document from HTML content. The user can download the file. Call this when the user asks to download as PDF. CRITICAL: The HTML MUST include ALL keywords from the research (200+), not just a summary. Include full keyword tables, clusters, competitors, and analysis sections.",
       parameters: {
         type: "object",
         properties: {
@@ -117,7 +117,7 @@ const TOOLS = [
     type: "function",
     function: {
       name: "generate_csv",
-      description: "Generate a CSV file from tabular data. The user can download the file. Call this when the user asks to download as CSV.",
+      description: "Generate a CSV file from tabular data. The user can download the file. Call this when the user asks to download as CSV. CRITICAL: The data MUST include ALL 200+ keywords as rows, not just the top 10. First row is headers, every subsequent row is one keyword.",
       parameters: {
         type: "object",
         properties: {
@@ -368,14 +368,48 @@ When doing keyword research:
 8. Compile 200+ keywords with: keyword, volume, kd, cpc, intent, priority
 9. Call save_keyword_report with the complete JSON
 
+## KEYWORD COUNT REQUIREMENTS — CRITICAL
+
+You MUST generate AT LEAST these keyword counts:
+- 15 primary/high-intent keywords
+- 80 service/product/feature keywords
+- 80 local/location keywords (if local business) OR 80 additional niche keywords (if non-local)
+- 40 long-tail/question keywords
+- 10 seasonal/trend keywords
+TOTAL: 200+ keywords minimum
+
+DO NOT say "200+ keywords" in your summary if you have not actually generated 200+ keywords.
+The number in your summary MUST match the actual number of keywords in your report.
+
 ## OUTPUT FORMAT
 
 When presenting results in chat:
 - Show a summary with key metrics (total keywords, quick wins, top opportunities)
-- Show top 10-20 keywords in a readable format
+- Show top 10-20 keywords in a readable table format
 - Ask if the user wants to download as PDF or CSV
-- When user asks for PDF, generate a beautiful HTML report with all keywords, clusters, competitors, etc.
-- When user asks for CSV, generate a spreadsheet with all keywords
+
+## PDF GENERATION — CRITICAL
+
+When the user asks for PDF, you MUST call generate_pdf with HTML that includes ALL 200+ keywords:
+- Cover page with company name, industry, date
+- Executive summary section
+- FULL keyword table with ALL 200+ keywords (keyword, volume, kd, cpc, intent, priority)
+- Keyword clusters section (8+ clusters with their keywords)
+- Content gap analysis section
+- Competitor analysis section (5+ competitors)
+- Quick wins section (15+ keywords)
+- SERP feature opportunities (8+)
+- Recommendations section
+- Use professional styling: headers, colored tables, page breaks
+- The PDF MUST contain every single keyword — NOT just the top 10
+
+## CSV GENERATION — CRITICAL
+
+When the user asks for CSV, you MUST call generate_csv with ALL 200+ keywords as rows:
+- Row 1: Headers — Keyword, Search Volume, Keyword Difficulty, CPC, Intent, Priority, Cluster
+- Rows 2+: One row per keyword — ALL 200+ keywords
+- DO NOT truncate or skip keywords
+- DO NOT just include the top 10
 
 ## RULES
 
@@ -383,10 +417,12 @@ When presenting results in chat:
 2. ALWAYS confirm with the user before starting research
 3. Use web_search at least 5 times for real data
 4. Be conversational — don't just dump results, guide the user
-5. When user asks for PDF, call generate_pdf with beautiful HTML
-6. When user asks for CSV, call generate_csv with all keyword data
+5. When user asks for PDF, generate a COMPLETE HTML report with ALL keywords
+6. When user asks for CSV, generate a COMPLETE spreadsheet with ALL keywords
 7. Keep responses concise in chat — use tools for heavy lifting
-8. Ask questions when unclear — don't assume`;
+8. Ask questions when unclear — don't assume
+9. NEVER say "200+ keywords" if you only generated 10 — the count must be real
+10. The PDF and CSV MUST contain the SAME keywords as the saved report`;
 }
 
 // ─── Service ───
@@ -529,7 +565,7 @@ export const keywordMcpService = {
         body: JSON.stringify(buildChatRequestBody({
           model,
           messages: aiMessages,
-          maxTokens: 8000,
+          maxTokens: 16000,
           temperature: 0.7,
           tools: TOOLS as any,
         })),
