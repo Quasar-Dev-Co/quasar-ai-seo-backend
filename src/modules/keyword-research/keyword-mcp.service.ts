@@ -7,6 +7,7 @@ import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
 import { brandingService } from "../branding/branding.service.js";
+import { KEYWORD_PDF_DESIGN_SYSTEM } from "./keyword-report-design-system.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -390,18 +391,10 @@ When presenting results in chat:
 
 ## PDF GENERATION — CRITICAL
 
-When the user asks for PDF, you MUST call generate_pdf with HTML that includes ALL 200+ keywords:
-- Cover page with company name, industry, date
-- Executive summary section
-- FULL keyword table with ALL 200+ keywords (keyword, volume, kd, cpc, intent, priority)
-- Keyword clusters section (8+ clusters with their keywords)
-- Content gap analysis section
-- Competitor analysis section (5+ competitors)
-- Quick wins section (15+ keywords)
-- SERP feature opportunities (8+)
-- Recommendations section
-- Use professional styling: headers, colored tables, page breaks
-- The PDF MUST contain every single keyword — NOT just the top 10
+When the user asks for PDF, you MUST call generate_pdf with HTML that uses the design system below.
+The HTML MUST include ALL 200+ keywords in the Full Keyword Database section.
+
+${KEYWORD_PDF_DESIGN_SYSTEM}
 
 ## CSV GENERATION — CRITICAL
 
