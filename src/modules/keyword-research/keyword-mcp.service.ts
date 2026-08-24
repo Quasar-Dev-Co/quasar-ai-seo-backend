@@ -506,7 +506,7 @@ export const keywordMcpService = {
     });
   },
 
-  async sendMessage(userId: string, sessionId: string, userMessage: string): Promise<{
+  async sendMessage(userId: string, sessionId: string, userMessage: string, selectedModel?: string): Promise<{
     response: string;
     toolCalls?: Array<{ name: string; args: Record<string, unknown>; result?: string }>;
     files?: Array<{ fileId: string; fileName: string; fileType: string }>;
@@ -526,7 +526,8 @@ export const keywordMcpService = {
 
     const apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
     const apiKey = providerConfig.apiKey;
-    const model = providerConfig.defaultModel;
+    // Use the model selected by the user in the UI, fall back to the provider default
+    const model = selectedModel || providerConfig.defaultModel;
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
