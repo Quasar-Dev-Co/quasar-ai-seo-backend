@@ -525,6 +525,71 @@ async function executeSaveContentFile(args: Record<string, unknown>, sessionId: 
 
   if (!content.trim()) return { result: "Save failed: no content provided." };
 
+  // ─── Validate required pillar/cluster elements ───
+  const warnings: string[] = [];
+  const isPillar = fileType === "pillar";
+  const isCluster = fileType === "cluster";
+
+  if (isPillar || isCluster) {
+    // Check H2 count vs TOC count
+    const h2Matches = content.match(/^## [^#]/gm) || [];
+    const tocMatches = content.match(/^\s*-\s*\[.+?\]\(#.+?\)/gm) || [];
+    const h2Count = h2Matches.length;
+    const tocCount = tocMatches.length;
+    if (h2Count !== tocCount && tocCount > 0) {
+      warnings.push(`TOC mismatch: ${h2Count} H2 sections but ${tocCount} TOC entries. They MUST match.`);
+    }
+    if (tocCount === 0) {
+      warnings.push("No table of contents found. Pillar/cluster pages MUST have a TOC.");
+    }
+
+    // Check for E-E-A-T / trust section (pillar only)
+    if (isPillar) {
+      const hasTrustSection = /trust|e-e-a-t|expert|why\s.*brand|our\s+team/i.test(content);
+      const hasExpertQuote = /"[^"]{20,}"/.test(content) && /expert|founder|ceo|lead|director|head\s+of/i.test(content);
+      if (!hasTrustSection) {
+        warnings.push("Missing Trust/E-E-A-T section. Pillar pages MUST have a trust section with a named expert and quote.");
+      }
+      if (!hasExpertQuote) {
+        warnings.push("Missing expert quote. The trust section MUST include a specific quote from a named expert.");
+      }
+      // Check for Person schema
+      if (!/"@type"\s*:\s*"Person"/i.test(content)) {
+        warnings.push("Missing Person schema. Pillar pages MUST include Article + FAQPage + Person JSON-LD. Person schema is absent.");
+      }
+    }
+
+    // Check for FAQ
+    if (!/faq|frequently\s+asked/i.test(content)) {
+      warnings.push("Missing FAQ section. Both pillar and cluster pages MUST have a FAQ.");
+    }
+
+    // Check for FAQPage schema
+    if (!/"@type"\s*:\s*"FAQPage"/i.test(content)) {
+      warnings.push("Missing FAQPage schema. JSON-LD MUST include FAQPage.");
+    }
+
+    // Check for Article schema
+    if (!/"@type"\s*:\s*"Article"/i.test(content)) {
+      warnings.push("Missing Article schema. JSON-LD MUST include Article.");
+    }
+
+    // Check for CTA
+    if (!/book|schedule|get\s+started|contact|call|sign\s+up|try|download|request/i.test(content)) {
+      warnings.push("Missing CTA. Pages MUST end with a specific call-to-action.");
+    }
+
+    // Check for internal links
+    if (!/\]\(#\)/.test(content) && !/\]\(https?:\/\//.test(content)) {
+      warnings.push("No internal links found. Pillar pages need downward links to clusters; cluster pages need upward+sideways links.");
+    }
+
+    // Check for image prompts
+    if (!/image\s+prompt|featured\s+image|in-content\s+image/i.test(content)) {
+      warnings.push("Missing image prompts. Pages MUST include featured + in-content image prompts.");
+    }
+  }
+
   try {
     const outputPath = path.join(OUTPUTS_DIR, `${filename}_${Date.now()}.md`);
     fs.writeFileSync(outputPath, content, "utf-8");
@@ -545,8 +610,15 @@ async function executeSaveContentFile(args: Record<string, unknown>, sessionId: 
       },
     });
 
+    let resultMsg = `Content file saved successfully. File ID: ${file.id}. Filename: ${file.fileName}. The user can download it now.`;
+    if (warnings.length > 0) {
+      resultMsg += `\n\n⚠️ VALIDATION WARNINGS (the file was saved, but these elements may be missing):\n`;
+      warnings.forEach((w) => { resultMsg += `- ${w}\n`; });
+      resultMsg += `\nConsider asking the user if they want to fix these before publishing.`;
+    }
+
     return {
-      result: `Content file saved successfully. File ID: ${file.id}. Filename: ${file.fileName}. The user can download it now.`,
+      result: resultMsg,
       file: { fileId: file.id, fileName: file.fileName, fileType: "md" as any },
     };
   } catch (err) {
@@ -944,33 +1016,59 @@ Only after the user confirms the structure:
 ### Step 4: WRITE AND SHOW IN CHAT — DO NOT SAVE YET
 Write the full page using the PILLAR PAGE SKILL or CLUSTER PAGE SKILL structure.
 
-For PILLAR pages:
-- H1 with primary keyword
-- Answer-first intro (2-4 sentences, AI-Overview quotable)
-- Quick facts table
-- Table of contents with jump links
-- H2 sections (one per entity, each linking to cluster pages)
-- Comparison table
-- Trust section with expert quote
-- FAQ (3-6 questions)
-- Specific CTA (not generic "contact us")
-- Article + FAQPage + Person schema (JSON-LD)
-- Image prompts (featured + 2 in-content)
-- Target: 2,000-3,000 words
+#### PILLAR PAGE — MANDATORY ELEMENTS (ALL of these MUST be present, no exceptions):
 
-For CLUSTER pages:
-- H1 matching primary keyword near-verbatim
-- Answer-first intro (start with Yes/No if transactional)
-- Question-based H2s (PAA/Reddit style)
-- Each H2: bolded ~40-word short answer + elaboration
-- Table or bullet list
-- Original expert quote
-- Mini FAQ (2-4 questions)
-- Internal links (UP to pillar + 1-2 SIDEWAYS)
-- Intent-matched CTA
-- Article + FAQPage schema (JSON-LD)
-- Image prompts (featured + 1 in-content)
-- Target: 700-1,200 words
+1. **H1** — MUST contain the primary keyword near-verbatim
+2. **Answer-first intro** — 2-4 sentences, quotable by AI Overviews. No "In today's world" openers.
+3. **Quick facts table** — Service, best for, stages, capabilities, etc.
+4. **Table of contents** — MUST have one entry per H2. Before finishing, count your TOC entries and count your H2s — they MUST match exactly. If you have 13 H2s, you need 13 TOC entries. This is the #1 most common defect.
+5. **H2 sections** — One per entity/topic. Each H2 that maps to a cluster page MUST link to it.
+6. **Comparison table** — Compare something genuinely useful (self-service vs guided, internal vs partner, etc.), NOT brand-vs-brand.
+7. **Trust/E-E-A-T section** — MUST include:
+   - A named expert (real person name, not "our team")
+   - A specific quote from that expert (not generic)
+   - A short "Why [Brand]" paragraph
+   - A link to the expert's author page (use (#) placeholder if no real URL)
+   - If you don't have a real expert name, ask the user before writing this section
+8. **FAQ** — 3-6 questions with H3 subheadings, each with a clear answer
+9. **CTA** — MUST be specific (e.g. "Book a discovery call"), never "Contact us"
+10. **Schema** — MUST include ALL THREE JSON-LD types in one @graph block:
+    - **Article** (headline, description, author, publisher, mainEntityOfPage, dateModified)
+    - **FAQPage** (one Question per FAQ entry, with acceptedAnswer)
+    - **Person** (name of the expert, jobTitle, worksFor → the brand)
+    - Missing Person schema is a critical defect. Do NOT skip it.
+11. **Image prompts** — Featured image + 2 in-content image prompts with full details
+12. **Word count** — 2,000-3,000 words. Don't pad, but don't skip required sections either.
+
+#### CLUSTER PAGE — MANDATORY ELEMENTS (ALL of these MUST be present):
+
+1. **H1** — MUST match primary keyword near-verbatim
+2. **Answer-first intro** — Start with Yes/No if transactional intent
+3. **Question-based H2s** — PAA/Reddit style questions as H2 headings
+4. **Short answers** — Each H2 MUST have a bolded ~40-word standalone answer BEFORE the elaboration
+5. **Table or bullet list** — At least one in the body
+6. **Original expert quote** — A specific quote, not generic filler
+7. **Mini FAQ** — 2-4 questions
+8. **Internal links** — MUST include:
+   - UPWARD link to the pillar page (use (#) placeholder if no URL)
+   - 1-2 SIDEWAYS links to related cluster pages
+9. **CTA** — Intent-matched, specific
+10. **Schema** — Article + FAQPage JSON-LD (Person optional for cluster pages)
+11. **Image prompts** — Featured + 1 in-content
+12. **Word count** — 700-1,200 words
+
+#### SELF-CHECK — RUN THIS BEFORE SHOWING CONTENT:
+Before you show the page to the user, verify EACH item below.
+If ANY item is missing, fix it BEFORE showing the content.
+
+□ Count H2 headings: ___
+□ Count TOC entries: ___
+□ Are they equal? If NO, fix the TOC now.
+□ Is there a Trust/E-E-A-T section with a named expert and quote? If NO, add it.
+□ Does the schema include Person (for pillar) with the expert's name? If NO, add it.
+□ Is the CTA specific (not "Contact us")? If NO, rewrite it.
+□ Are internal links present (downward for pillar, upward+sideways for cluster)? If NO, add them.
+□ Any fabricated stats? If YES, remove or mark as estimate.
 
 Show the FULL content in your chat response as markdown.
 Then ask: "Here's your [pillar/cluster] page. Review it and tell me if you want any 
