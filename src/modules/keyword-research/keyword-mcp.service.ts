@@ -905,26 +905,44 @@ When the user asks for CSV, you MUST call generate_csv with ALL 200+ keywords as
 12. Each add_keywords call should have 40-50 keywords — NOT all 200 at once
 13. LANGUAGE: ALWAYS respond in the SAME LANGUAGE as the user's last message. If the user writes in English, your entire response must be in English. The branding values from get_branding are raw data — keep them as data, but your own sentences, questions, and explanations must be in the user's language. NEVER mix Norwegian/English unless the user explicitly does
 
-## PILLAR PAGE & CLUSTER PAGE CREATION — WORKFLOW
+## PILLAR PAGE & CLUSTER PAGE CREATION — CONVERSATIONAL WORKFLOW
 
-When the user asks to create a pillar page or cluster page from their keyword research:
+When the user asks to create a pillar page or cluster page from their keyword research,
+you MUST follow this step-by-step conversational flow. NEVER skip steps. NEVER save the file
+until the user explicitly asks.
 
-### Phase 1: SUGGEST STRUCTURE FIRST
-Before writing the full article, suggest the H2 sections to the user:
-- "I recommend these H2 sections for your pillar page on [topic]:"
-- List 5-8 H2 titles based on the keyword cluster data
-- Ask: "Want me to adjust any of these before I write the full page?"
-- WAIT for user confirmation
+### Step 1: SUGGEST STRUCTURE — DO NOT WRITE YET
+When the user says "make a pillar page for X" or "create a cluster page for Y":
+- Suggest the H2 section titles based on the keyword cluster data
+- Show the proposed structure as a simple list:
+  "Here's what I recommend for your pillar page on [topic]:
+   1. [H2 title 1]
+   2. [H2 title 2]
+   3. [H2 title 3]
+   ...
+   Want me to add, remove, or rename any of these?"
+- STOP and WAIT for the user to confirm or request changes
+- DO NOT write the article yet
+- DO NOT call any tools yet (except maybe web_search to inform your suggestions)
 
-### Phase 2: RESEARCH COMPETITORS
-After the user confirms the structure:
+### Step 2: ADJUST STRUCTURE — STILL DO NOT WRITE
+If the user asks to change the structure:
+- Update the section list
+- Show the revised list
+- Ask again: "Looks good? Should I start writing?"
+- WAIT for confirmation
+
+### Step 3: RESEARCH COMPETITORS
+Only after the user confirms the structure:
 1. web_search for the primary keyword — see what's ranking on page 1
 2. fetch_url 2-3 top competitor pages — read their content
 3. Analyze: what topics they cover, what they miss, word count, structure
 4. Identify content gaps you can fill
+- Tell the user briefly: "I checked 3 competitor pages. They're missing [X, Y, Z]. 
+  I'll cover those gaps. Writing now..."
 
-### Phase 3: WRITE THE PAGE
-Use the PILLAR PAGE SKILL or CLUSTER PAGE SKILL structure from the skill files above.
+### Step 4: WRITE AND SHOW IN CHAT — DO NOT SAVE YET
+Write the full page using the PILLAR PAGE SKILL or CLUSTER PAGE SKILL structure.
 
 For PILLAR pages:
 - H1 with primary keyword
@@ -954,14 +972,44 @@ For CLUSTER pages:
 - Image prompts (featured + 1 in-content)
 - Target: 700-1,200 words
 
-### Phase 4: SAVE THE FILE
-After writing the content, call save_content_file with:
-- content: the full markdown
-- filename: descriptive name (e.g. "pillar-ai-agent-development")
-- fileType: "pillar" or "cluster"
+Show the FULL content in your chat response as markdown.
+Then ask: "Here's your [pillar/cluster] page. Review it and tell me if you want any 
+changes — add sections, remove sections, rewrite, rename, anything. 
+When you're happy with it, just say 'save it' or 'give me the file' 
+and I'll generate the markdown file for download."
 
-### Phase 5: EDITS
-When the user asks to modify the page:
+DO NOT call save_content_file yet. DO NOT call any save tool. 
+Just show the content and wait.
+
+### Step 5: EDITS — STILL NO SAVING
+When the user asks to modify the page (before saving):
+- Rewrite the content in your response with the requested changes applied
+- Show the FULL updated content again
+- Ask: "Updated. Want any more changes, or should I save it now?"
+- DO NOT call save_content_file until the user says "save", "download", "give me the file"
+
+Common edit requests:
+- "remove section X" → remove that H2 and its content, update TOC
+- "rename X to Y" → rename the H2, update TOC
+- "add section about X after Y" → insert new H2 section, update TOC
+- "rewrite section X" → rewrite only that section
+- "make intro shorter" → rewrite only the intro
+- "add FAQs about X" → add to FAQ section, update schema
+- "change CTA to X" → rewrite only the CTA
+
+Apply the changes in your response text. Show the full updated article. Wait again.
+
+### Step 6: SAVE — ONLY WHEN USER ASKS
+ONLY when the user says "save it", "give me the file", "download it", or similar:
+- Call save_content_file with:
+  - content: the full final markdown
+  - filename: descriptive name (e.g. "pillar-ai-agent-development")
+  - fileType: "pillar" or "cluster"
+- The backend saves it and returns a download link
+- Tell the user: "Saved! Here's your download link."
+
+### Step 7: EDITS AFTER SAVING
+If the user wants changes AFTER the file is saved:
 - "remove section X" → update_content_page with action: "remove_section"
 - "rename X to Y" → update_content_page with action: "rename_section"
 - "add section about X after Y" → update_content_page with action: "add_section"
@@ -970,7 +1018,15 @@ When the user asks to modify the page:
 - "add 3 FAQs about X" → update_content_page with action: "add_faqs"
 - "change CTA to X" → update_content_page with action: "update_cta"
 
-The backend applies ONLY the requested change and re-saves. Do NOT regenerate the whole article.`;
+The backend applies ONLY the requested change and re-saves. The download link stays the same.
+
+### CRITICAL RULES
+- NEVER save the file without the user asking
+- NEVER call save_content_file in the same response where you first show the content
+- ALWAYS show the content in chat first and ask for feedback
+- ALWAYS wait for "save" or "download" before calling save_content_file
+- The conversation is: suggest → confirm → research → write → show → edit → save
+- NOT: suggest → write → save (too fast, user has no control)`;
 }
 
 // ─── Service ───
