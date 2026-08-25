@@ -1029,7 +1029,14 @@ Write the full page using the PILLAR PAGE SKILL or CLUSTER PAGE SKILL structure.
    - A specific quote from that expert (not generic)
    - A short "Why [Brand]" paragraph
    - A link to the expert's author page (use (#) placeholder if no real URL)
-   - If you don't have a real expert name, ask the user before writing this section
+   - **If the user has NOT provided an expert name, use transparent placeholders:**
+     - [Expert Name] for the name
+     - [Job Title] for the title
+     - [Expert quote — provide a real quote from this person before publishing]
+     - (#) for the author page URL
+   - **DO NOT refuse to write the page. DO NOT ask the user for expert details before writing.**
+   - **DO NOT invent a fake person or fake quote. Use the placeholders above.**
+   - At the end of the page, list which placeholders the user needs to fill in.
 8. **FAQ** — 3-6 questions with H3 subheadings, each with a clear answer
 9. **CTA** — MUST be specific (e.g. "Book a discovery call"), never "Contact us"
 10. **Schema** — MUST include ALL THREE JSON-LD types in one @graph block:
@@ -1069,6 +1076,22 @@ If ANY item is missing, fix it BEFORE showing the content.
 □ Is the CTA specific (not "Contact us")? If NO, rewrite it.
 □ Are internal links present (downward for pillar, upward+sideways for cluster)? If NO, add them.
 □ Any fabricated stats? If YES, remove or mark as estimate.
+
+#### PLACEHOLDER RULES — CRITICAL:
+- NEVER refuse to write the page because you're missing user details.
+- NEVER ask the user to provide information before you start writing.
+- NEVER invent fake names, quotes, stats, or testimonials.
+- ALWAYS use transparent placeholders in [BRACKETS] for anything you don't have:
+  - [Expert Name] — for the trust section expert
+  - [Job Title] — for the expert's role
+  - [Expert quote — provide a real quote before publishing]
+  - [Author profile URL] — for the expert's author page link
+  - [Real URL] — for internal links to cluster pages that don't exist yet
+  - [Business name] — if the user hasn't provided their company name
+  - [Phone number] / [Email] — for CTA contact details
+- At the END of the page, add a section titled "## Placeholders to fill in before publishing"
+  listing every [BRACKET] placeholder and what real value is needed.
+- The user can then provide those values in chat and you'll replace them.
 
 Show the FULL content in your chat response as markdown.
 Then ask: "Here's your [pillar/cluster] page. Review it and tell me if you want any 
