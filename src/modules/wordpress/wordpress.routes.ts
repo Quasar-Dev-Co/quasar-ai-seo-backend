@@ -24,6 +24,8 @@ import {
   listModelsController,
   generateImagesController,
   serveImageController,
+  listContentFilesController,
+  suggestTopicsController,
 } from "./wordpress.controller.js";
 import { requireAuth } from "../auth/auth.middleware.js";
 
@@ -63,6 +65,10 @@ wordpressRouter.patch("/generation-jobs/:jobId/result", requireAuth, updateJobRe
 
 // AI models
 wordpressRouter.get("/models", requireAuth, listModelsController);
+
+// Content files (saved pillar/cluster pages from Quasar MCP)
+wordpressRouter.get("/content-files", requireAuth, listContentFilesController);
+wordpressRouter.post("/content-files/:fileId/suggest-topics", requireAuth, suggestTopicsController);
 
 // Image generation via OpenAI gpt-image-2
 wordpressRouter.post("/generate-images", requireAuth, generateImagesController);

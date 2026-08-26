@@ -115,6 +115,152 @@ interface GeneratedContent {
 
 export const wordpressService = {
   /**
+   * List saved content files (MD) from the Quasar MCP / keyword-research module.
+   * These are pillar/cluster pages saved via the MCP that can be used as
+   * reference context for post generation.
+   */
+  async listContentFiles(userId: string) {
+    const files = await prisma.generatedFile.findMany({
+      where: {
+        fileType: "other",
+        mimeType: "text/markdown",
+        agentJob: { userId },
+      },
+      include: {
+        agentJob: { select: { prompt: true, createdAt: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    return files.map((f) => ({
+      id: f.id,
+      fileName: f.fileName,
+      fileSize: f.fileSize,
+      createdAt: f.createdAt,
+      jobPrompt: f.agentJob?.prompt || "",
+    }));
+  },
+
+  /**
+   * Read a saved content file's markdown content.
+   */
+  async readContentFile(userId: string, fileId: string): Promise<string | null> {
+    const file = await prisma.generatedFile.findUnique({
+      where: { id: fileId },
+      include: { agentJob: { select: { userId: true } } },
+    });
+    if (!file || file.agentJob?.userId !== userId) return null;
+    if (!fs.existsSync(file.filePath)) return null;
+    return fs.readFileSync(file.filePath, "utf-8");
+  },
+
+  /**
+   * Suggest cluster post topics from a saved pillar page.
+   * Reads the pillar MD, extracts H2 headings, and asks the AI to suggest
+   * cluster post topics based on those sections.
+   */
+  async suggestTopicsFromPillar(userId: string, fileId: string): Promise<{ topics: { title: string; keyword: string; description: string }[] }> {
+    const content = await this.readContentFile(userId, fileId);
+    if (!content) throw new WordPressServiceError("File not found or not accessible.", 404);
+
+    // Extract H2 headings from the pillar page
+    const h2Matches = content.match(/^## (.+)$/gm) || [];
+    const h2s = h2Matches.map((h) => h.replace(/^## /, "").trim()).filter((h) =>
+      !h.toLowerCase().startsWith("image prompt") &&
+      !h.toLowerCase().startsWith("schema") &&
+      !h.toLowerCase().startsWith("placeholder") &&
+      !h.toLowerCase().includes("frequently asked")
+    );
+
+    // Extract H1
+    const h1Match = content.match(/^# (.+)$/m);
+    const h1 = h1Match ? h1Match[1].trim() : "Pillar Page";
+
+    const providerConfig = await aiProviderService.getUserProvider(userId);
+    if (!providerConfig) {
+      throw new WordPressServiceError("No AI provider configured. Go to Settings → AI Provider to add your API key.", 400);
+    }
+
+    const apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
+    const apiKey = providerConfig.apiKey;
+    const defaultModel = providerConfig.defaultModel;
+
+    const systemPrompt = `You are an SEO content strategist. The user has a pillar page and wants to create cluster posts that link up to it.
+
+Pillar page title: ${h1}
+
+Pillar page H2 sections:
+${h2s.map((h, i) => `${i + 1}. ${h}`).join("\n")}
+
+Based on the pillar page structure, suggest 8-10 cluster post topics. Each cluster post should:
+- Cover ONE specific sub-topic from the pillar in depth
+- Target a long-tail or question-based keyword
+- Link UP to the pillar page
+- Be narrow enough for a 700-1200 word article
+
+Return ONLY valid JSON (no markdown fences):
+{
+  "topics": [
+    {
+      "title": "Catchy SEO title for the cluster post (max 60 chars)",
+      "keyword": "primary keyword the post targets",
+      "description": "1-2 sentence description of what the post covers"
+    }
+  ]
+}`;
+
+    const url = `${apiUrl}/chat/completions`;
+    const body = buildChatRequestBody({
+      model: defaultModel,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: `Suggest cluster post topics for this pillar page. Return JSON only.` },
+      ],
+      maxTokens: 2000,
+      stream: false,
+    });
+
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    };
+    if (apiUrl.includes("openrouter.ai")) {
+      headers["HTTP-Referer"] = env.APP_URL;
+      headers["X-Title"] = env.APP_NAME;
+    }
+
+    const resp = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+
+    if (!resp.ok) {
+      const text = await resp.text();
+      throw new WordPressServiceError(`AI API error: ${resp.status} - ${text.slice(0, 200)}`, 500);
+    }
+
+    const data = await resp.json() as { choices: { message: { content: string } }[] };
+    const rawContent = data.choices?.[0]?.message?.content || "";
+
+    // Parse JSON from response (strip markdown fences if present)
+    const jsonStr = rawContent.replace(/```json?\n?/g, "").replace(/```/g, "").trim();
+    try {
+      const parsed = JSON.parse(jsonStr);
+      return { topics: parsed.topics || [] };
+    } catch {
+      // Fallback: try to extract with regex
+      const match = jsonStr.match(/\{[\s\S]*\}/);
+      if (match) {
+        try {
+          const parsed = JSON.parse(match[0]);
+          return { topics: parsed.topics || [] };
+        } catch {}
+      }
+      return { topics: [] };
+    }
+  },
+
+  /**
    * Generate SEO-optimized content from a prompt using the user's configured AI provider.
    */
   async generateContent(userId: string, params: {
@@ -885,6 +1031,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     siteId?: string;
     images?: string[];
     brandingId?: string;
+    contentFileId?: string;
   }) {
     const job = await prisma.generationJob.create({
       data: {
@@ -898,14 +1045,14 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       },
     });
 
-    this.runGenerationLoop(job.id, userId, params.prompt, params.companyName, params.skillId, params.model, params.siteId, params.images, params.url, params.brandingId).catch((error) => {
+    this.runGenerationLoop(job.id, userId, params.prompt, params.companyName, params.skillId, params.model, params.siteId, params.images, params.url, params.brandingId, params.contentFileId).catch((error) => {
       logger.error({ error }, `Generation job ${job.id} failed`);
     });
 
     return job;
   },
 
-  async runGenerationLoop(jobId: string, userId: string, prompt: string, companyName?: string, skillId?: string, model?: string, siteId?: string, images?: string[], sourceUrl?: string, brandingId?: string) {
+  async runGenerationLoop(jobId: string, userId: string, prompt: string, companyName?: string, skillId?: string, model?: string, siteId?: string, images?: string[], sourceUrl?: string, brandingId?: string, contentFileId?: string) {
     try {
       // Load skill content if provided
       let skillContent = "";
@@ -923,6 +1070,37 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
           if (allFiles.length > 1) {
             skillContent += `\n\n## Additional skill files:\n${allFiles.map((f) => `- ${f}`).join("\n")}`;
           }
+        }
+      }
+
+      // Load reference content file (pillar/cluster page from Quasar MCP) if provided
+      let referenceContentContext = "";
+      if (contentFileId) {
+        const refContent = await this.readContentFile(userId, contentFileId);
+        if (refContent) {
+          // Extract key info from the reference file
+          const refH1 = refContent.match(/^# (.+)$/m)?.[1]?.trim() || "Reference page";
+          const refH2s = (refContent.match(/^## (.+)$/gm) || []).map((h) => h.replace(/^## /, "").trim());
+          const refTruncated = refContent.length > 8000
+            ? refContent.slice(0, 8000) + "\n\n... (truncated)"
+            : refContent;
+          referenceContentContext = `\n\n## Reference Pillar/Cluster Page Context:
+You are generating a post that connects to this existing page:
+
+**Reference page title:** ${refH1}
+**Reference page sections:** ${refH2s.join(", ")}
+
+**Full reference page content:**
+${refTruncated}
+
+### How to use this reference:
+- Match the tone, style, and brand voice of the reference page
+- Use the same company/brand name mentioned in the reference
+- Link UP to this pillar page using <a href="#pillar"> format (the user will replace with real URL)
+- Use the same keywords and terminology from the reference page
+- Do NOT duplicate content from the reference — write a NEW, narrower cluster post
+- If the reference has [Expert Name] or other placeholders, use the same placeholders in your post
+- Follow the same structural quality: answer-first intro, question-based H2s, FAQ, CTA, schema`;
         }
       }
 
@@ -965,7 +1143,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 
       const systemPrompt = `You are an expert SEO content writer generating ready-to-publish WordPress content. Generate high-quality, SEO-optimized content based on the user\'s prompt.
 
-${skillContent ? `## Skill Instructions:\nFollow these skill instructions precisely:\n${skillContent}\n\n` : ""}${siteDataContext ? `${siteDataContext}\n\n` : ""}${urlContext ? `${urlContext}\n\n` : ""}${imageContext}
+${skillContent ? `## Skill Instructions:\nFollow these skill instructions precisely:\n${skillContent}\n\n` : ""}${siteDataContext ? `${siteDataContext}\n\n` : ""}${urlContext ? `${urlContext}\n\n` : ""}${referenceContentContext ? `${referenceContentContext}\n\n` : ""}${imageContext}
 
 ## Output Format:
 Return ONLY valid JSON with this exact structure (no markdown fences, no extra text):

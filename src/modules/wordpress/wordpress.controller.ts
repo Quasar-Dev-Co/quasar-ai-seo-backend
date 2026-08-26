@@ -285,7 +285,7 @@ export async function getSiteDataController(request: Request, response: Response
 
 export async function generateAiContentController(request: Request, response: Response) {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
-  const body = request.body as { prompt?: string; companyName?: string; skillId?: string; model?: string; siteId?: string; images?: string[]; url?: string; brandingId?: string };
+  const body = request.body as { prompt?: string; companyName?: string; skillId?: string; model?: string; siteId?: string; images?: string[]; url?: string; brandingId?: string; contentFileId?: string };
 
   let companyName = body.companyName;
   let url = body.url;
@@ -310,8 +310,33 @@ export async function generateAiContentController(request: Request, response: Re
       images: body.images,
       url,
       brandingId: body.brandingId,
+      contentFileId: body.contentFileId,
     });
     response.json({ job });
+  } catch (error) {
+    if (error instanceof WordPressServiceError) { response.status(error.statusCode).json({ message: error.message }); return; }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+// ─── Content Files (saved pillar/cluster pages from Quasar MCP) ───
+
+export async function listContentFilesController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    const files = await wordpressService.listContentFiles(request.user.sub);
+    response.json({ files });
+  } catch (error) {
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+export async function suggestTopicsController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const { fileId } = request.params as { fileId: string };
+  try {
+    const result = await wordpressService.suggestTopicsFromPillar(request.user.sub, fileId);
+    response.json(result);
   } catch (error) {
     if (error instanceof WordPressServiceError) { response.status(error.statusCode).json({ message: error.message }); return; }
     response.status(500).json({ message: "Internal server error." });
