@@ -260,6 +260,65 @@ const TOOLS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "serp_research",
+      description: "Get detailed SERP data from SerpApi for a keyword. Returns: top 10 organic results (title, URL, snippet), People Also Ask questions, related searches, SERP features (featured snippets, AI overviews, video results, etc.), and answer box content. Use this when the user asks for topic ideas, competitor analysis, or wants to know what's ranking.",
+      parameters: {
+        type: "object",
+        properties: {
+          keyword: { type: "string", description: "The keyword to research on Google" },
+          location: { type: "string", description: "Location for search (default: United States)", default: "United States" },
+        },
+        required: ["keyword"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "keyword_metrics",
+      description: "Get real keyword metrics from DataForSEO: exact monthly search volume, keyword difficulty (0-100), CPC, search intent, and related keywords with their own metrics. Use this to find the best topic based on REAL data — not guesses. Call this when the user asks 'what topic should I post?' or 'which keyword is better?'",
+      parameters: {
+        type: "object",
+        properties: {
+          keywords: {
+            type: "array",
+            items: { type: "string" },
+            description: "Array of keywords to get metrics for (1-20 keywords per call)",
+          },
+        },
+        required: ["keywords"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_saved_pages",
+      description: "List all saved pillar and cluster pages from previous MCP sessions. Returns file ID, filename, type (pillar/cluster), and date. Use this when the user asks 'what pages do I have?' or wants to reference an existing page.",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "send_to_post_create",
+      description: "Generate a link to the Post Create page with a reference pillar/cluster page pre-selected and a prompt pre-filled. Use this when the user agrees to create a post based on a topic you suggested. The link opens /post-create with everything ready — the user just clicks Generate Post.",
+      parameters: {
+        type: "object",
+        properties: {
+          contentFileId: { type: "string", description: "ID of the saved pillar/cluster page to use as reference" },
+          prompt: { type: "string", description: "The pre-filled prompt for post generation (include topic, keyword, and any specific instructions)" },
+        },
+        required: ["contentFileId", "prompt"],
+      },
+    },
+  },
 ];
 
 // ─── Tool Implementations ───
@@ -351,6 +410,245 @@ async function executeFetchUrl(args: Record<string, unknown>): Promise<string> {
   } catch (err) {
     return `Fetch error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
+}
+
+// ─── SerpApi Research Tool ───
+
+async function executeSerpResearch(args: Record<string, unknown>): Promise<string> {
+  const keyword = String(args.keyword || "");
+  if (!keyword) return "Error: keyword is required";
+  if (!env.SERPAPI_KEY) return "Error: SerpApi key not configured. Set SERPAPI_KEY in .env";
+
+  try {
+    const serpUrl = `https://serpapi.com/search.json?engine=google&q=${encodeURIComponent(keyword)}&api_key=${env.SERPAPI_KEY}&num=10&gl=us&hl=en`;
+    const resp = await fetch(serpUrl, { signal: AbortSignal.timeout(30000) });
+    if (!resp.ok) return `SerpApi error: HTTP ${resp.status}`;
+    const data = await resp.json() as Record<string, unknown>;
+
+    const lines: string[] = [];
+
+    // Organic results
+    const organic = (data.organic_results as Array<Record<string, unknown>>) || [];
+    if (organic.length > 0) {
+      lines.push("=== TOP 10 ORGANIC RESULTS ===");
+      organic.slice(0, 10).forEach((r, i) => {
+        lines.push(`[${i + 1}] ${r.title || "No title"}`);
+        lines.push(`    URL: ${r.link || "N/A"}`);
+        lines.push(`    Snippet: ${r.snippet || "N/A"}`);
+        if (r.date) lines.push(`    Date: ${r.date}`);
+      });
+      lines.push("");
+    }
+
+    // People Also Ask
+    const paa = (data.related_questions as Array<Record<string, unknown>>) || [];
+    if (paa.length > 0) {
+      lines.push("=== PEOPLE ALSO ASK ===");
+      paa.slice(0, 8).forEach((q) => {
+        lines.push(`- ${q.question || "Unknown question"}`);
+      });
+      lines.push("");
+    }
+
+    // Related searches
+    const related = (data.related_searches as Array<Record<string, unknown>>) || [];
+    if (related.length > 0) {
+      lines.push("=== RELATED SEARCHES ===");
+      related.slice(0, 10).forEach((s) => {
+        lines.push(`- ${s.query || "Unknown"}`);
+      });
+      lines.push("");
+    }
+
+    // SERP features
+    const features: string[] = [];
+    if (data.answer_box) features.push("Answer Box (featured snippet)");
+    if (data.knowledge_graph) features.push("Knowledge Graph");
+    if (data.ai_overview) features.push("AI Overview");
+    if (data.local_pack) features.push("Local Pack");
+    if (data.video_results) features.push("Video Results");
+    if (data.image_results) features.push("Image Results");
+    if (data.news_results) features.push("News Results");
+    if (data.shopping_results) features.push("Shopping Results");
+    if (data.top_stories) features.push("Top Stories");
+    if (data.twitter_results) features.push("Twitter/X Results");
+    if (features.length > 0) {
+      lines.push("=== SERP FEATURES AVAILABLE ===");
+      features.forEach((f) => lines.push(`- ${f}`));
+      lines.push("");
+    }
+
+    // Answer box content
+    const answerBox = data.answer_box as Record<string, unknown> | undefined;
+    if (answerBox) {
+      lines.push("=== ANSWER BOX (Featured Snippet) ===");
+      if (answerBox.snippet) lines.push(`Snippet: ${answerBox.snippet}`);
+      if (answerBox.title) lines.push(`Title: ${answerBox.title}`);
+      if (answerBox.answer) lines.push(`Answer: ${answerBox.answer}`);
+      lines.push("");
+    }
+
+    // AI Overview
+    const aiOverview = data.ai_overview as Record<string, unknown> | undefined;
+    if (aiOverview) {
+      lines.push("=== AI OVERVIEW ===");
+      const text = aiOverview.text || aiOverview.snippet || JSON.stringify(aiOverview).slice(0, 500);
+      lines.push(String(text));
+      lines.push("");
+    }
+
+    return lines.join("\n") || "No SERP data returned for this keyword.";
+  } catch (err) {
+    return `SerpApi error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── DataForSEO Keyword Metrics Tool ───
+
+async function executeKeywordMetrics(args: Record<string, unknown>): Promise<string> {
+  const keywords = (args.keywords as string[]) || [];
+  if (keywords.length === 0) return "Error: keywords array is required";
+  if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) {
+    return "Error: DataForSEO credentials not configured. Set DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in .env";
+  }
+
+  const auth = Buffer.from(`${env.DATAFORSEO_LOGIN}:${env.DATAFORSEO_PASSWORD}`).toString("base64");
+  const lines: string[] = [];
+
+  try {
+    // 1. Get search volume and metrics
+    const volumeResp = await fetch("https://api.dataforseo.com/v3/keywords_data/google_ads/search_volume/live", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Basic ${auth}` },
+      body: JSON.stringify([{ keywords: keywords.slice(0, 20), location_code: 2840, language_code: "en" }]),
+      signal: AbortSignal.timeout(30000),
+    });
+
+    if (volumeResp.ok) {
+      const volumeData = await volumeResp.json() as Record<string, unknown>;
+      const tasks = (volumeData.tasks as Array<Record<string, unknown>>) || [];
+      if (tasks.length > 0 && tasks[0].result) {
+        const results = (tasks[0].result as Array<Record<string, unknown>>) || [];
+        lines.push("=== KEYWORD METRICS (Real Data from DataForSEO) ===");
+        results.forEach((item) => {
+          const kw = item.keyword || "N/A";
+          const monthlySearches = (item.monthly_searches as Array<Record<string, unknown>>) || [];
+          const volume = monthlySearches[0]?.search_volume ?? "N/A";
+          const competition = item.competition ?? "N/A";
+          const competitionIndex = item.competition_index ?? "N/A";
+          const cpc = item.high_top_of_page_bid ?? item.low_top_of_page_bid ?? "N/A";
+          lines.push(`Keyword: "${kw}"`);
+          lines.push(`  Search Volume: ${volume}/month`);
+          lines.push(`  Competition: ${competition} (index: ${competitionIndex}/100)`);
+          lines.push(`  CPC: $${cpc}`);
+          lines.push("");
+        });
+      }
+    }
+
+    // 2. Get keyword difficulty and related keywords
+    for (const kw of keywords.slice(0, 5)) {
+      try {
+        const kdResp = await fetch("https://api.dataforseo.com/v3/keywords_data/keyword_info/live", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Basic ${auth}` },
+          body: JSON.stringify([{ keyword: kw, location_code: 2840, language_code: "en" }]),
+          signal: AbortSignal.timeout(20000),
+        });
+        if (kdResp.ok) {
+          const kdData = await kdResp.json() as Record<string, unknown>;
+          const tasks = (kdData.tasks as Array<Record<string, unknown>>) || [];
+          if (tasks.length > 0 && tasks[0].result) {
+            const result = (tasks[0].result as Array<Record<string, unknown>>) || [];
+            if (result.length > 0) {
+              const r = result[0];
+              lines.push(`Keyword Difficulty for "${kw}": ${r.keyword_difficulty ?? "N/A"}/100`);
+              if (r.search_intent) lines.push(`  Search Intent: ${r.search_intent}`);
+            }
+          }
+        }
+      } catch {}
+    }
+
+    // 3. Get related keywords with metrics
+    if (keywords.length > 0) {
+      try {
+        const relatedResp = await fetch("https://api.dataforseo.com/v3/keywords_data/google_ads/keywords_for_keywords/live", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Basic ${auth}` },
+          body: JSON.stringify([{ keywords: keywords.slice(0, 5), location_code: 2840, language_code: "en", limit: 20 }]),
+          signal: AbortSignal.timeout(30000),
+        });
+        if (relatedResp.ok) {
+          const relatedData = await relatedResp.json() as Record<string, unknown>;
+          const tasks = (relatedData.tasks as Array<Record<string, unknown>>) || [];
+          if (tasks.length > 0 && tasks[0].result) {
+            const results = (tasks[0].result as Array<Record<string, unknown>>) || [];
+            if (results.length > 0) {
+              lines.push("");
+              lines.push("=== RELATED KEYWORDS (with metrics) ===");
+              results.slice(0, 15).forEach((item) => {
+                const kw = item.keyword || "N/A";
+                const monthlySearches = (item.monthly_searches as Array<Record<string, unknown>>) || [];
+                const volume = monthlySearches[0]?.search_volume ?? "N/A";
+                const competition = item.competition ?? "N/A";
+                lines.push(`- "${kw}" | Volume: ${volume}/month | Competition: ${competition}`);
+              });
+            }
+          }
+        }
+      } catch {}
+    }
+
+    return lines.join("\n") || "No keyword metrics returned.";
+  } catch (err) {
+    return `DataForSEO error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── List Saved Pages Tool ───
+
+async function executeListSavedPages(userId: string): Promise<string> {
+  try {
+    const files = await prisma.generatedFile.findMany({
+      where: {
+        fileType: "other",
+        mimeType: "text/markdown",
+        agentJob: { userId },
+      },
+      include: { agentJob: { select: { prompt: true, createdAt: true } } },
+      orderBy: { createdAt: "desc" },
+    });
+    if (files.length === 0) {
+      return "No saved pillar or cluster pages found. Create one first using create_pillar_page or create_cluster_page.";
+    }
+    const lines: string[] = ["=== SAVED PILLAR/CLUSTER PAGES ==="];
+    files.forEach((f) => {
+      const name = f.fileName.replace(/\.md$/, "").replace(/_\d+$/, "");
+      const type = name.toLowerCase().includes("cluster") ? "cluster" : name.toLowerCase().includes("pillar") ? "pillar" : "page";
+      lines.push(`[${type.toUpperCase()}] ${name}`);
+      lines.push(`  File ID: ${f.id}`);
+      lines.push(`  Created: ${f.createdAt.toISOString().split("T")[0]}`);
+      lines.push(`  Size: ${f.fileSize} bytes`);
+      lines.push("");
+    });
+    return lines.join("\n");
+  } catch (err) {
+    return `Error listing pages: ${err instanceof Error ? err.message : "Unknown"}`;
+  }
+}
+
+// ─── Send to Post Create Tool ───
+
+async function executeSendToPostCreate(args: Record<string, unknown>): Promise<string> {
+  const contentFileId = String(args.contentFileId || "");
+  const prompt = String(args.prompt || "");
+  if (!contentFileId) return "Error: contentFileId is required";
+  if (!prompt) return "Error: prompt is required";
+
+  const frontendUrl = env.FRONTEND_URL || "https://seo.quasarasoft.com";
+  const url = `${frontendUrl}/post-create?contentFileId=${encodeURIComponent(contentFileId)}&prompt=${encodeURIComponent(prompt)}`;
+  return `Post Create link generated! Click this URL to open Post Create with the reference page pre-selected and prompt pre-filled:\n\n${url}\n\nThe user can click this link to go directly to Post Create. The pillar/cluster page will be auto-selected as reference, and the prompt will be auto-filled. They just need to click "Generate Post".`;
 }
 
 async function executeGetBranding(userId: string): Promise<string> {
@@ -1147,7 +1445,69 @@ The backend applies ONLY the requested change and re-saves. The download link st
 - ALWAYS show the content in chat first and ask for feedback
 - ALWAYS wait for "save" or "download" before calling save_content_file
 - The conversation is: suggest → confirm → research → write → show → edit → save
-- NOT: suggest → write → save (too fast, user has no control)`;
+- NOT: suggest → write → save (too fast, user has no control)
+
+## TOPIC RESEARCH WITH REAL SEO DATA
+
+When the user asks "give me a good topic to post" or "what should I write about?" or "suggest a topic":
+
+### Step 1: Get keyword metrics from DataForSEO
+Call keyword_metrics with 5-10 relevant keywords related to their niche/pillar page.
+This returns REAL search volume, competition, and CPC — not guesses.
+
+### Step 2: Get SERP data from SerpApi
+Call serp_research for the top 2-3 keywords from Step 1.
+This returns:
+- Top 10 ranking pages (titles, URLs, snippets)
+- People Also Ask questions
+- Related searches
+- SERP features available (featured snippets, AI overviews, etc.)
+
+### Step 3: Analyze and present results
+Present the user with 3-5 topic opportunities, each with:
+- Topic title and target keyword
+- Real search volume (from DataForSEO)
+- Real competition/difficulty score
+- Top competitors currently ranking (from SerpApi)
+- Content gap you identified (what competitors miss)
+- SERP features they can win (PAA, featured snippet, AI overview)
+- Why this is a good opportunity (quick win? high volume? weak competitors?)
+
+Format:
+"Here are 3 topic opportunities based on real SEO data:
+
+1. [Topic Title]
+   Keyword: [keyword]
+   Search volume: [X]/month (real data)
+   Competition: [low/medium/high] ([X]/100)
+   Top competitors: [competitor 1], [competitor 2]
+   Gap: [what they miss]
+   Opportunity: [why this is good]
+
+2. [Topic Title]
+   ...
+
+Which one do you want to create?"
+
+### Step 4: Send to Post Create
+When the user picks a topic, ask: "Want me to send this to Post Create so you can generate the full article?"
+
+If yes:
+1. Call list_saved_pages to find the relevant pillar page
+2. Call send_to_post_create with the pillar page file ID and a detailed prompt:
+   - The topic title and keyword
+   - The search volume and competition data
+   - The competitor gaps to fill
+   - Instructions to link up to the pillar page
+3. Present the link to the user — they click it and land in /post-create
+   with the pillar page pre-selected and the prompt pre-filled.
+
+## SAVED PAGES MANAGEMENT
+- When the user asks "what pages do I have?" → call list_saved_pages
+- When the user asks to delete a page → tell them to go to /post-create
+  where they can delete from the reference page list
+- When the user references "the pillar page" or "my pillar page" →
+  call list_saved_pages to find it and get the file ID`;
 }
 
 // ─── Service ───
@@ -1380,6 +1740,14 @@ export const keywordMcpService = {
             const updateResult = await executeUpdateContentPage(args, sessionId, userId);
             result = updateResult.result;
             file = updateResult.file;
+          } else if (toolName === "serp_research") {
+            result = await executeSerpResearch(args);
+          } else if (toolName === "keyword_metrics") {
+            result = await executeKeywordMetrics(args);
+          } else if (toolName === "list_saved_pages") {
+            result = await executeListSavedPages(userId);
+          } else if (toolName === "send_to_post_create") {
+            result = await executeSendToPostCreate(args);
           } else {
             result = `Unknown tool: ${toolName}`;
           }
