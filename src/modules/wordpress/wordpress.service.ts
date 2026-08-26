@@ -217,9 +217,12 @@ ${h2s.map((h, i) => `${i + 1}. ${h}`).join("\n")}
 
 Based on the pillar page structure, suggest 8-10 cluster post topics. Each cluster post should:
 - Cover ONE specific sub-topic from the pillar in depth
-- Target a long-tail or question-based keyword
+- Target a long-tail or question-based keyword that is NOT the same as the pillar's main keyword
+- Be a narrower angle — do NOT just restate the pillar topic or H2 title
 - Link UP to the pillar page
-- Be narrow enough for a 700-1200 word article
+- Be narrow enough for a 1,000-2,000 word blog post
+
+IMPORTANT: Do NOT suggest the same topic as the pillar page title "${h1}". Do NOT suggest topics that are just the H2 titles. Suggest distinct, deeper sub-topics.
 
 Return ONLY valid JSON (no markdown fences):
 {
