@@ -308,14 +308,16 @@ const TOOLS = [
     type: "function",
     function: {
       name: "send_to_post_create",
-      description: "Generate a link to the Post Create page with a reference pillar/cluster page pre-selected and a prompt pre-filled. Use this when the user agrees to create a post based on a topic you suggested. The link opens /post-create with everything ready — the user just clicks Generate Post.",
+      description: "MANDATORY: Call this tool when the user says 'Start writing' or 'make this post' or 'write the article' for a blog post. Generates a link to the Post Create page with a reference pillar/cluster page pre-selected and a prompt pre-filled. ALWAYS call this tool — do NOT just write 'Open Post Create' as text. The link opens /post-create with everything ready — the user just clicks Generate Post.",
       parameters: {
         type: "object",
         properties: {
-          contentFileId: { type: "string", description: "ID of the saved pillar/cluster page to use as reference" },
-          prompt: { type: "string", description: "The pre-filled prompt for post generation (include topic, keyword, and any specific instructions)" },
+          contentFileId: { type: "string", description: "ID of the saved pillar/cluster page to use as reference (from list_saved_pages). Pass empty string if no saved page exists." },
+          prompt: { type: "string", description: "The pre-filled prompt for post generation — include the article title, primary keyword, all H2 sections, internal-link strategy, CTA, word count target, and tone notes" },
+          title: { type: "string", description: "The article title (e.g. 'AI Agent Development Services: How Businesses Automate Real Workflows')" },
+          keyword: { type: "string", description: "The primary target keyword for the article" },
         },
-        required: ["contentFileId", "prompt"],
+        required: ["prompt"],
       },
     },
   },
@@ -1458,67 +1460,55 @@ The backend applies ONLY the requested change and re-saves. The download link st
 - The conversation is: suggest → confirm → research → write → show → edit → save
 - NOT: suggest → write → save (too fast, user has no control)
 
-## POST CREATION — SEND TO /post-create
+## POST CREATION — SEND TO /post-create (MANDATORY TOOL CALL)
 
-When the user asks to "make a post", "write a blog post", "create content", or says
-"Start writing" after you proposed a post/article structure (NOT a pillar/cluster page):
+### CRITICAL: When the user says "Start writing" or "make this post" or "write the article" or "start" for a BLOG POST (not a pillar/cluster page):
 
-### The difference:
-- **Pillar page** or **Cluster page** → write it in chat, save as MD file (existing flow above)
-- **Blog post / article** for WordPress → send to /post-create (this flow)
+You MUST call the send_to_post_create tool. You MUST NOT just write "Open Post Create" as text.
+You MUST NOT tell the user to go to Post Create without calling the tool.
+You MUST NOT write the article in chat.
 
-### When the user says "Start writing" or "make this post" or "write the article":
-1. Call list_saved_pages to find the relevant pillar page (if one exists)
-2. Call send_to_post_create with:
-   - contentFileId: the pillar page file ID (if found)
-   - prompt: a DETAILED prompt including:
-     * The article title
-     * The primary keyword
-     * The search intent (informational/transactional/commercial)
-     * All H2 sections you proposed
-     * Internal-link strategy (link up to pillar, sideways to clusters)
-     * The CTA
-     * Any competitor gaps to fill
-     * Word count target
-     * Tone and style notes
-3. Present the link to the user:
-   "I've sent this to Post Create! Click here to generate the full article:
-   [link]
-   
-   The pillar page is pre-selected as reference, and the prompt is pre-filled
-   with the topic, H2 sections, and internal-link strategy. Just click
-   'Generate Post' and the AI will write the full article using your
-   pillar page as context."
+The ONLY correct response is to CALL THE TOOL and then show the link it returns.
 
-### Example prompt to send:
-"Write a comprehensive blog post titled 'AI Agent Development Services: How Businesses Automate Real Workflows'
+### Step 1: Find the pillar page
+Call list_saved_pages to find the relevant pillar page. Get its file ID.
 
-Primary keyword: AI agent development services
-Search intent: Transactional/Commercial
-Target word count: 1,500-2,000 words
+### Step 2: Call send_to_post_create (MANDATORY — DO NOT SKIP THIS)
+Call send_to_post_create with:
+- contentFileId: the pillar page file ID from step 1
+- prompt: a DETAILED prompt including:
+  * The article title
+  * The primary keyword
+  * The search intent (informational/transactional/commercial)
+  * All H2 sections you proposed
+  * Internal-link strategy (link up to pillar, sideways to clusters)
+  * The CTA
+  * Any competitor gaps to fill
+  * Word count target
+  * Tone and style notes
 
-H2 sections:
-1. What are AI agent development services?
-2. How do AI agents automate real business workflows?
-3. Which business processes can AI agents automate?
-4. How do AI agents connect with existing software?
-5. What is the difference between an AI agent and a chatbot?
-6. How secure are AI agents in business environments?
-7. How much do AI agent development services cost?
-8. How do you choose the right AI agent development partner?
-9. Frequently asked questions
+### Step 3: Show the link
+After the tool returns a link, show it to the user:
+"I've sent this to Post Create! Click here to generate the full article:
+[link]
 
-Internal-link strategy:
-- Link upward to Custom AI Development Services (pillar page)
-- Link sideways to RAG Development Services
-- Link sideways to AI Workflow Automation Services
+The pillar page is pre-selected as reference, and the prompt is pre-filled.
+Just click 'Generate Post'."
 
-CTA: Include a specific CTA for a CodeMyPixel discovery call
+### The difference between pillar/cluster pages and blog posts:
+- **Pillar page** or **Cluster page** → write it in chat, save as MD file (existing flow)
+- **Blog post / article** for WordPress → MUST call send_to_post_create tool (this flow)
 
-Use the reference pillar page for tone, keywords, and brand voice."
+### WRONG (do NOT do this):
+- Writing "Open Post Create and click Generate Post" as text ← WRONG, you skipped the tool call
+- Writing the article in chat ← WRONG, this is a post not a pillar page
+- Telling the user to go to Post Create without a link ← WRONG, you must call the tool
 
-DO NOT write the full article in chat when the user asks for a POST.
-Instead, send them to /post-create. The article generation happens there.
+### RIGHT (do this):
+- Call list_saved_pages → get pillar file ID
+- Call send_to_post_create with contentFileId and prompt
+- Show the link returned by the tool
+- Tell the user to click it and then click Generate Post
 
 ## TOPIC RESEARCH WITH REAL SEO DATA
 
