@@ -131,13 +131,18 @@ export const wordpressService = {
       },
       orderBy: { createdAt: "desc" },
     });
-    return files.map((f) => ({
-      id: f.id,
-      fileName: f.fileName,
-      fileSize: f.fileSize,
-      createdAt: f.createdAt,
-      jobPrompt: f.agentJob?.prompt || "",
-    }));
+    return files.map((f) => {
+      const name = f.fileName.toLowerCase();
+      const pageType = name.includes("cluster") ? "cluster" : name.includes("pillar") ? "pillar" : "page";
+      return {
+        id: f.id,
+        fileName: f.fileName,
+        fileSize: f.fileSize,
+        createdAt: f.createdAt,
+        jobPrompt: f.agentJob?.prompt || "",
+        pageType,
+      };
+    });
   },
 
   /**
@@ -151,6 +156,25 @@ export const wordpressService = {
     if (!file || file.agentJob?.userId !== userId) return null;
     if (!fs.existsSync(file.filePath)) return null;
     return fs.readFileSync(file.filePath, "utf-8");
+  },
+
+  /**
+   * Delete a saved content file (MD) and its database record.
+   */
+  async deleteContentFile(userId: string, fileId: string): Promise<void> {
+    const file = await prisma.generatedFile.findUnique({
+      where: { id: fileId },
+      include: { agentJob: { select: { userId: true } } },
+    });
+    if (!file || file.agentJob?.userId !== userId) {
+      throw new WordPressServiceError("File not found or not accessible.", 404);
+    }
+    // Delete the file from disk
+    if (fs.existsSync(file.filePath)) {
+      try { fs.unlinkSync(file.filePath); } catch {}
+    }
+    // Delete the database record
+    await prisma.generatedFile.delete({ where: { id: fileId } });
   },
 
   /**

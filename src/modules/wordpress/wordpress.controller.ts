@@ -343,6 +343,18 @@ export async function suggestTopicsController(request: Request, response: Respon
   }
 }
 
+export async function deleteContentFileController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const { fileId } = request.params as { fileId: string };
+  try {
+    await wordpressService.deleteContentFile(request.user.sub, fileId);
+    response.json({ success: true });
+  } catch (error) {
+    if (error instanceof WordPressServiceError) { response.status(error.statusCode).json({ message: error.message }); return; }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
 export async function getGenerationJobController(request: Request, response: Response) {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
   const { jobId } = request.params as { jobId: string };
