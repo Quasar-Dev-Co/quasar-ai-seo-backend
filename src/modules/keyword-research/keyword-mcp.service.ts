@@ -640,15 +640,26 @@ async function executeListSavedPages(userId: string): Promise<string> {
 
 // ─── Send to Post Create Tool ───
 
-async function executeSendToPostCreate(args: Record<string, unknown>): Promise<string> {
+async function executeSendToPostCreate(args: Record<string, unknown>, userId: string): Promise<string> {
   const contentFileId = String(args.contentFileId || "");
   const prompt = String(args.prompt || "");
-  if (!contentFileId) return "Error: contentFileId is required";
+  const title = String(args.title || "");
+  const keyword = String(args.keyword || "");
   if (!prompt) return "Error: prompt is required";
 
+  const brief = await prisma.pendingPostBrief.create({
+    data: {
+      userId,
+      contentFileId: contentFileId || null,
+      prompt,
+      title: title || null,
+      keyword: keyword || null,
+    },
+  });
+
   const frontendUrl = env.FRONTEND_URL || "https://seo.quasarasoft.com";
-  const url = `${frontendUrl}/post-create?contentFileId=${encodeURIComponent(contentFileId)}&prompt=${encodeURIComponent(prompt)}`;
-  return `Post Create link generated! Click this URL to open Post Create with the reference page pre-selected and prompt pre-filled:\n\n${url}\n\nThe user can click this link to go directly to Post Create. The pillar/cluster page will be auto-selected as reference, and the prompt will be auto-filled. They just need to click "Generate Post".`;
+  const url = `${frontendUrl}/post-create?briefId=${brief.id}`;
+  return `Post Create link generated! Click this URL to open Post Create with the reference page pre-selected and the prompt pre-filled:\n\n${url}\n\nThe pillar/cluster page will be auto-selected as reference, and the prompt will be auto-filled. Just click "Generate Post".`;
 }
 
 async function executeGetBranding(userId: string): Promise<string> {
@@ -1809,7 +1820,7 @@ export const keywordMcpService = {
           } else if (toolName === "list_saved_pages") {
             result = await executeListSavedPages(userId);
           } else if (toolName === "send_to_post_create") {
-            result = await executeSendToPostCreate(args);
+            result = await executeSendToPostCreate(args, userId);
           } else {
             result = `Unknown tool: ${toolName}`;
           }
@@ -1869,5 +1880,28 @@ export const keywordMcpService = {
     });
     if (!job) return null;
     return file;
+  },
+
+  async savePendingPostBrief(userId: string, data: { contentFileId?: string; prompt: string; title?: string; keyword?: string }) {
+    const brief = await prisma.pendingPostBrief.create({
+      data: {
+        userId,
+        contentFileId: data.contentFileId || null,
+        prompt: data.prompt,
+        title: data.title || null,
+        keyword: data.keyword || null,
+      },
+    });
+    return { id: brief.id, contentFileId: brief.contentFileId, prompt: brief.prompt, title: brief.title, keyword: brief.keyword, createdAt: brief.createdAt };
+  },
+
+  async getPendingPostBrief(userId: string, briefId: string) {
+    const brief = await prisma.pendingPostBrief.findFirst({
+      where: { id: briefId, userId },
+    });
+    if (!brief) return null;
+    // Optionally: delete on read (one-time use)
+    // await prisma.pendingPostBrief.delete({ where: { id: briefId } });
+    return { id: brief.id, contentFileId: brief.contentFileId, prompt: brief.prompt, title: brief.title, keyword: brief.keyword, createdAt: brief.createdAt };
   },
 };

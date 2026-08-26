@@ -110,3 +110,31 @@ keywordMcpRouter.get("/files/:fileId", requireAuth, async (request: Request, res
     response.status(500).json({ message: "Failed to download file" });
   }
 });
+
+// Save a pending post brief (used by MCP send_to_post_create)
+keywordMcpRouter.post("/pending-post-briefs", requireAuth, async (request: Request, response: Response) => {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const { contentFileId, prompt, title, keyword } = request.body as { contentFileId?: string; prompt?: string; title?: string; keyword?: string };
+  if (!prompt || typeof prompt !== "string") {
+    response.status(400).json({ message: "prompt is required" });
+    return;
+  }
+  try {
+    const brief = await keywordMcpService.savePendingPostBrief(request.user.sub, { contentFileId, prompt, title, keyword });
+    response.json({ brief });
+  } catch (err) {
+    response.status(500).json({ message: err instanceof Error ? err.message : "Failed to save brief" });
+  }
+});
+
+// Get a pending post brief
+keywordMcpRouter.get("/pending-post-briefs/:briefId", requireAuth, async (request: Request, response: Response) => {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    const brief = await keywordMcpService.getPendingPostBrief(request.user.sub, String(request.params.briefId));
+    if (!brief) { response.status(404).json({ message: "Brief not found or expired" }); return; }
+    response.json({ brief });
+  } catch (err) {
+    response.status(500).json({ message: err instanceof Error ? err.message : "Failed to get brief" });
+  }
+});

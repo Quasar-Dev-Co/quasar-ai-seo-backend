@@ -40,6 +40,7 @@ model User {
   aiSetting        UserAiSetting?
   keywordResearchJobs KeywordResearchJob[]
   keywordChatSessions KeywordChatSession[]
+  pendingPostBriefs   PendingPostBrief[]
 }
 
 model UserAiSetting {
@@ -526,4 +527,19 @@ model KeywordChatSession {
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+model PendingPostBrief {
+  id            String   @id @default(cuid(2))
+  userId        String
+  contentFileId String?
+  prompt        String
+  title         String?
+  keyword       String?
+  createdAt     DateTime @default(now())
+  expiresAt     DateTime @default(dbgenerated("now() + interval '24 hours'"))
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([createdAt])
 }
