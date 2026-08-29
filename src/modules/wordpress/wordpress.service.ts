@@ -1106,6 +1106,87 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 
   // ─── AI Generation via user's configured provider (OpenAI/OpenRouter) ───
 
+  // ─── Per-Post SEO Metadata ───
+
+  async listWpPosts(userId: string, siteId: string, status?: string): Promise<Array<Record<string, unknown>>> {
+    const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+    if (!site) throw new WordPressServiceError("WordPress site not found.", 404);
+    if (!site.connected) throw new WordPressServiceError("Site is not connected.", 400);
+
+    const statusParam = status && status !== "any" ? `&status=${encodeURIComponent(status)}` : "";
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts?per_page=100${statusParam}`, {
+      headers: { "X-Quasar-Token": site.token },
+    });
+
+    if (!res.ok) {
+      logger.error({ status: res.status }, "Failed to list WP posts");
+      throw new WordPressServiceError("Failed to list posts from WordPress.", 502);
+    }
+
+    const data = await res.json() as { posts: Array<Record<string, unknown>>; total: number };
+    return data.posts;
+  },
+
+  async getPostMeta(userId: string, siteId: string, postId: number): Promise<Record<string, unknown>> {
+    const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+    if (!site) throw new WordPressServiceError("WordPress site not found.", 404);
+    if (!site.connected) throw new WordPressServiceError("Site is not connected.", 400);
+
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}/meta`, {
+      headers: { "X-Quasar-Token": site.token },
+    });
+
+    if (!res.ok) {
+      logger.error({ status: res.status }, "Failed to get WP post meta");
+      throw new WordPressServiceError("Failed to get post metadata from WordPress.", 502);
+    }
+
+    const data = await res.json() as { success: boolean; meta: Record<string, unknown> };
+    return data.meta;
+  },
+
+  async updatePostMeta(userId: string, siteId: string, postId: number, meta: {
+    title?: string;
+    excerpt?: string;
+    slug?: string;
+    yoastTitle?: string;
+    yoastDescription?: string;
+    yoastFocusKeyword?: string;
+    rankmathTitle?: string;
+    rankmathDescription?: string;
+    rankmathFocusKeyword?: string;
+  }): Promise<Record<string, { old: string; new: string }>> {
+    const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+    if (!site) throw new WordPressServiceError("WordPress site not found.", 404);
+    if (!site.connected) throw new WordPressServiceError("Site is not connected.", 400);
+
+    const body: Record<string, string> = {};
+    if (meta.title !== undefined) body.title = meta.title;
+    if (meta.excerpt !== undefined) body.excerpt = meta.excerpt;
+    if (meta.slug !== undefined) body.slug = meta.slug;
+    if (meta.yoastTitle !== undefined) body.yoast_title = meta.yoastTitle;
+    if (meta.yoastDescription !== undefined) body.yoast_description = meta.yoastDescription;
+    if (meta.yoastFocusKeyword !== undefined) body.yoast_focus_keyword = meta.yoastFocusKeyword;
+    if (meta.rankmathTitle !== undefined) body.rankmath_title = meta.rankmathTitle;
+    if (meta.rankmathDescription !== undefined) body.rankmath_description = meta.rankmathDescription;
+    if (meta.rankmathFocusKeyword !== undefined) body.rankmath_focus_keyword = meta.rankmathFocusKeyword;
+
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}/meta`, {
+      method: "PATCH",
+      headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText, status: res.status }, "Failed to update WP post meta");
+      throw new WordPressServiceError("Failed to update post metadata in WordPress.", 502);
+    }
+
+    const data = await res.json() as { success: boolean; updated: Record<string, { old: string; new: string }>; permalink: string };
+    return data.updated;
+  },
+
   async generateAiContent(userId: string, params: {
     prompt: string;
     companyName?: string;

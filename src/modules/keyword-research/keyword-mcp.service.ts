@@ -356,6 +356,60 @@ const TOOLS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "list_wp_posts",
+      description: "List all posts from the user's connected WordPress site. Returns post ID, title, status, date, permalink, excerpt, categories, and whether it's a Quasar-generated post. Use this when the user asks to see their posts or wants to optimize a specific post's metadata.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteUrl: { type: "string", description: "The WordPress site URL (must be connected). If omitted, uses the first connected site." },
+          status: { type: "string", description: "Filter by post status: 'publish', 'draft', 'any'. Default is 'any'." },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_post_meta",
+      description: "Get the full SEO metadata for a specific WordPress post — title, content, excerpt, slug, permalink, Yoast/RankMath title/description/focus keyword, categories, tags, detected SEO plugin. Use this after the user selects a post to optimize.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteUrl: { type: "string", description: "The WordPress site URL (must be connected). If omitted, uses the first connected site." },
+          postId: { type: "number", description: "The WordPress post ID (from list_wp_posts)" },
+        },
+        required: ["postId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "update_post_meta",
+      description: "Update the SEO metadata for a specific WordPress post. Can update: post title, excerpt, slug, Yoast title/description/focus keyword, RankMath title/description/focus keyword. ONLY call this AFTER the user confirms the proposed changes. Do NOT call this without explicit user confirmation.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteUrl: { type: "string", description: "The WordPress site URL (must be connected). If omitted, uses the first connected site." },
+          postId: { type: "number", description: "The WordPress post ID to update" },
+          title: { type: "string", description: "New post title" },
+          excerpt: { type: "string", description: "New post excerpt" },
+          slug: { type: "string", description: "New post slug (URL permalink)" },
+          yoastTitle: { type: "string", description: "New Yoast SEO title for this post" },
+          yoastDescription: { type: "string", description: "New Yoast SEO meta description for this post" },
+          yoastFocusKeyword: { type: "string", description: "New Yoast focus keyword for this post" },
+          rankmathTitle: { type: "string", description: "New RankMath SEO title for this post" },
+          rankmathDescription: { type: "string", description: "New RankMath meta description for this post" },
+          rankmathFocusKeyword: { type: "string", description: "New RankMath focus keyword for this post" },
+        },
+        required: ["postId"],
+      },
+    },
+  },
 ];
 
 // ─── Tool Implementations ───
@@ -806,6 +860,162 @@ async function executeUpdateSiteSettings(args: Record<string, unknown>, userId: 
     return result;
   } catch (err) {
     return `Error updating site settings: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// Helper: find the user's connected WordPress site
+async function findConnectedSite(userId: string, siteUrlFilter?: string) {
+  if (siteUrlFilter) {
+    const normalized = siteUrlFilter.replace(/\/+$/, "");
+    const site = await prisma.wordPressSite.findFirst({
+      where: { userId, siteUrl: normalized, connected: true },
+    });
+    if (site) return site;
+  }
+  return prisma.wordPressSite.findFirst({
+    where: { userId, connected: true },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+async function executeListWpPosts(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteUrlFilter = String(args.siteUrl || "").trim();
+  const status = String(args.status || "any").trim();
+
+  const site = await findConnectedSite(userId, siteUrlFilter);
+  if (!site) {
+    return "No connected WordPress site found. The user needs to connect a WordPress site first in the WordPress page.";
+  }
+
+  try {
+    const posts = await wordpressService.listWpPosts(userId, site.id, status);
+    if (posts.length === 0) {
+      return `No posts found on ${site.siteUrl} with status "${status}".`;
+    }
+
+    let result = `=== POSTS on ${site.siteUrl} (${posts.length} total) ===\n\n`;
+    posts.forEach((p, i) => {
+      const id = p.id as number;
+      const title = p.title as string;
+      const postStatus = p.status as string;
+      const date = p.date as string;
+      const permalink = p.permalink as string;
+      const isQuasar = p.quasar_post as boolean;
+      const cats = (p.categories as string[]) || [];
+      result += `${i + 1}. [ID: ${id}] ${title}\n`;
+      result += `   Status: ${postStatus} | Date: ${date}${isQuasar ? " | Quasar-generated" : ""}\n`;
+      result += `   URL: ${permalink}\n`;
+      if (cats.length > 0) result += `   Categories: ${cats.join(", ")}\n`;
+      result += `\n`;
+    });
+
+    result += `To optimize a post's metadata, ask the user which post they want to optimize (by number or title), then call get_post_meta with the post ID.`;
+    return result;
+  } catch (err) {
+    return `Error listing posts: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+async function executeGetPostMeta(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteUrlFilter = String(args.siteUrl || "").trim();
+  const postId = Number(args.postId);
+  if (!postId) return "Error: postId is required";
+
+  const site = await findConnectedSite(userId, siteUrlFilter);
+  if (!site) {
+    return "No connected WordPress site found.";
+  }
+
+  try {
+    const meta = await wordpressService.getPostMeta(userId, site.id, postId);
+    const m = meta as Record<string, unknown>;
+    let result = `=== POST METADATA for "${m.title}" (ID: ${postId}) ===\n\n`;
+    result += `Title: ${m.title || "(not set)"}\n`;
+    result += `Slug: ${m.slug || "(not set)"}\n`;
+    result += `Permalink: ${m.permalink || "(not set)"}\n`;
+    result += `Status: ${m.status || "(unknown)"}\n`;
+    result += `Excerpt: ${m.excerpt || "(not set)"}\n`;
+    result += `Type: ${m.post_type || "post"}\n`;
+    result += `Date: ${m.date || "(unknown)"}\n`;
+    result += `Categories: ${((m.categories as string[]) || []).join(", ") || "(none)"}\n`;
+    result += `Tags: ${((m.tags as string[]) || []).join(", ") || "(none)"}\n`;
+    result += `SEO Plugin: ${m.seo_plugin || "none"}\n\n`;
+
+    if (m.seo_plugin === "yoast" || m.yoast_title) {
+      result += `--- Yoast SEO ---\n`;
+      result += `Title: ${m.yoast_title || "(not set)"}\n`;
+      result += `Description: ${m.yoast_description || "(not set)"}\n`;
+      result += `Focus Keyword: ${m.yoast_focus_keyword || "(not set)"}\n\n`;
+    }
+
+    if (m.seo_plugin === "rankmath" || m.rankmath_title) {
+      result += `--- RankMath SEO ---\n`;
+      result += `Title: ${m.rankmath_title || "(not set)"}\n`;
+      result += `Description: ${m.rankmath_description || "(not set)"}\n`;
+      result += `Focus Keyword: ${m.rankmath_focus_keyword || "(not set)"}\n\n`;
+    }
+
+    const content = (m.content as string) || "";
+    if (content) {
+      // Strip HTML and show first 500 chars for context
+      const textContent = content.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+      result += `--- Content Preview (first 500 chars) ---\n${textContent.slice(0, 500)}...\n\n`;
+    }
+
+    result += `Use this information to research and propose optimized metadata. After researching competitors and keywords, propose new values and ask the user to confirm before calling update_post_meta.`;
+    return result;
+  } catch (err) {
+    return `Error getting post metadata: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+async function executeUpdatePostMeta(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteUrlFilter = String(args.siteUrl || "").trim();
+  const postId = Number(args.postId);
+  if (!postId) return "Error: postId is required";
+
+  const site = await findConnectedSite(userId, siteUrlFilter);
+  if (!site) {
+    return "No connected WordPress site found.";
+  }
+
+  const meta: {
+    title?: string;
+    excerpt?: string;
+    slug?: string;
+    yoastTitle?: string;
+    yoastDescription?: string;
+    yoastFocusKeyword?: string;
+    rankmathTitle?: string;
+    rankmathDescription?: string;
+    rankmathFocusKeyword?: string;
+  } = {};
+
+  if (args.title) meta.title = String(args.title);
+  if (args.excerpt !== undefined) meta.excerpt = String(args.excerpt);
+  if (args.slug) meta.slug = String(args.slug);
+  if (args.yoast_title) meta.yoastTitle = String(args.yoast_title);
+  if (args.yoast_description) meta.yoastDescription = String(args.yoast_description);
+  if (args.yoast_focus_keyword) meta.yoastFocusKeyword = String(args.yoast_focus_keyword);
+  if (args.rankmath_title) meta.rankmathTitle = String(args.rankmath_title);
+  if (args.rankmath_description) meta.rankmathDescription = String(args.rankmath_description);
+  if (args.rankmath_focus_keyword) meta.rankmathFocusKeyword = String(args.rankmath_focus_keyword);
+
+  if (Object.keys(meta).length === 0) {
+    return "No metadata fields provided to update. Specify at least one field.";
+  }
+
+  try {
+    const updated = await wordpressService.updatePostMeta(userId, site.id, postId, meta);
+    let result = `✅ Post metadata updated successfully!\n\nPost ID: ${postId}\nSite: ${site.siteUrl}\n\nChanges made:\n`;
+    for (const [key, change] of Object.entries(updated)) {
+      const c = change as { old: string; new: string };
+      result += `\n${key}:\n  Old: ${c.old || "(empty)"}\n  New: ${c.new}\n`;
+    }
+    result += `\nThe changes are now live on the WordPress site.`;
+    return result;
+  } catch (err) {
+    return `Error updating post metadata: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
 }
 
@@ -1815,7 +2025,123 @@ ONLY when the user confirms:
 - ALWAYS explain WHY you're proposing these changes (based on real data)
 - ALWAYS check character limits (60 for title, 160 for description)
 - If the user has Yoast or RankMath, update BOTH the core settings AND the SEO plugin settings
-- If no SEO plugin is detected, only update blog_name and blog_description`;
+- If no SEO plugin is detected, only update blog_name and blog_description
+
+## POST METADATA OPTIMIZATION — CONVERSATIONAL WORKFLOW
+
+When the user asks to "optimize my posts", "change post metadata", "improve my blog post SEO",
+"update post meta description", or wants to optimize metadata for individual posts:
+
+### Step 1: LIST POSTS
+Call list_wp_posts to fetch all posts from the user's connected WordPress site.
+Present them as a numbered list:
+"Here are your posts:
+1. [Post Title] (ID: 123, Published, /blog/post-1)
+2. [Post Title] (ID: 124, Draft, /blog/post-2)
+...
+
+Which post do you want to optimize? Give me the number or title."
+
+### Step 2: GET CURRENT POST METADATA
+After the user selects a post, call get_post_meta with the post ID.
+This returns:
+- Post title, slug, permalink, excerpt, content preview
+- Yoast/RankMath title, description, focus keyword (if SEO plugin active)
+- Categories and tags
+- Detected SEO plugin
+
+### Step 3: RESEARCH DEEPLY
+Do ALL of the following before suggesting anything:
+
+1. Call web_search for the post's topic + "best meta title" to see what top sites use
+2. Call serp_research for the post's primary keyword to see:
+   - What meta titles/descriptions are winning in Google for this topic
+   - What SERP features are available (featured snippet, PAA, etc.)
+3. Call keyword_metrics for 3-5 relevant keywords to find:
+   - Highest volume keywords for this post's topic
+   - Low competition opportunities
+   - CPC and intent data
+4. Call get_branding to get the user's company name, tone, and services
+
+### Step 4: ANALYZE AND PROPOSE
+Based on all the research, propose optimized metadata for the post:
+
+For the SEO title (50-60 characters):
+- Include the primary keyword near the front
+- Include the brand name if space allows
+- Match the search intent of the post
+- Stand out from competitors in the SERP
+- Stay within 60 characters
+
+For the meta description (150-160 characters):
+- Include the primary keyword naturally
+- Summarize what the post is about (based on the content preview)
+- Include a compelling reason to click
+- Include a soft CTA if space allows
+- Stay within 160 characters
+
+For the focus keyword:
+- Pick the keyword with the best volume/competition ratio from your research
+
+Present the proposal:
+"Based on my research, here's what I recommend for your post '[Post Title]':
+
+CURRENT:
+- Post Title: [current title]
+- SEO Title: [current Yoast/RankMath title or "(not set)"]
+- Meta Description: [current description or "(not set)"]
+- Focus Keyword: [current or "(not set)"]
+
+PROPOSED:
+- Post Title: [new optimized title] ([X] chars)
+  Why: [explanation based on keyword data + SERP analysis]
+- SEO Title: [new Yoast/RankMath title] ([X] chars)
+  Why: [explanation]
+- Meta Description: [new description] ([X] chars)
+  Why: [explanation]
+- Focus Keyword: [new focus keyword]
+  Why: [volume]/mo searches, [difficulty] competition — [why this is the best target]
+
+RESEARCH SUMMARY:
+- Top ranking competitors use: [what they use]
+- Your advantage: [what they miss]
+- SERP features available: [featured snippet, PAA, etc.]
+
+Want me to apply these changes?"
+
+### Step 5: WAIT FOR CONFIRMATION
+DO NOT call update_post_meta yet.
+Wait for the user to say "yes", "apply it", "do it", "update it", or similar.
+
+If the user asks for changes to the proposal:
+- Revise the title/description/keyword
+- Show the updated proposal
+- Wait for confirmation again
+
+### Step 6: APPLY THE CHANGES
+ONLY when the user confirms:
+1. Call update_post_meta with the confirmed values:
+   - title: new post title (if changed)
+   - yoast_title / rankmath_title: new SEO title (if SEO plugin active)
+   - yoast_description / rankmath_description: new meta description
+   - yoast_focus_keyword / rankmath_focus_keyword: new focus keyword
+   - slug: new slug (only if the user specifically asked to change it)
+2. Show the result — confirm what was changed (old → new)
+3. Show the updated permalink
+
+### CRITICAL RULES FOR POST METADATA
+- NEVER call update_post_meta without explicit user confirmation
+- ALWAYS list posts first and let the user choose which one to optimize
+- ALWAYS get the current post metadata before researching
+- ALWAYS research before proposing (web_search + serp_research + keyword_metrics + get_branding)
+- ALWAYS show current vs proposed values side by side
+- ALWAYS explain WHY based on real data
+- ALWAYS check character limits (60 for title, 160 for description)
+- If SEO plugin is Yoast, update yoast_title + yoast_description + yoast_focus_keyword
+- If SEO plugin is RankMath, update rankmath_title + rankmath_description + rankmath_focus_keyword
+- If no SEO plugin, update the post title and excerpt (WordPress uses these for meta)
+- Do NOT change the slug unless the user explicitly asks (changing slugs breaks existing links)
+- After updating, offer to optimize the next post`;
 }
 
 // ─── Service ───
@@ -2060,6 +2386,12 @@ export const keywordMcpService = {
             result = await executeGetSiteSettings(args, userId);
           } else if (toolName === "update_site_settings") {
             result = await executeUpdateSiteSettings(args, userId);
+          } else if (toolName === "list_wp_posts") {
+            result = await executeListWpPosts(args, userId);
+          } else if (toolName === "get_post_meta") {
+            result = await executeGetPostMeta(args, userId);
+          } else if (toolName === "update_post_meta") {
+            result = await executeUpdatePostMeta(args, userId);
           } else {
             result = `Unknown tool: ${toolName}`;
           }
