@@ -1047,6 +1047,63 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     return siteData;
   },
 
+  // ─── Site Settings (meta title, description, SEO plugin settings) ───
+
+  async getSiteSettings(userId: string, siteId: string) {
+    const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+    if (!site) throw new WordPressServiceError("WordPress site not found.", 404);
+    if (!site.connected) throw new WordPressServiceError("Site is not connected.", 400);
+
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/site-settings`, {
+      headers: { "X-Quasar-Token": site.token },
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText, status: res.status }, "Failed to fetch site settings from WordPress");
+      throw new WordPressServiceError("Failed to fetch site settings from WordPress.", 502);
+    }
+
+    const data = await res.json() as { success: boolean; settings: Record<string, unknown> };
+    return data.settings;
+  },
+
+  async updateSiteSettings(userId: string, siteId: string, settings: {
+    blogName?: string;
+    blogDescription?: string;
+    yoastHomepageTitle?: string;
+    yoastHomepageDescription?: string;
+    rankmathHomepageTitle?: string;
+    rankmathHomepageDescription?: string;
+  }) {
+    const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+    if (!site) throw new WordPressServiceError("WordPress site not found.", 404);
+    if (!site.connected) throw new WordPressServiceError("Site is not connected.", 400);
+
+    const body: Record<string, string> = {};
+    if (settings.blogName !== undefined) body.blog_name = settings.blogName;
+    if (settings.blogDescription !== undefined) body.blog_description = settings.blogDescription;
+    if (settings.yoastHomepageTitle !== undefined) body.yoast_homepage_title = settings.yoastHomepageTitle;
+    if (settings.yoastHomepageDescription !== undefined) body.yoast_homepage_description = settings.yoastHomepageDescription;
+    if (settings.rankmathHomepageTitle !== undefined) body.rankmath_homepage_title = settings.rankmathHomepageTitle;
+    if (settings.rankmathHomepageDescription !== undefined) body.rankmath_homepage_description = settings.rankmathHomepageDescription;
+
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/site-settings`, {
+      method: "POST",
+      headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText, status: res.status }, "Failed to update site settings in WordPress");
+      throw new WordPressServiceError("Failed to update site settings in WordPress.", 502);
+    }
+
+    const data = await res.json() as { success: boolean; updated: Record<string, { old: string; new: string }> };
+    return data.updated;
+  },
+
   // ─── AI Generation via user's configured provider (OpenAI/OpenRouter) ───
 
   async generateAiContent(userId: string, params: {

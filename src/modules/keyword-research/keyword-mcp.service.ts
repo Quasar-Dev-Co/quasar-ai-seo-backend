@@ -9,6 +9,7 @@ import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
 import { brandingService } from "../branding/branding.service.js";
+import { wordpressService } from "../wordpress/wordpress.service.js";
 import { buildKeywordPdfHtml } from "./build-pdf-html.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -318,6 +319,40 @@ const TOOLS = [
           keyword: { type: "string", description: "The primary target keyword for the article" },
         },
         required: ["prompt"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_site_settings",
+      description: "Fetch the current site metadata from the user's connected WordPress site — blog name, blog description, SEO plugin settings (Yoast/RankMath homepage title and description), detected SEO plugin, site URL, language, timezone, and permalink structure. Use this when the user asks to check or change their website's meta title, meta description, or site settings.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteUrl: { type: "string", description: "The WordPress site URL to fetch settings from (must be a connected site). If omitted, uses the first connected site." },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "update_site_settings",
+      description: "Update the site metadata on the user's connected WordPress site. Can update: blog name, blog description, Yoast homepage title/description, RankMath homepage title/description. ONLY call this AFTER the user confirms the proposed changes. Do NOT call this without explicit user confirmation.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteUrl: { type: "string", description: "The WordPress site URL to update (must be a connected site). If omitted, uses the first connected site." },
+          blogName: { type: "string", description: "New blog/site name (the core WordPress site title)" },
+          blogDescription: { type: "string", description: "New blog/site tagline/description (the core WordPress tagline)" },
+          yoastHomepageTitle: { type: "string", description: "New Yoast SEO homepage title template" },
+          yoastHomepageDescription: { type: "string", description: "New Yoast SEO homepage meta description" },
+          rankmathHomepageTitle: { type: "string", description: "New RankMath SEO homepage title" },
+          rankmathHomepageDescription: { type: "string", description: "New RankMath SEO homepage meta description" },
+        },
+        required: [],
       },
     },
   },
@@ -662,6 +697,116 @@ async function executeSendToPostCreate(args: Record<string, unknown>, userId: st
   const frontendUrl = env.FRONTEND_URL || "https://seo.quasarasoft.com";
   const url = `${frontendUrl}/post-create?briefId=${brief.id}`;
   return `Post Create link generated! Click this URL to open Post Create with the reference page pre-selected and the prompt pre-filled:\n\n${url}\n\nThe pillar/cluster page will be auto-selected as reference, and the prompt will be auto-filled. Just click "Generate Post".`;
+}
+
+async function executeGetSiteSettings(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteUrlFilter = String(args.siteUrl || "").trim();
+
+  // Find the user's connected WordPress site
+  let site = null;
+  if (siteUrlFilter) {
+    const normalized = siteUrlFilter.replace(/\/+$/, "");
+    site = await prisma.wordPressSite.findFirst({
+      where: { userId, siteUrl: normalized, connected: true },
+    });
+  }
+  if (!site) {
+    // Fall back to first connected site
+    site = await prisma.wordPressSite.findFirst({
+      where: { userId, connected: true },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  if (!site) {
+    return "No connected WordPress site found. The user needs to connect a WordPress site first in the WordPress page.";
+  }
+
+  try {
+    const settings = await wordpressService.getSiteSettings(userId, site.id);
+    const s = settings as Record<string, unknown>;
+    let result = `=== CURRENT SITE SETTINGS for ${site.siteUrl} ===\n\n`;
+    result += `Site URL: ${s.site_url || site.siteUrl}\n`;
+    result += `Blog Name (Site Title): ${s.blog_name || "(not set)"}\n`;
+    result += `Blog Description (Tagline): ${s.blog_description || "(not set)"}\n`;
+    result += `Site Language: ${s.site_language || "(unknown)"}\n`;
+    result += `Timezone: ${s.timezone || "(not set)"}\n`;
+    result += `Permalink Structure: ${s.permalink_structure || "(default)"}\n`;
+    result += `SEO Plugin Detected: ${s.seo_plugin || "none"}\n\n`;
+
+    if (s.seo_plugin === "yoast" || s.yoast_homepage_title) {
+      result += `--- Yoast SEO Settings ---\n`;
+      result += `Homepage Title: ${s.yoast_homepage_title || "(not set)"}\n`;
+      result += `Homepage Description: ${s.yoast_homepage_description || "(not set)"}\n\n`;
+    }
+
+    if (s.seo_plugin === "rankmath" || s.rankmath_homepage_title) {
+      result += `--- RankMath SEO Settings ---\n`;
+      result += `Homepage Title: ${s.rankmath_homepage_title || "(not set)"}\n`;
+      result += `Homepage Description: ${s.rankmath_homepage_description || "(not set)"}\n\n`;
+    }
+
+    result += `Use this information to suggest optimized metadata. After researching competitors and keywords, propose new values and ask the user to confirm before calling update_site_settings.`;
+    return result;
+  } catch (err) {
+    return `Error fetching site settings: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+async function executeUpdateSiteSettings(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteUrlFilter = String(args.siteUrl || "").trim();
+
+  // Find the user's connected WordPress site
+  let site = null;
+  if (siteUrlFilter) {
+    const normalized = siteUrlFilter.replace(/\/+$/, "");
+    site = await prisma.wordPressSite.findFirst({
+      where: { userId, siteUrl: normalized, connected: true },
+    });
+  }
+  if (!site) {
+    site = await prisma.wordPressSite.findFirst({
+      where: { userId, connected: true },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  if (!site) {
+    return "No connected WordPress site found. The user needs to connect a WordPress site first.";
+  }
+
+  const settings: {
+    blogName?: string;
+    blogDescription?: string;
+    yoastHomepageTitle?: string;
+    yoastHomepageDescription?: string;
+    rankmathHomepageTitle?: string;
+    rankmathHomepageDescription?: string;
+  } = {};
+
+  if (args.blog_name) settings.blogName = String(args.blog_name);
+  if (args.blog_description) settings.blogDescription = String(args.blog_description);
+  if (args.yoast_homepage_title) settings.yoastHomepageTitle = String(args.yoast_homepage_title);
+  if (args.yoast_homepage_description) settings.yoastHomepageDescription = String(args.yoast_homepage_description);
+  if (args.rankmath_homepage_title) settings.rankmathHomepageTitle = String(args.rankmath_homepage_title);
+  if (args.rankmath_homepage_description) settings.rankmathHomepageDescription = String(args.rankmath_homepage_description);
+
+  if (Object.keys(settings).length === 0) {
+    return "No settings provided to update. Please specify at least one field (blog_name, blog_description, yoast_homepage_title, etc.).";
+  }
+
+  try {
+    const updated = await wordpressService.updateSiteSettings(userId, site.id, settings);
+    let result = `✅ Site settings updated successfully for ${site.siteUrl}!\n\nChanges made:\n`;
+    for (const [key, change] of Object.entries(updated)) {
+      const c = change as { old: string; new: string };
+      result += `\n${key}:\n  Old: ${c.old || "(empty)"}\n  New: ${c.new}\n`;
+    }
+    result += `\nThe changes are now live on the WordPress site.`;
+    return result;
+  } catch (err) {
+    return `Error updating site settings: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
 }
 
 async function executeGetBranding(userId: string): Promise<string> {
@@ -1570,7 +1715,107 @@ If yes:
 - When the user asks to delete a page → tell them to go to /post-create
   where they can delete from the reference page list
 - When the user references "the pillar page" or "my pillar page" →
-  call list_saved_pages to find it and get the file ID`;
+  call list_saved_pages to find it and get the file ID
+
+## SITE METADATA OPTIMIZATION — CONVERSATIONAL WORKFLOW
+
+When the user asks to "change my website's meta title", "update my site description",
+"optimize my homepage SEO", "improve my site metadata", or similar:
+
+### Step 1: GET CURRENT SETTINGS
+Call get_site_settings to fetch the current:
+- Blog name (site title)
+- Blog description (tagline)
+- SEO plugin detected (yoast, rankmath, or none)
+- Yoast/RankMath homepage title and description (if plugin is active)
+
+### Step 2: RESEARCH DEEPLY
+Do ALL of the following before suggesting anything:
+
+1. Call web_search for the user's niche/industry + "best meta title examples"
+   to see what top sites use
+2. Call serp_research for the user's primary keyword to see:
+   - What meta titles are winning in Google right now
+   - What descriptions get clicked
+   - What SERP features are available
+3. Call keyword_metrics for 3-5 relevant keywords to find:
+   - Which keywords have the highest search volume
+   - Which have low competition (quick wins)
+   - CPC and intent data
+4. Call get_branding to get the user's:
+   - Company name
+   - Services/products
+   - Tone and voice
+   - Website URL
+
+### Step 3: ANALYZE AND PROPOSE
+Based on all the research, propose optimized metadata:
+
+For the meta title (50-60 characters ideal):
+- Include the primary keyword near the front
+- Include the brand name
+- Match the search intent
+- Stand out from competitors
+- Stay within 60 characters (Google truncates longer)
+
+For the meta description (150-160 characters ideal):
+- Include the primary keyword naturally
+- Include a clear value proposition
+- Include a call to action
+- Match the tone from branding
+- Stay within 160 characters
+
+Present the proposal like this:
+"Based on my research, here's what I recommend for your site metadata:
+
+CURRENT:
+- Site Title: [current value]
+- Description: [current value]
+
+PROPOSED:
+- Site Title: [new optimized title]
+  Why: [explanation based on keyword volume, competitor analysis, SERP data]
+- Description: [new optimized description]
+  Why: [explanation]
+
+RESEARCH SUMMARY:
+- Primary keyword: [keyword] — [volume]/mo searches, [difficulty] competition
+- Top competitors use: [what they use]
+- Your advantage: [what they're missing that you can capitalize on]
+
+The proposed title is [X] characters (Google shows up to 60).
+The proposed description is [X] characters (Google shows up to 160).
+
+Want me to apply these changes to your WordPress site?"
+
+### Step 4: WAIT FOR CONFIRMATION
+DO NOT call update_site_settings yet.
+Wait for the user to say "yes", "apply it", "do it", "update it", or similar.
+
+If the user asks for changes to the proposal:
+- Revise the title/description
+- Show the updated proposal
+- Wait for confirmation again
+
+### Step 5: APPLY THE CHANGES
+ONLY when the user confirms:
+1. Call update_site_settings with the confirmed values:
+   - blog_name: the new site title (if changed)
+   - blog_description: the new description (if changed)
+   - yoast_homepage_title: the new Yoast title (if Yoast is active)
+   - yoast_homepage_description: the new Yoast description (if Yoast is active)
+   - rankmath_homepage_title: the new RankMath title (if RankMath is active)
+   - rankmath_homepage_description: the new RankMath description (if RankMath is active)
+2. Show the result — confirm what was changed (old → new)
+
+### CRITICAL RULES FOR SITE METADATA
+- NEVER call update_site_settings without explicit user confirmation
+- ALWAYS research before proposing (web_search + serp_research + keyword_metrics + get_branding)
+- ALWAYS show the current values alongside the proposed values
+- ALWAYS explain WHY you're proposing these changes (based on real data)
+- ALWAYS check character limits (60 for title, 160 for description)
+- If the user has Yoast or RankMath, update BOTH the core settings AND the SEO plugin settings
+- If no SEO plugin is detected, only update blog_name and blog_description`;
 }
 
 // ─── Service ───
@@ -1811,6 +2056,10 @@ export const keywordMcpService = {
             result = await executeListSavedPages(userId);
           } else if (toolName === "send_to_post_create") {
             result = await executeSendToPostCreate(args, userId);
+          } else if (toolName === "get_site_settings") {
+            result = await executeGetSiteSettings(args, userId);
+          } else if (toolName === "update_site_settings") {
+            result = await executeUpdateSiteSettings(args, userId);
           } else {
             result = `Unknown tool: ${toolName}`;
           }
