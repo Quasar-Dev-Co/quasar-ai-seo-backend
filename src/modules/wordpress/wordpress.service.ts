@@ -1054,8 +1054,8 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     if (!site) throw new WordPressServiceError("WordPress site not found.", 404);
     if (!site.connected) throw new WordPressServiceError("Site is not connected.", 400);
 
-    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/site-settings`, {
-      headers: { "X-Quasar-Token": site.token },
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/site-settings?_t=${Date.now()}`, {
+      headers: { "X-Quasar-Token": site.token, "Cache-Control": "no-cache" },
     });
 
     if (!res.ok) {
