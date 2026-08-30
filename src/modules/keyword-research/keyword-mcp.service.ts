@@ -846,8 +846,11 @@ async function executeUpdateSiteSettings(args: Record<string, unknown>, userId: 
   if (args.rankmathHomepageDescription || args.rankmath_homepage_description) settings.rankmathHomepageDescription = String(args.rankmathHomepageDescription || args.rankmath_homepage_description);
 
   if (Object.keys(settings).length === 0) {
-    return "No settings provided to update. Please specify at least one field (blog_name, blog_description, yoast_homepage_title, etc.).";
+    logger.error({ sessionId: "update_site_settings", args }, "No settings extracted from args");
+    return `No settings provided to update. The tool received these args: ${JSON.stringify(args)}. Please provide at least one of: blogName, blogDescription, yoastHomepageTitle, yoastHomepageDescription, rankmathHomepageTitle, rankmathHomepageDescription.`;
   }
+
+  logger.info({ settings, siteUrl: site.siteUrl }, "update_site_settings: sending to WordPress");
 
   try {
     const updated = await wordpressService.updateSiteSettings(userId, site.id, settings);
@@ -2346,7 +2349,7 @@ export const keywordMcpService = {
         try { args = JSON.parse(tc.function.arguments); } catch { args = {}; }
 
         const toolName = tc.function.name;
-        logger.info({ sessionId, tool: toolName }, `MCP tool call: ${toolName}`);
+        logger.info({ sessionId, tool: toolName, args: toolName === "update_site_settings" || toolName === "update_post_meta" ? args : undefined }, `MCP tool call: ${toolName}`);
 
         let result = "";
         let file: FileResult | undefined;
