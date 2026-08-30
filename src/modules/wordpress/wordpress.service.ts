@@ -1119,8 +1119,19 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     });
 
     if (!res.ok) {
-      logger.error({ status: res.status }, "Failed to list WP posts");
-      throw new WordPressServiceError("Failed to list posts from WordPress.", 502);
+      const bodyText = await res.text();
+      const isNotWordPress = bodyText.includes("__next") || bodyText.includes("_next/static") || res.status === 404;
+      logger.error({ status: res.status, isNotWordPress, bodyPreview: bodyText.substring(0, 200) }, "Failed to list WP posts");
+      if (isNotWordPress) {
+        throw new WordPressServiceError(
+          `The connected site "${site.siteUrl}" does not appear to be a WordPress site. The Quasar AI SEO plugin is not installed there. Please disconnect this site and connect your actual WordPress site URL (where the plugin is installed).`,
+          502,
+        );
+      }
+      throw new WordPressServiceError(
+        `Failed to list posts from WordPress (HTTP ${res.status}). Make sure the Quasar AI SEO plugin is installed and active on "${site.siteUrl}".`,
+        502,
+      );
     }
 
     const data = await res.json() as { posts: Array<Record<string, unknown>>; total: number };
