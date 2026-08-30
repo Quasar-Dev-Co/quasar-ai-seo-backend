@@ -838,12 +838,12 @@ async function executeUpdateSiteSettings(args: Record<string, unknown>, userId: 
     rankmathHomepageDescription?: string;
   } = {};
 
-  if (args.blog_name) settings.blogName = String(args.blog_name);
-  if (args.blog_description) settings.blogDescription = String(args.blog_description);
-  if (args.yoast_homepage_title) settings.yoastHomepageTitle = String(args.yoast_homepage_title);
-  if (args.yoast_homepage_description) settings.yoastHomepageDescription = String(args.yoast_homepage_description);
-  if (args.rankmath_homepage_title) settings.rankmathHomepageTitle = String(args.rankmath_homepage_title);
-  if (args.rankmath_homepage_description) settings.rankmathHomepageDescription = String(args.rankmath_homepage_description);
+  if (args.blogName || args.blog_name) settings.blogName = String(args.blogName || args.blog_name);
+  if (args.blogDescription || args.blog_description) settings.blogDescription = String(args.blogDescription || args.blog_description);
+  if (args.yoastHomepageTitle || args.yoast_homepage_title) settings.yoastHomepageTitle = String(args.yoastHomepageTitle || args.yoast_homepage_title);
+  if (args.yoastHomepageDescription || args.yoast_homepage_description) settings.yoastHomepageDescription = String(args.yoastHomepageDescription || args.yoast_homepage_description);
+  if (args.rankmathHomepageTitle || args.rankmath_homepage_title) settings.rankmathHomepageTitle = String(args.rankmathHomepageTitle || args.rankmath_homepage_title);
+  if (args.rankmathHomepageDescription || args.rankmath_homepage_description) settings.rankmathHomepageDescription = String(args.rankmathHomepageDescription || args.rankmath_homepage_description);
 
   if (Object.keys(settings).length === 0) {
     return "No settings provided to update. Please specify at least one field (blog_name, blog_description, yoast_homepage_title, etc.).";
@@ -994,12 +994,12 @@ async function executeUpdatePostMeta(args: Record<string, unknown>, userId: stri
   if (args.title) meta.title = String(args.title);
   if (args.excerpt !== undefined) meta.excerpt = String(args.excerpt);
   if (args.slug) meta.slug = String(args.slug);
-  if (args.yoast_title) meta.yoastTitle = String(args.yoast_title);
-  if (args.yoast_description) meta.yoastDescription = String(args.yoast_description);
-  if (args.yoast_focus_keyword) meta.yoastFocusKeyword = String(args.yoast_focus_keyword);
-  if (args.rankmath_title) meta.rankmathTitle = String(args.rankmath_title);
-  if (args.rankmath_description) meta.rankmathDescription = String(args.rankmath_description);
-  if (args.rankmath_focus_keyword) meta.rankmathFocusKeyword = String(args.rankmath_focus_keyword);
+  if (args.yoastTitle || args.yoast_title) meta.yoastTitle = String(args.yoastTitle || args.yoast_title);
+  if (args.yoastDescription || args.yoast_description) meta.yoastDescription = String(args.yoastDescription || args.yoast_description);
+  if (args.yoastFocusKeyword || args.yoast_focus_keyword) meta.yoastFocusKeyword = String(args.yoastFocusKeyword || args.yoast_focus_keyword);
+  if (args.rankmathTitle || args.rankmath_title) meta.rankmathTitle = String(args.rankmathTitle || args.rankmath_title);
+  if (args.rankmathDescription || args.rankmath_description) meta.rankmathDescription = String(args.rankmathDescription || args.rankmath_description);
+  if (args.rankmathFocusKeyword || args.rankmath_focus_keyword) meta.rankmathFocusKeyword = String(args.rankmathFocusKeyword || args.rankmath_focus_keyword);
 
   if (Object.keys(meta).length === 0) {
     return "No metadata fields provided to update. Specify at least one field.";
