@@ -38,7 +38,7 @@ function insertImagesIntoBody(
   let updatedBody = body;
   for (const img of images) {
     const fullUrl = img.url;
-    const imgTag = `<figure class="wp-block-image"><img src="${fullUrl}" alt="${img.placement}" class="wp-image-generated" /><figcaption>${img.placement.replace(/-/g, " ")}</figcaption></figure>`;
+    const imgTag = `<figure class="wp-block-image"><img src="${fullUrl}" alt="" class="wp-image-generated" /></figure>`;
 
     if (img.placement === "featured") {
       const firstH1 = updatedBody.indexOf("</h1>");
