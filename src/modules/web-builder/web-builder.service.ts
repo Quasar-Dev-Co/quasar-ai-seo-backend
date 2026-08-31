@@ -192,7 +192,6 @@ async function callAi(userId: string, systemPrompt: string, userPrompt: string, 
       { role: "user", content: userPrompt },
     ],
     maxTokens: 8000,
-    temperature: 0.7,
   });
 
   logger.info({ userId, model: aiModel, bodyKeys: Object.keys(body) }, "Web Builder callAi: sending fetch request");
