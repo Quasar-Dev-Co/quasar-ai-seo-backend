@@ -629,9 +629,10 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     // raw JSON text visible on the published post.
     const extractSchema = (html: string): { cleanBody: string; schemaJson: string | null } => {
       let schemaJson: string | null = null;
+      let cleaned = html;
 
       // 1. Extract from <script type="application/ld+json">...</script>
-      let cleaned = html.replace(/<script\s+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi, (_match, json) => {
+      cleaned = cleaned.replace(/<script\s+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi, (_match, json) => {
         const trimmed = String(json).trim();
         try {
           const parsed = JSON.parse(trimmed);
@@ -642,24 +643,56 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         return "";
       });
 
-      // 2. Extract raw JSON blocks (schema returned as plain text without script wrapper)
-      //    Match { "@context": "https://schema.org" ... } possibly with nested @graph
-      cleaned = cleaned.replace(/(\{[\s]*"@context"\s*:\s*"https?:\/\/schema\.org"[\s\S]*?\}(?:\s*\{[\s\S]*?\})*)(?=\s*<|\s*$)/g, (match) => {
-        const trimmed = match.trim();
-        try {
-          const parsed = JSON.parse(trimmed);
-          if (parsed && (parsed["@context"] || (parsed["@graph"] && Array.isArray(parsed["@graph"])))) {
-            schemaJson = trimmed;
-            return "";
+      // 2. Extract raw JSON blocks using brace-counting (regex can't handle nested JSON)
+      //    Find {"@context" or {"@graph" and count braces to find the matching close
+      const findJsonBlock = (text: string, startIndex: number): string | null => {
+        let depth = 0;
+        let inString = false;
+        let escaped = false;
+        for (let i = startIndex; i < text.length; i++) {
+          const ch = text[i];
+          if (escaped) { escaped = false; continue; }
+          if (ch === "\\") { escaped = true; continue; }
+          if (ch === '"') { inString = !inString; continue; }
+          if (inString) continue;
+          if (ch === "{") depth++;
+          else if (ch === "}") {
+            depth--;
+            if (depth === 0) {
+              return text.substring(startIndex, i + 1);
+            }
           }
-        } catch { /* not valid JSON, keep it */ }
-        return match;
-      });
+        }
+        return null;
+      };
+
+      // Search for schema markers and extract the full JSON block
+      const markers = ['{"@context"', '{"@graph"', '{ "@context"', '{ "@graph"', '{\n"@context"', '{\n"@graph"', '{\r\n"@context"', '{\r\n"@graph"'];
+      for (const marker of markers) {
+        let pos = cleaned.indexOf(marker);
+        while (pos !== -1) {
+          const block = findJsonBlock(cleaned, pos);
+          if (block) {
+            const trimmed = block.trim();
+            try {
+              const parsed = JSON.parse(trimmed);
+              if (parsed && (parsed["@context"] || (parsed["@graph"] && Array.isArray(parsed["@graph"])))) {
+                schemaJson = trimmed;
+                cleaned = cleaned.substring(0, pos) + cleaned.substring(pos + block.length);
+                break;
+              }
+            } catch { /* not valid JSON, skip */ }
+          }
+          pos = cleaned.indexOf(marker, pos + 1);
+        }
+        if (schemaJson) break;
+      }
 
       return { cleanBody: cleaned.trim(), schemaJson };
     };
 
     const { cleanBody, schemaJson } = extractSchema(postData.content);
+    logger.info({ hasSchema: !!schemaJson, schemaLength: schemaJson?.length ?? 0, bodyLength: cleanBody.length }, "Schema extraction result");
 
     const wpPostData = {
       title: postData.title,
