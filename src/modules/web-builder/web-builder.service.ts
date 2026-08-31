@@ -174,6 +174,8 @@ async function callAi(userId: string, systemPrompt: string, userPrompt: string, 
   const apiKey = providerConfig.apiKey;
   const aiModel = model || providerConfig.defaultModel;
 
+  logger.info({ userId, model: aiModel, provider: providerConfig.provider, apiUrl }, "Web Builder callAi: preparing AI call");
+
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Authorization: `Bearer ${apiKey}`,
@@ -189,27 +191,37 @@ async function callAi(userId: string, systemPrompt: string, userPrompt: string, 
       { role: "system", content: systemPrompt },
       { role: "user", content: userPrompt },
     ],
-    maxTokens: 16000,
+    maxTokens: 8000,
     temperature: 0.7,
   });
 
-  const response = await fetch(`${apiUrl}/chat/completions`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(180000),
-  });
+  logger.info({ userId, model: aiModel, bodyKeys: Object.keys(body) }, "Web Builder callAi: sending fetch request");
 
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`AI call failed: HTTP ${response.status} — ${errText.slice(0, 300)}`);
+  try {
+    const response = await fetch(`${apiUrl}/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(180000),
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      logger.error({ userId, status: response.status, errText: errText.slice(0, 500) }, "Web Builder callAi: AI API returned error");
+      throw new Error(`AI call failed: HTTP ${response.status} — ${errText.slice(0, 300)}`);
+    }
+
+    const data = await response.json() as {
+      choices: Array<{ message: { content: string | null } }>;
+    };
+
+    const content = data.choices?.[0]?.message?.content || "";
+    logger.info({ userId, contentLength: content.length }, "Web Builder callAi: AI response received");
+    return content;
+  } catch (err) {
+    logger.error({ userId, error: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined }, "Web Builder callAi: fetch failed");
+    throw err;
   }
-
-  const data = await response.json() as {
-    choices: Array<{ message: { content: string | null } }>;
-  };
-
-  return data.choices?.[0]?.message?.content || "";
 }
 
 // ─── HTML Extraction ───
@@ -272,7 +284,20 @@ export const webBuilderService = {
     // ─── Step 1: Code Writer generates initial HTML ───
     logger.info({ userId, iteration: 1 }, "Web Builder: Code Writer agent generating initial HTML");
     const writerPrompt = buildCodeWriterPrompt(designSpec, brandInfo, websiteUrl);
-    const writerResponse = await callAi(userId, writerPrompt, "Write the complete landing page HTML now.", model);
+    let writerResponse: string;
+    try {
+      writerResponse = await callAi(userId, writerPrompt, "Write the complete landing page HTML now.", model);
+    } catch (err) {
+      logger.error({ userId, error: err instanceof Error ? err.message : String(err) }, "Web Builder: Code Writer agent failed");
+      return {
+        success: false,
+        html: "",
+        iterations: 0,
+        reviews: [],
+        finalReview: { issues: [err instanceof Error ? err.message : "Unknown error"], verdict: "fix" },
+        error: `Code Writer agent failed: ${err instanceof Error ? err.message : "Unknown error"}`,
+      };
+    }
     currentHtml = extractHtml(writerResponse);
 
     if (!currentHtml || !currentHtml.includes("<")) {
