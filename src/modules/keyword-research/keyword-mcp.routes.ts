@@ -65,7 +65,7 @@ keywordMcpRouter.get("/session/:sessionId", requireAuth, async (request: Request
 // Send message to agent
 keywordMcpRouter.post("/chat", requireAuth, async (request: Request, response: Response) => {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
-  const { sessionId, message, model } = request.body as { sessionId?: string; message?: string; model?: string };
+  const { sessionId, message, model, mode } = request.body as { sessionId?: string; message?: string; model?: string; mode?: string };
   if (!message || typeof message !== "string") {
     response.status(400).json({ message: "Message is required" });
     return;
@@ -77,7 +77,7 @@ keywordMcpRouter.post("/chat", requireAuth, async (request: Request, response: R
       const session = await keywordMcpService.getOrCreateSession(request.user.sub);
       sid = session.id;
     }
-    const result = await keywordMcpService.sendMessage(request.user.sub, sid!, message, model);
+    const result = await keywordMcpService.sendMessage(request.user.sub, sid!, message, model, mode);
     response.json(result);
   } catch (err) {
     response.status(500).json({ message: err instanceof Error ? err.message : "Failed to send message" });

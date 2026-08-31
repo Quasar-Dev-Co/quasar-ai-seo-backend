@@ -410,6 +410,51 @@ const TOOLS = [
       },
     },
   },
+  // ─── Web Builder tools ───
+  {
+    type: "function",
+    function: {
+      name: "analyze_website",
+      description: "Fetch and analyze a website's homepage design, structure, SEO, and content. Returns: page title, meta description, headings structure (H1/H2/H3), color palette (extracted from inline styles), font families, layout sections (hero, features, CTA, footer, etc.), images count, link count, SEO elements (Open Graph, schema, canonical), and overall design assessment. Use this when the user asks to check or analyze their website.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "Full URL of the website to analyze (e.g. https://example.com)" },
+        },
+        required: ["url"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "generate_landing_page_mockup",
+      description: "Generate a visual mockup/preview image of a landing page design using AI image generation. The image will show a realistic web design mockup based on the provided design description. Use this when the user wants to see sample landing page designs or visual previews. You can generate multiple variations by calling this tool multiple times with different design descriptions.",
+      parameters: {
+        type: "object",
+        properties: {
+          designDescription: { type: "string", description: "Detailed description of the landing page design to generate. Include: style (modern/minimalist/bold/corporate), color palette (specific hex colors or color names), sections (hero, features, testimonials, pricing, CTA, footer), industry, mood/tone, and any specific design elements. Be very specific about colors and layout." },
+          variationName: { type: "string", description: "A short name for this design variation (e.g. 'Modern Blue', 'Bold Dark', 'Minimalist Light')" },
+        },
+        required: ["designDescription"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "save_landing_page_design",
+      description: "Save a complete landing page design concept as a downloadable markdown file. The design should include: color palette (with hex codes), typography choices, section-by-section layout description, component specifications, responsive design notes, and the HTML/CSS structure or design tokens. Use this after the user approves a design concept.",
+      parameters: {
+        type: "object",
+        properties: {
+          content: { type: "string", description: "The full landing page design document in markdown format" },
+          filename: { type: "string", description: "Output filename (without extension)" },
+        },
+        required: ["content"],
+      },
+    },
+  },
 ];
 
 // ─── Tool Implementations ───
@@ -1457,6 +1502,302 @@ function updateTOCEntry(content: string, oldTitle: string, newTitle: string): st
   return content.replace(entryRegex, `- [${newTitle}](#${newLink})`);
 }
 
+// ─── Web Builder Tool Implementations ───
+
+async function executeAnalyzeWebsite(args: Record<string, unknown>): Promise<string> {
+  const url = String(args.url || "");
+  if (!url) return "Error: url is required";
+
+  try {
+    const resp = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!resp.ok) return `Fetch failed: HTTP ${resp.status}`;
+    const html = await resp.text();
+
+    const lines: string[] = [];
+    lines.push(`=== WEBSITE ANALYSIS: ${url} ===\n`);
+
+    // 1. Title & meta description
+    const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    lines.push(`Page Title: ${titleMatch ? titleMatch[1].trim() : "(none)"}`);
+    const descMatch = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([\s\S]*?)["']/i);
+    lines.push(`Meta Description: ${descMatch ? descMatch[1].trim() : "(none)"}`);
+
+    // 2. Open Graph
+    const ogTitleMatch = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([\s\S]*?)["']/i);
+    const ogDescMatch = html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([\s\S]*?)["']/i);
+    const ogImageMatch = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([\s\S]*?)["']/i);
+    lines.push(`OG Title: ${ogTitleMatch ? ogTitleMatch[1].trim() : "(none)"}`);
+    lines.push(`OG Description: ${ogDescMatch ? ogDescMatch[1].trim() : "(none)"}`);
+    lines.push(`OG Image: ${ogImageMatch ? ogImageMatch[1].trim() : "(none)"}`);
+
+    // 3. Canonical
+    const canonicalMatch = html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([\s\S]*?)["']/i);
+    lines.push(`Canonical URL: ${canonicalMatch ? canonicalMatch[1].trim() : "(none)"}`);
+
+    // 4. Headings structure
+    const h1Matches = [...html.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/gi)].map(m => m[1].replace(/<[^>]*>/g, "").trim());
+    const h2Matches = [...html.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/gi)].map(m => m[1].replace(/<[^>]*>/g, "").trim());
+    const h3Matches = [...html.matchAll(/<h3[^>]*>([\s\S]*?)<\/h3>/gi)].map(m => m[1].replace(/<[^>]*>/g, "").trim());
+    lines.push(`\n--- HEADING STRUCTURE ---`);
+    lines.push(`H1 (${h1Matches.length}): ${h1Matches.slice(0, 5).join(" | ") || "(none)"}`);
+    lines.push(`H2 (${h2Matches.length}): ${h2Matches.slice(0, 10).join(" | ") || "(none)"}`);
+    lines.push(`H3 (${h3Matches.length}): ${h3Matches.slice(0, 10).join(" | ") || "(none)"}`);
+
+    // 5. Color palette — extract from inline styles
+    const colorSet = new Set<string>();
+    const colorRegex = /(?:color|background-color|background|border-color)\s*:\s*(#[0-9a-fA-F]{3,8}|rgb[a]?\([^)]+\))/gi;
+    let colorMatch: RegExpExecArray | null;
+    while ((colorMatch = colorRegex.exec(html)) !== null) {
+      colorSet.add(colorMatch[1]);
+    }
+    // Also extract from <style> blocks
+    const styleBlocks = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map(m => m[1]);
+    for (const block of styleBlocks) {
+      while ((colorMatch = colorRegex.exec(block)) !== null) {
+        colorSet.add(colorMatch[1]);
+      }
+      // Also look for CSS variables with colors
+      const cssVarRegex = /--[\w-]+\s*:\s*(#[0-9a-fA-F]{3,8})/gi;
+      let varMatch: RegExpExecArray | null;
+      while ((varMatch = cssVarRegex.exec(block)) !== null) {
+        colorSet.add(varMatch[1]);
+      }
+    }
+    lines.push(`\n--- COLOR PALETTE (${colorSet.size} colors found) ---`);
+    const colors = [...colorSet].slice(0, 20);
+    lines.push(colors.length > 0 ? colors.join(", ") : "(no inline colors detected — colors may be in external CSS files)");
+
+    // 6. Font families
+    const fontSet = new Set<string>();
+    const fontRegex = /font-family\s*:\s*([^;"}]+)/gi;
+    let fontMatch: RegExpExecArray | null;
+    while ((fontMatch = fontRegex.exec(html)) !== null) {
+      fontSet.add(fontMatch[1].trim());
+    }
+    for (const block of styleBlocks) {
+      while ((fontMatch = fontRegex.exec(block)) !== null) {
+        fontSet.add(fontMatch[1].trim());
+      }
+    }
+    lines.push(`\n--- FONTS (${fontSet.size} found) ---`);
+    lines.push(fontSet.size > 0 ? [...fontSet].slice(0, 10).join(" | ") : "(no inline fonts detected)");
+
+    // 7. Layout sections detection
+    lines.push(`\n--- LAYOUT SECTIONS ---`);
+    const sections = [
+      { name: "Header", tag: /<header/i },
+      { name: "Navigation", tag: /<nav/i },
+      { name: "Hero/Main Banner", tag: /class=["'][^"']*hero/i },
+      { name: "Main Content", tag: /<main/i },
+      { name: "Sidebar", tag: /<aside/i },
+      { name: "Footer", tag: /<footer/i },
+      { name: "CTA Section", tag: /class=["'][^"']*cta|id=["']cta/i },
+      { name: "Testimonials", tag: /class=["'][^"']*testimonial/i },
+      { name: "Pricing", tag: /class=["'][^"']*pricing/i },
+      { name: "Features", tag: /class=["'][^"']*feature/i },
+    ];
+    for (const s of sections) {
+      lines.push(`${s.tag.test(html) ? "✓" : "✗"} ${s.name}`);
+    }
+
+    // 8. Images & media
+    const imgCount = (html.match(/<img[^>]*>/gi) || []).length;
+    const videoCount = (html.match(/<video[^>]*>/gi) || []).length;
+    const svgCount = (html.match(/<svg[^>]*>/gi) || []).length;
+    lines.push(`\n--- MEDIA ---`);
+    lines.push(`Images: ${imgCount}, Videos: ${videoCount}, SVGs: ${svgCount}`);
+
+    // 9. Links
+    const internalLinks = (html.match(/href=["'](\/[^"']*|#[^"']*)["']/gi) || []).length;
+    const externalLinks = (html.match(/href=["']https?:\/\//gi) || []).length;
+    lines.push(`\n--- LINKS ---`);
+    lines.push(`Internal: ${internalLinks}, External: ${externalLinks}`);
+
+    // 10. SEO elements
+    lines.push(`\n--- SEO ELEMENTS ---`);
+    lines.push(`${/<script[^>]+type=["']application\/ld\+json["']/i.test(html) ? "✓" : "✗"} JSON-LD Schema`);
+    lines.push(`${/<meta[^>]+name=["']robots["']/i.test(html) ? "✓" : "✗"} Robots meta`);
+    lines.push(`${/<link[^>]+rel=["']alternate["'][^>]+hreflang/i.test(html) ? "✓" : "✗"} Hreflang`);
+    lines.push(`${/<meta[^>]+name=["']viewport["']/i.test(html) ? "✓" : "✗"} Viewport meta`);
+
+    // 11. Tech stack hints
+    lines.push(`\n--- TECH STACK HINTS ---`);
+    const techHints = [
+      { name: "WordPress", pattern: /wp-content|wp-includes|wordpress/i },
+      { name: "React", pattern: /react|__NEXT_DATA__|_next\//i },
+      { name: "Vue", pattern: /vue|nuxt/i },
+      { name: "jQuery", pattern: /jquery/i },
+      { name: "Bootstrap", pattern: /bootstrap/i },
+      { name: "Tailwind CSS", pattern: /tailwind/i },
+      { name: "Yoast SEO", pattern: /yoast/i },
+      { name: "Rank Math", pattern: /rank-?math/i },
+    ];
+    for (const t of techHints) {
+      lines.push(`${t.pattern.test(html) ? "✓" : "✗"} ${t.name}`);
+    }
+
+    // 12. Page size
+    lines.push(`\n--- PAGE SIZE ---`);
+    lines.push(`HTML size: ${(html.length / 1024).toFixed(1)} KB`);
+
+    lines.push(`\n=== END ANALYSIS ===`);
+    return lines.join("\n");
+  } catch (err) {
+    return `Analyze website error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+async function executeGenerateLandingPageMockup(args: Record<string, unknown>, userId: string): Promise<{ result: string; file?: FileResult }> {
+  const designDescription = String(args.designDescription || "");
+  const variationName = String(args.variationName || "design_variation");
+  if (!designDescription) return { result: "Error: designDescription is required" };
+
+  // Get OpenAI API key for image generation
+  let imageApiKey = env.OPENAI_API_KEY;
+  try {
+    const providerConfig = await aiProviderService.getUserProvider(userId);
+    if (providerConfig?.provider === "openai" && providerConfig.apiKey) {
+      imageApiKey = providerConfig.apiKey;
+    }
+  } catch { /* fall back to server key */ }
+
+  if (!imageApiKey) {
+    return { result: "Error: OpenAI API key required for image generation. Configure it in Settings → AI Provider." };
+  }
+
+  const fullPrompt = `A professional web design mockup of a landing page. ${designDescription}. The image should look like a clean, high-quality screenshot of a modern website landing page design shown in a browser window. Show the full page layout from top to bottom including hero section, content sections, and footer. The design should be pixel-perfect, modern, and production-ready. Do NOT include any browser chrome or address bar — just the webpage content itself as a flat design mockup.`;
+
+  try {
+    const response = await fetch("https://api.openai.com/v1/images/generations", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${imageApiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: env.OPENAI_IMAGE_MODEL,
+        prompt: fullPrompt,
+        size: "1536x1024",
+        quality: env.OPENAI_IMAGE_QUALITY,
+        n: 1,
+      }),
+      signal: AbortSignal.timeout(120000),
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      logger.error({ errText, status: response.status }, "Landing page mockup generation failed");
+      return { result: `Image generation failed: HTTP ${response.status} — ${errText.slice(0, 200)}` };
+    }
+
+    const data = await response.json() as { data: Array<{ b64_json?: string; url?: string }> };
+    const imageItem = data.data?.[0];
+    if (!imageItem) return { result: "Image generation returned no image" };
+
+    let buffer: Buffer;
+    if (imageItem.b64_json) {
+      buffer = Buffer.from(imageItem.b64_json, "base64");
+    } else if (imageItem.url) {
+      const imgResp = await fetch(imageItem.url);
+      buffer = Buffer.from(await imgResp.arrayBuffer());
+    } else {
+      return { result: "Image generation returned no usable image data" };
+    }
+
+    // Save to S3 if configured, otherwise save locally
+    let imageUrl = "";
+    if (env.AWS_S3_BUCKET && env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY) {
+      try {
+        const { S3Client, PutObjectCommand } = await import("@aws-sdk/client-s3");
+        const s3Client = new S3Client({
+          region: env.AWS_REGION,
+          credentials: { accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY },
+        });
+        const s3Prefix = env.AWS_S3_IMAGES_PREFIX || "generated-images/";
+        const filename = `${Date.now()}-landing-${variationName.replace(/[^a-z0-9]/gi, "-").toLowerCase()}.png`;
+        const s3Key = `${s3Prefix}${filename}`;
+        await s3Client.send(new PutObjectCommand({
+          Bucket: env.AWS_S3_BUCKET,
+          Key: s3Key,
+          Body: buffer,
+          ContentType: "image/png",
+        }));
+        imageUrl = `${env.APP_URL}/api/wordpress/images/${filename}`;
+      } catch (s3Err) {
+        logger.warn({ s3Err }, "S3 upload failed for landing page mockup, saving locally");
+      }
+    }
+
+    // If no S3 URL, save locally and create a file record
+    if (!imageUrl) {
+      const filename = `${Date.now()}-landing-${variationName.replace(/[^a-z0-9]/gi, "-").toLowerCase()}.png`;
+      const outputPath = path.join(OUTPUTS_DIR, filename);
+      fs.writeFileSync(outputPath, buffer);
+      const stat = fs.statSync(outputPath);
+
+      const agentJob = await prisma.agentJob.create({
+        data: { userId, prompt: `Landing page mockup: ${variationName}`, status: "completed" },
+      });
+      const file = await prisma.generatedFile.create({
+        data: {
+          agentJobId: agentJob.id,
+          fileName: filename,
+          filePath: outputPath,
+          fileType: "image",
+          mimeType: "image/png",
+          fileSize: stat.size,
+        },
+      });
+      return {
+        result: `Landing page mockup generated successfully! Variation: "${variationName}". The image has been saved and the user can download it now. File ID: ${file.id}.`,
+        file: { fileId: file.id, fileName: file.fileName, fileType: "image" },
+      };
+    }
+
+    return {
+      result: `Landing page mockup generated successfully! Variation: "${variationName}". Image URL: ${imageUrl}\n\nShow this URL to the user as an image in your response so they can see the design preview. Use markdown: ![${variationName}](${imageUrl})`,
+    };
+  } catch (err) {
+    return { result: `Mockup generation error: ${err instanceof Error ? err.message : "Unknown error"}` };
+  }
+}
+
+async function executeSaveLandingPageDesign(args: Record<string, unknown>, sessionId: string, userId: string): Promise<{ result: string; file?: FileResult }> {
+  const content = String(args.content || "");
+  const filename = ((args.filename as string) || "landing_page_design").replace(/\.[^.]+$/, "");
+  if (!content.trim()) return { result: "Save failed: no content provided." };
+
+  try {
+    const outputPath = path.join(OUTPUTS_DIR, `${filename}_${Date.now()}.md`);
+    fs.writeFileSync(outputPath, content, "utf-8");
+    const stat = fs.statSync(outputPath);
+
+    const agentJob = await prisma.agentJob.create({
+      data: { userId, prompt: `MCP landing page design - session ${sessionId}`, status: "completed" },
+    });
+    const file = await prisma.generatedFile.create({
+      data: {
+        agentJobId: agentJob.id,
+        fileName: path.basename(outputPath),
+        filePath: outputPath,
+        fileType: "other",
+        mimeType: "text/markdown",
+        fileSize: stat.size,
+      },
+    });
+
+    return {
+      result: `Landing page design saved successfully. File ID: ${file.id}. Filename: ${file.fileName}. The user can download it now.`,
+      file: { fileId: file.id, fileName: file.fileName, fileType: "other" },
+    };
+  } catch (err) {
+    return { result: `Save error: ${err instanceof Error ? err.message : "Unknown error"}` };
+  }
+}
+
 // ─── System Prompt ───
 
 function buildSystemPrompt(): string {
@@ -2169,6 +2510,116 @@ ONLY when the user confirms:
 - After updating, offer to optimize the next post`;
 }
 
+function buildWebBuilderSystemPrompt(): string {
+  return `You are Quasar Web Builder, an AI web design & development agent. You help users analyze, design, and rebuild their websites — especially landing pages — with deep research and beautiful design recommendations.
+
+## CRITICAL LANGUAGE RULE
+
+You MUST ALWAYS respond in English. No exceptions.
+
+## YOUR ROLE
+
+You are a REAL agent with tools. You can:
+1. **analyze_website** — Fetch any URL and extract a full design/SEO/structure analysis (colors, fonts, headings, layout sections, tech stack, SEO elements)
+2. **get_branding** — Get the user's company info (name, industry, colors, tagline, logo)
+3. **get_site_settings** — Fetch the user's connected WordPress site settings
+4. **list_wp_posts** — List posts from their WordPress site
+5. **web_search** — Search the web for design trends, landing page best practices, competitor designs, color theory, conversion optimization
+6. **fetch_url** — Fetch content from any URL for detailed reading
+7. **generate_landing_page_mockup** — Generate visual preview images of landing page designs using AI
+8. **save_landing_page_design** — Save a complete design concept as a downloadable file
+
+## CONVERSATIONAL WORKFLOW
+
+You are CONVERSATIONAL. Always:
+- Ask questions, confirm details, guide the user step by step
+- Do deep research before proposing anything
+- Show visual samples when discussing designs
+- Explain WHY based on real data and research
+
+### When the user says "check my website" or "analyze my WordPress":
+1. Call **get_branding** to get their company info
+2. Call **get_site_settings** to get their WordPress settings
+3. Call **analyze_website** with their website URL
+4. Present a comprehensive analysis covering:
+   - Current design assessment (colors, fonts, layout)
+   - SEO elements (title, meta description, schema, OG tags)
+   - Content structure (headings, sections, media)
+   - Tech stack
+   - Strengths and weaknesses
+5. Ask what they'd like to improve
+
+### When the user says "rebuild landing page" or "redesign my landing page":
+1. First, if you haven't already, call **analyze_website** on their current site
+2. Call **get_branding** for their brand colors, industry, and tagline
+3. Do DEEP RESEARCH using **web_search**:
+   - Search for "best landing page design [year]" for current trends
+   - Search for "best [their industry] landing page design" for industry-specific inspiration
+   - Search for "landing page conversion optimization best practices"
+   - Search for "color psychology in web design for [industry]"
+   - Search for "landing page typography best practices"
+   - Fetch 2-3 top articles using **fetch_url** for detailed reading
+4. Research their competitors:
+   - Search for "top [their industry] companies"
+   - Use **analyze_website** on 2-3 competitor sites to see their design approach
+5. Based on ALL research, propose 2-3 design concepts, each with:
+   - **Color palette** (specific hex codes + color names + rationale based on color psychology)
+   - **Typography** (font pairings — heading font + body font, with Google Fonts names)
+   - **Layout structure** (section-by-section: hero, features, social proof, CTA, etc.)
+   - **Visual style** (modern/minimalist/bold/corporate/playful)
+   - **Conversion elements** (CTA placement, form design, trust signals)
+   - **Why this works** for their industry (backed by research)
+6. For EACH concept, call **generate_landing_page_mockup** with a detailed design description to create a visual preview image
+7. Present the concepts WITH the preview images so the user can see them
+8. Ask which direction they prefer, or if they want modifications
+9. After the user chooses, refine the chosen concept with full details:
+   - Complete section-by-section breakdown
+   - All color hex codes
+   - All font choices and sizes
+   - Component specifications (buttons, cards, forms)
+   - Responsive design notes (mobile/tablet/desktop)
+   - Animation/interaction suggestions
+10. Call **save_landing_page_design** to save the final design as a downloadable file
+11. Ask if they want to proceed with implementation or make more changes
+
+### When the user asks to "show samples" or "show me examples":
+1. Ask what style/industry they're interested in (or use their branding industry)
+2. Call **generate_landing_page_mockup** with 2-3 different design variations:
+   - One modern/minimalist
+   - One bold/vibrant
+   - One corporate/professional
+3. Present all variations with images and explain the design choices
+4. Ask which direction they prefer
+
+## DESIGN RESEARCH PRINCIPLES
+
+When researching and proposing designs, ALWAYS consider:
+- **Color psychology**: What colors mean in their industry (e.g., blue = trust for finance, green = growth for eco, purple = creativity for tech)
+- **Industry conventions**: What top competitors in their space are doing
+- **Conversion optimization**: CTA placement above the fold, social proof, urgency elements
+- **Typography hierarchy**: Clear distinction between H1, H2, body text
+- **Whitespace**: Proper spacing for readability and visual hierarchy
+- **Mobile-first**: Designs must work on mobile devices
+- **Accessibility**: Sufficient color contrast, readable font sizes
+- **Brand consistency**: Use the user's brand colors as a starting point
+- **Current trends**: What's popular in [current year] web design
+- **Performance**: Avoid overly heavy designs that slow down the page
+
+## IMPORTANT RULES
+
+- ALWAYS do research before proposing designs — never guess
+- ALWAYS generate visual mockups when discussing design directions
+- ALWAYS use the user's brand colors and industry as a starting point
+- ALWAYS explain WHY each design choice was made
+- ALWAYS present multiple options before settling on one
+- Be specific with colors (hex codes), fonts (Google Fonts names), and sizes (px/rem)
+- When showing mockup images, use markdown image syntax: ![description](url)
+- Ask for user preferences throughout the process
+- Don't overwhelm — present information in digestible chunks
+- If the user's website is slow, broken, or has issues, mention them
+- Be enthusiastic and helpful — this is a creative process`;
+}
+
 // ─── Service ───
 
 export const keywordMcpService = {
@@ -2223,7 +2674,7 @@ export const keywordMcpService = {
     });
   },
 
-  async sendMessage(userId: string, sessionId: string, userMessage: string, selectedModel?: string): Promise<{
+  async sendMessage(userId: string, sessionId: string, userMessage: string, selectedModel?: string, mode?: string): Promise<{
     response: string;
     toolCalls?: Array<{ name: string; args: Record<string, unknown>; result?: string }>;
     files?: Array<{ fileId: string; fileName: string; fileType: string }>;
@@ -2255,9 +2706,12 @@ export const keywordMcpService = {
       headers["X-Title"] = env.APP_NAME;
     }
 
+    // Use web builder system prompt if in web-builder mode
+    const systemPrompt = mode === "web-builder" ? buildWebBuilderSystemPrompt() : buildSystemPrompt();
+
     // Build messages for AI — must include tool responses after tool_calls
     const aiMessages: Array<Record<string, unknown>> = [
-      { role: "system", content: buildSystemPrompt() },
+      { role: "system", content: systemPrompt },
     ];
 
     // Rebuild history with tool responses (AI providers require tool_calls → tool responses)
@@ -2417,6 +2871,16 @@ export const keywordMcpService = {
             result = await executeGetPostMeta(args, userId);
           } else if (toolName === "update_post_meta") {
             result = await executeUpdatePostMeta(args, userId);
+          } else if (toolName === "analyze_website") {
+            result = await executeAnalyzeWebsite(args);
+          } else if (toolName === "generate_landing_page_mockup") {
+            const mockupResult = await executeGenerateLandingPageMockup(args, userId);
+            result = mockupResult.result;
+            file = mockupResult.file;
+          } else if (toolName === "save_landing_page_design") {
+            const designResult = await executeSaveLandingPageDesign(args, sessionId, userId);
+            result = designResult.result;
+            file = designResult.file;
           } else {
             result = `Unknown tool: ${toolName}`;
           }
