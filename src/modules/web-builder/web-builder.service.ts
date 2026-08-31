@@ -37,7 +37,7 @@ interface PublishResult {
  * Once the code is clean, it can be published to WordPress.
  */
 
-const MAX_ITERATIONS = 5;
+const MAX_ITERATIONS = 3;
 
 // ─── Agent Prompts ───
 
