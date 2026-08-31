@@ -11,6 +11,7 @@ import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provi
 import { brandingService } from "../branding/branding.service.js";
 import { wordpressService } from "../wordpress/wordpress.service.js";
 import { buildKeywordPdfHtml } from "./build-pdf-html.js";
+import { webBuilderService } from "../web-builder/web-builder.service.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = join(__dirname, "skill");
@@ -452,6 +453,50 @@ const TOOLS = [
           filename: { type: "string", description: "Output filename (without extension)" },
         },
         required: ["content"],
+      },
+    },
+  },
+  // ─── Web Builder: Code Generation & Publishing tools ───
+  {
+    type: "function",
+    function: {
+      name: "build_landing_page",
+      description: "Launch the multi-agent code generation system to write production-ready HTML/CSS/JS code for the landing page. This uses a Code Writer agent to generate the code, a Code Reviewer agent to check for bugs, and a Code Fixer agent to fix issues — looping until the code is clean. Call this AFTER the user has approved a design direction and you have the complete design spec. The tool returns the generated HTML code and review results. Do NOT call this until the user explicitly asks to build/rebuild the page.",
+      parameters: {
+        type: "object",
+        properties: {
+          designSpec: { type: "string", description: "The complete design specification — include ALL details: color palette (hex codes), typography (Google Fonts names + sizes), section structure, layout details, content, CTA text, and any other design decisions that were approved by the user." },
+          brandInfo: { type: "string", description: "Brand information: company name, industry, tagline, services, brand color" },
+          websiteUrl: { type: "string", description: "The current website URL (for reference)" },
+        },
+        required: ["designSpec"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "publish_landing_page",
+      description: "Publish the generated landing page HTML to the user's connected WordPress site as a new page. ONLY call this AFTER build_landing_page has completed AND the user has confirmed they want to publish. The page will be created as a WordPress page (post_type=page). By default it's published as a draft — the user can change it to publish.",
+      parameters: {
+        type: "object",
+        properties: {
+          html: { type: "string", description: "The complete HTML code from build_landing_page" },
+          pageTitle: { type: "string", description: "The title for the WordPress page" },
+          status: { type: "string", enum: ["draft", "publish"], description: "Publish status — 'draft' saves it as a draft, 'publish' makes it live immediately. Default: draft. Ask the user which they prefer." },
+        },
+        required: ["html", "pageTitle"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_wp_pages",
+      description: "List all pages (not posts) from the user's connected WordPress site. Returns page ID, title, status, permalink, and date. Use this when the user wants to update an existing page rather than create a new one.",
+      parameters: {
+        type: "object",
+        properties: {},
       },
     },
   },
@@ -1798,6 +1843,102 @@ async function executeSaveLandingPageDesign(args: Record<string, unknown>, sessi
   }
 }
 
+// ─── Web Builder: Code Generation & Publishing Tool Implementations ───
+
+async function executeBuildLandingPage(args: Record<string, unknown>, userId: string, model?: string): Promise<string> {
+  const designSpec = String(args.designSpec || "");
+  const brandInfo = String(args.brandInfo || "");
+  const websiteUrl = String(args.websiteUrl || "");
+
+  if (!designSpec) return "Error: designSpec is required";
+
+  try {
+    logger.info({ userId, designSpecLength: designSpec.length }, "MCP: build_landing_page tool called — launching multi-agent code generation");
+
+    const result = await webBuilderService.buildLandingPage(userId, designSpec, brandInfo, websiteUrl, model);
+
+    if (!result.success) {
+      return `Build failed: ${result.error || "Unknown error"}`;
+    }
+
+    // Store the HTML in the session so the publish tool can access it
+    // We return the HTML to the AI so it can review and then call publish_landing_page
+    const reviewSummary = result.reviews.map(r =>
+      `Iteration ${r.iteration}: ${r.verdict.toUpperCase()}${r.issues.length > 0 ? ` (${r.issues.length} issues found)` : ""}`
+    ).join("\n");
+
+    const finalStatus = result.finalReview.verdict === "pass"
+      ? "✅ Code passed all reviews — production ready!"
+      : `⚠️ Code went through ${result.iterations} iterations. ${result.finalReview.issues.length} minor issues remain but the code is functional.`;
+
+    return `Landing page code generated successfully!
+
+${finalStatus}
+
+Review iterations:
+${reviewSummary}
+
+The generated HTML code is below. Review it and then call publish_landing_page to publish it to the user's WordPress site. Ask the user if they want to publish as draft or live.
+
+--- HTML CODE START ---
+${result.html}
+--- HTML CODE END ---
+
+IMPORTANT: When calling publish_landing_page, pass the ENTIRE HTML code above as the "html" parameter.`;
+  } catch (err) {
+    return `Build error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+async function executePublishLandingPage(args: Record<string, unknown>, userId: string): Promise<string> {
+  const html = String(args.html || "");
+  const pageTitle = String(args.pageTitle || "Landing Page");
+  const status = (String(args.status || "draft") as "draft" | "publish");
+
+  if (!html || !html.includes("<")) return "Error: valid html is required";
+
+  try {
+    logger.info({ userId, pageTitle, status, htmlLength: html.length }, "MCP: publish_landing_page tool called");
+
+    const result = await webBuilderService.publishToWordPress(userId, html, pageTitle, status);
+
+    if (!result.success) {
+      return `Publish failed: ${result.error}`;
+    }
+
+    return `Landing page published to WordPress successfully!
+
+Page title: ${pageTitle}
+Status: ${status === "publish" ? "Published (live)" : "Draft (not live yet)"}
+${result.permalink ? `Permalink: ${result.permalink}` : ""}
+${result.postId ? `Page ID: ${result.postId}` : ""}
+
+${status === "draft"
+  ? "The page is saved as a draft. The user can preview it in WordPress and publish it when ready."
+  : "The page is now live! The user can view it at the permalink above."}`;
+  } catch (err) {
+    return `Publish error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+async function executeListWpPages(userId: string): Promise<string> {
+  try {
+    const result = await webBuilderService.listPages(userId);
+    if (!result.success || !result.pages) {
+      return `Failed to list pages: ${result.error || "Unknown error"}`;
+    }
+    if (result.pages.length === 0) {
+      return "No pages found on the connected WordPress site.";
+    }
+    const lines = result.pages.map((p, i) =>
+      `[${i + 1}] ID: ${p.id} | Title: "${p.title}" | Status: ${p.status} | URL: ${p.permalink} | Date: ${p.date}`
+    );
+    return `WordPress pages (${result.pages.length} found):\n${lines.join("\n")}`;
+  } catch (err) {
+    return `List pages error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
 // ─── System Prompt ───
 
 function buildSystemPrompt(): string {
@@ -2528,6 +2669,9 @@ You are a REAL agent with tools. You can:
 6. **fetch_url** — Fetch content from any URL for detailed reading
 7. **generate_landing_page_mockup** — Generate visual preview images of landing page designs using AI
 8. **save_landing_page_design** — Save a complete design concept as a downloadable file
+9. **build_landing_page** — Launch the multi-agent code generation system (Code Writer → Code Reviewer → Code Fixer loop) to write production-ready HTML/CSS/JS code for the landing page
+10. **publish_landing_page** — Publish the generated HTML to the user's WordPress site as a new page
+11. **list_wp_pages** — List all pages (not posts) from the user's WordPress site
 
 ## CONVERSATIONAL WORKFLOW
 
@@ -2581,6 +2725,42 @@ You are CONVERSATIONAL. Always:
    - Animation/interaction suggestions
 10. Call **save_landing_page_design** to save the final design as a downloadable file
 11. Ask if they want to proceed with implementation or make more changes
+
+### When the user says "build the page" or "rebuild the page" or "do it" or "build the landing page":
+This is the CODE GENERATION phase. The design has been approved and now needs to be turned into real code.
+
+1. Compile the COMPLETE design specification from the conversation — include ALL approved details:
+   - Exact color palette (all hex codes)
+   - Typography (Google Fonts names, weights, sizes for headings/body/buttons)
+   - Section structure (every section in order with its content)
+   - CTA text and placement
+   - Brand info (company name, tagline, services)
+   - Website URL
+2. Call **build_landing_page** with the full design spec, brand info, and website URL
+3. This launches a MULTI-AGENT system that:
+   - **Code Writer agent** writes the full HTML/CSS/JS code
+   - **Code Reviewer agent** reviews it for bugs (HTML validation, CSS issues, responsive design, accessibility, SEO)
+   - **Code Fixer agent** fixes any issues found
+   - Loops until the code is clean (up to 5 iterations)
+4. When the build is complete, tell the user:
+   - How many iterations it went through
+   - Whether it passed all reviews
+   - A summary of what was built (sections, features)
+5. Ask the user: "Would you like me to publish this to your WordPress site? I can publish it as a draft or make it live immediately."
+6. If the user says yes:
+   - Ask if they want it as a **draft** (preview first) or **publish** (live immediately)
+   - Call **publish_landing_page** with the HTML, page title, and status
+7. If the user wants to update an existing page instead of creating a new one:
+   - Call **list_wp_pages** to show their existing pages
+   - Let them choose which page to replace
+8. After publishing, share the permalink so they can view the result
+
+IMPORTANT RULES FOR CODE GENERATION:
+- Do NOT call build_landing_page until the design is fully approved by the user
+- Do NOT call publish_landing_page without asking the user first
+- ALWAYS ask if they want draft or publish
+- The build_landing_page tool may take 30-60 seconds — tell the user it's working
+- When presenting the result, summarize what was built, don't dump the raw HTML
 
 ### When the user asks to "show samples" or "show me examples":
 1. Ask what style/industry they're interested in (or use their branding industry)
@@ -2881,6 +3061,12 @@ export const keywordMcpService = {
             const designResult = await executeSaveLandingPageDesign(args, sessionId, userId);
             result = designResult.result;
             file = designResult.file;
+          } else if (toolName === "build_landing_page") {
+            result = await executeBuildLandingPage(args, userId, selectedModel);
+          } else if (toolName === "publish_landing_page") {
+            result = await executePublishLandingPage(args, userId);
+          } else if (toolName === "list_wp_pages") {
+            result = await executeListWpPages(userId);
           } else {
             result = `Unknown tool: ${toolName}`;
           }

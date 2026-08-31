@@ -1,0 +1,558 @@
+import { prisma } from "../../lib/prisma.js";
+import { logger } from "../../config/logger.js";
+import { env } from "../../config/env.js";
+import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
+
+// ─── Types ───
+
+interface BuildResult {
+  success: boolean;
+  html: string;
+  iterations: number;
+  reviews: Array<{ iteration: number; issues: string[]; verdict: "pass" | "fix" }>;
+  finalReview: { issues: string[]; verdict: "pass" | "fix" };
+  permalink?: string;
+  error?: string;
+}
+
+interface PublishResult {
+  success: boolean;
+  postId?: number;
+  permalink?: string;
+  error?: string;
+}
+
+// ─── Multi-Agent Code Generation System ───
+
+/**
+ * The Web Builder Agent uses a multi-agent loop:
+ *
+ *  1. CODE WRITER agent  — generates full HTML/CSS/JS for the landing page
+ *  2. CODE REVIEWER agent — reviews the code for bugs, accessibility, responsiveness
+ *  3. CODE FIXER agent    — if issues are found, fixes them
+ *
+ * The loop runs: write → review → (fix if needed) → review → ... until the
+ * reviewer says "pass" or we hit the max iteration count.
+ *
+ * Once the code is clean, it can be published to WordPress.
+ */
+
+const MAX_ITERATIONS = 5;
+
+// ─── Agent Prompts ───
+
+function buildCodeWriterPrompt(designSpec: string, brandInfo: string, websiteUrl: string): string {
+  return `You are an expert front-end developer and web designer. Your job is to write production-ready HTML/CSS code for a landing page.
+
+## DESIGN SPECIFICATION
+${designSpec}
+
+## BRAND INFO
+${brandInfo}
+
+## CURRENT WEBSITE
+${websiteUrl}
+
+## YOUR TASK
+Write a COMPLETE, self-contained landing page as a single HTML document with embedded CSS (in a <style> tag) and any necessary JavaScript (in a <script> tag at the bottom).
+
+## REQUIREMENTS
+1. **Self-contained**: All CSS must be in a <style> tag inside the HTML. All JS must be in a <script> tag. No external CSS/JS files except Google Fonts and Font Awesome (CDN links are OK).
+2. **Responsive**: Must work perfectly on mobile (320px), tablet (768px), and desktop (1200px+). Use CSS Grid and Flexbox. Use clamp() for fluid typography.
+3. **Modern CSS**: Use CSS custom properties (variables) for colors, fonts, spacing. Use modern CSS features (grid, flexbox, clamp, gap, aspect-ratio).
+4. **Accessibility**: Semantic HTML5 elements (header, nav, main, section, footer, article). Proper ARIA labels. Alt text on images. Sufficient color contrast. Keyboard-navigable.
+5. **Performance**: No heavy frameworks. Vanilla HTML/CSS/JS only. Lazy-load images. Minimal JavaScript.
+6. **SEO**: Proper heading hierarchy (single H1, then H2s, then H3s). Meta description in a comment. Open Graph tags in a comment. Schema.org JSON-LD in a <script type="application/ld+json"> tag.
+7. **Conversion**: Clear CTA buttons with proper hover states. Trust signals. Social proof sections. Above-the-fold hero with strong value proposition.
+8. **Colors**: Use the EXACT hex colors from the design specification. Set them as CSS custom properties.
+9. **Typography**: Use the EXACT Google Fonts from the design specification. Load them via <link> in the head.
+10. **Images**: Use placeholder images from Unsplash (https://images.unsplash.com/...) or use CSS gradients/SVGs for visual elements. Include width/height attributes for layout stability.
+11. **Animations**: Subtle CSS animations for scroll reveal, hover effects, and transitions. Use Intersection Observer for scroll animations.
+12. **Sections**: Include ALL sections from the design specification in the exact order specified.
+
+## OUTPUT FORMAT
+Output ONLY the raw HTML code. Start with <!DOCTYPE html> and end with </html>. Do NOT wrap in markdown code blocks. Do NOT add any explanation text before or after the HTML. Just the raw HTML document.`;
+}
+
+function buildCodeReviewerPrompt(): string {
+  return `You are a strict, thorough code reviewer. Your job is to review HTML/CSS/JS code for a landing page and find ALL bugs, issues, and improvements needed.
+
+## REVIEW CHECKLIST
+Check for ALL of the following:
+
+### HTML Issues
+- Missing or incorrect DOCTYPE
+- Missing meta viewport tag
+- Missing charset declaration
+- Broken or unclosed tags
+- Missing alt attributes on images
+- Non-semantic HTML (divs where section/article/nav should be)
+- Missing ARIA labels on interactive elements
+- Heading hierarchy issues (multiple H1s, skipped levels)
+- Missing form labels
+
+### CSS Issues
+- Unclosed braces or missing semicolons
+- Invalid CSS properties or values
+- Missing responsive breakpoints (mobile, tablet, desktop)
+- Fixed widths that break on mobile
+- Missing hover/focus states on interactive elements
+- Insufficient color contrast (WCAG AA: 4.5:1 for normal text, 3:1 for large text)
+- Missing CSS custom properties for colors/fonts
+- Z-index issues
+- Overflow issues
+
+### JavaScript Issues
+- Missing null checks
+- Event listeners without cleanup
+- Missing error handling
+- Console.log left in code
+- Variables used before declaration
+
+### Responsive Design
+- No mobile breakpoint
+- Text too small on mobile (minimum 16px)
+- Buttons too small for touch (minimum 44px)
+- Horizontal scroll on mobile
+- Images not responsive (missing max-width: 100%)
+
+### SEO
+- Missing or multiple H1 tags
+- Missing meta description
+- Missing Open Graph tags
+- Missing JSON-LD schema
+- Missing canonical link
+
+### Performance
+- Render-blocking resources
+- Unoptimized images (no width/height)
+- Excessive DOM nesting
+- Unused CSS
+
+## OUTPUT FORMAT
+Respond in this EXACT format:
+
+VERDICT: pass
+or
+VERDICT: fix
+
+ISSUES:
+- [issue category] description of the issue and how to fix it
+- [issue category] another issue
+(only list issues if verdict is "fix")
+
+If the code is production-ready with no significant issues, output VERDICT: pass with no issues listed.
+If there are ANY issues that would affect the rendering, functionality, accessibility, SEO, or user experience, output VERDICT: fix and list every issue.`;
+}
+
+function buildCodeFixerPrompt(issues: string[]): string {
+  return `You are an expert front-end developer. The code reviewer found the following issues in the landing page code. Fix ALL of them.
+
+## ISSUES TO FIX
+${issues.map((issue, i) => `${i + 1}. ${issue}`).join("\n")}
+
+## YOUR TASK
+Fix every single issue listed above. Output the COMPLETE, fixed HTML document. Do not output just the changed parts — output the entire HTML file from <!DOCTYPE html> to </html>.
+
+## RULES
+- Fix ALL listed issues, not just some
+- Do not introduce new issues
+- Keep all working code intact
+- Maintain the same design and visual appearance
+- Output ONLY the raw HTML code, no markdown code blocks, no explanations`;
+}
+
+// ─── AI Call Helper ───
+
+async function callAi(userId: string, systemPrompt: string, userPrompt: string, model?: string): Promise<string> {
+  const providerConfig = await aiProviderService.getUserProvider(userId);
+  if (!providerConfig) {
+    throw new Error("No AI provider configured. Go to Settings → AI Provider to add your API key.");
+  }
+
+  const apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
+  const apiKey = providerConfig.apiKey;
+  const aiModel = model || providerConfig.defaultModel;
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${apiKey}`,
+  };
+  if (apiUrl.includes("openrouter.ai")) {
+    headers["HTTP-Referer"] = env.APP_URL;
+    headers["X-Title"] = env.APP_NAME;
+  }
+
+  const body = buildChatRequestBody({
+    model: aiModel,
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+    maxTokens: 16000,
+    temperature: 0.7,
+  });
+
+  const response = await fetch(`${apiUrl}/chat/completions`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(180000),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`AI call failed: HTTP ${response.status} — ${errText.slice(0, 300)}`);
+  }
+
+  const data = await response.json() as {
+    choices: Array<{ message: { content: string | null } }>;
+  };
+
+  return data.choices?.[0]?.message?.content || "";
+}
+
+// ─── HTML Extraction ───
+
+function extractHtml(content: string): string {
+  // If the AI wrapped it in markdown code blocks, extract it
+  const codeBlockMatch = content.match(/```(?:html)?\s*([\s\S]*?)```/i);
+  if (codeBlockMatch) {
+    return codeBlockMatch[1].trim();
+  }
+  // Find <!DOCTYPE html> ... </html>
+  const docMatch = content.match(/(<!DOCTYPE html>[\s\S]*<\/html>)/i);
+  if (docMatch) {
+    return docMatch[1].trim();
+  }
+  return content.trim();
+}
+
+// ─── Review Parser ───
+
+function parseReview(content: string): { verdict: "pass" | "fix"; issues: string[] } {
+  const verdictMatch = content.match(/VERDICT:\s*(pass|fix)/i);
+  const verdict = verdictMatch ? (verdictMatch[1].toLowerCase() as "pass" | "fix") : "fix";
+
+  const issues: string[] = [];
+  const issuesMatch = content.match(/ISSUES:\s*([\s\S]*?)(?:$|(?=\n[A-Z]+:))/i);
+  if (issuesMatch) {
+    const issueLines = issuesMatch[1].split("\n").map((l) => l.trim()).filter((l) => l.startsWith("-") || l.match(/^\d+\./));
+    for (const line of issueLines) {
+      issues.push(line.replace(/^[-\d.\s]+/, "").trim());
+    }
+  }
+
+  return { verdict, issues };
+}
+
+// ─── Main Build Function ───
+
+export const webBuilderService = {
+  /**
+   * Multi-agent code generation loop:
+   * 1. Code Writer writes the landing page HTML
+   * 2. Code Reviewer reviews it
+   * 3. If issues found, Code Fixer fixes them
+   * 4. Loop until pass or max iterations
+   */
+  async buildLandingPage(
+    userId: string,
+    designSpec: string,
+    brandInfo: string,
+    websiteUrl: string,
+    model?: string,
+  ): Promise<BuildResult> {
+    logger.info({ userId, websiteUrl }, "Web Builder: starting multi-agent code generation");
+
+    const reviews: BuildResult["reviews"] = [];
+    let currentHtml = "";
+    let iteration = 0;
+
+    // ─── Step 1: Code Writer generates initial HTML ───
+    logger.info({ userId, iteration: 1 }, "Web Builder: Code Writer agent generating initial HTML");
+    const writerPrompt = buildCodeWriterPrompt(designSpec, brandInfo, websiteUrl);
+    const writerResponse = await callAi(userId, writerPrompt, "Write the complete landing page HTML now.", model);
+    currentHtml = extractHtml(writerResponse);
+
+    if (!currentHtml || !currentHtml.includes("<")) {
+      return {
+        success: false,
+        html: "",
+        iterations: 0,
+        reviews: [],
+        finalReview: { issues: ["Code writer produced no valid HTML"], verdict: "fix" },
+        error: "Code writer agent failed to produce valid HTML",
+      };
+    }
+
+    logger.info({ userId, htmlLength: currentHtml.length }, "Web Builder: initial HTML generated");
+
+    // ─── Step 2-4: Review → Fix loop ───
+    const reviewerSystemPrompt = buildCodeReviewerPrompt();
+
+    for (iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
+      logger.info({ userId, iteration }, "Web Builder: Code Reviewer agent reviewing code");
+
+      const reviewResponse = await callAi(
+        userId,
+        reviewerSystemPrompt,
+        `Review this landing page HTML code:\n\n${currentHtml}`,
+        model,
+      );
+
+      const review = parseReview(reviewResponse);
+      reviews.push({ iteration, issues: review.issues, verdict: review.verdict });
+
+      logger.info({ userId, iteration, verdict: review.verdict, issueCount: review.issues.length }, "Web Builder: review complete");
+
+      if (review.verdict === "pass" || review.issues.length === 0) {
+        // Code is clean — exit the loop
+        logger.info({ userId, iteration }, "Web Builder: code passed review, exiting loop");
+        return {
+          success: true,
+          html: currentHtml,
+          iterations: iteration,
+          reviews,
+          finalReview: { issues: [], verdict: "pass" },
+        };
+      }
+
+      if (iteration === MAX_ITERATIONS) {
+        // Hit max iterations — return what we have with warnings
+        logger.warn({ userId, iteration }, "Web Builder: max iterations reached, returning best effort");
+        return {
+          success: true,
+          html: currentHtml,
+          iterations: iteration,
+          reviews,
+          finalReview: { issues: review.issues, verdict: "fix" },
+        };
+      }
+
+      // ─── Step 3: Code Fixer fixes the issues ───
+      logger.info({ userId, iteration, issueCount: review.issues.length }, "Web Builder: Code Fixer agent fixing issues");
+      const fixerPrompt = buildCodeFixerPrompt(review.issues);
+      const fixerResponse = await callAi(
+        userId,
+        fixerPrompt,
+        `Fix all issues in this landing page HTML:\n\n${currentHtml}`,
+        model,
+      );
+      currentHtml = extractHtml(fixerResponse);
+
+      if (!currentHtml || !currentHtml.includes("<")) {
+        // Fixer failed — keep the previous version
+        logger.warn({ userId, iteration }, "Web Builder: fixer produced invalid output, keeping previous version");
+      } else {
+        logger.info({ userId, iteration, htmlLength: currentHtml.length }, "Web Builder: code fixed");
+      }
+    }
+
+    return {
+      success: true,
+      html: currentHtml,
+      iterations: MAX_ITERATIONS,
+      reviews,
+      finalReview: { issues: ["Max iterations reached"], verdict: "fix" },
+    };
+  },
+
+  /**
+   * Publish the generated HTML to WordPress as a page
+   */
+  async publishToWordPress(
+    userId: string,
+    html: string,
+    pageTitle: string,
+    status: "draft" | "publish" = "draft",
+  ): Promise<PublishResult> {
+    // Find the user's connected WordPress site
+    const site = await prisma.wordPressSite.findFirst({
+      where: { userId, connected: true },
+      orderBy: { updatedAt: "desc" },
+    });
+
+    if (!site) {
+      return { success: false, error: "No connected WordPress site found. Connect your WordPress site first." };
+    }
+
+    const pluginHeaders = {
+      "X-Quasar-Token": site.token,
+      "Content-Type": "application/json",
+    };
+
+    // Extract schema from the HTML (same logic as wordpress.service.ts)
+    let schemaJson: string | null = null;
+    let cleanHtml = html;
+    cleanHtml = cleanHtml.replace(/<script\s+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi, (_match, json) => {
+      const trimmed = String(json).trim();
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && (parsed["@context"] || (parsed["@graph"] && Array.isArray(parsed["@graph"])))) {
+          schemaJson = trimmed;
+        }
+      } catch { /* not valid JSON-LD */ }
+      return "";
+    });
+
+    const pageData = {
+      title: pageTitle,
+      content: cleanHtml,
+      status,
+      schema_json: schemaJson || "",
+    };
+
+    try {
+      // Use the new /pages endpoint in the WordPress plugin
+      const wpRes = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/pages`, {
+        method: "POST",
+        headers: pluginHeaders,
+        body: JSON.stringify(pageData),
+      });
+
+      if (!wpRes.ok) {
+        const errText = await wpRes.text();
+        logger.error({ errText, status: wpRes.status }, "Web Builder: WordPress page creation failed");
+        return { success: false, error: `WordPress rejected the page: HTTP ${wpRes.status} — ${errText.slice(0, 200)}` };
+      }
+
+      const wpResult = await wpRes.json() as {
+        success: boolean;
+        post_id: number;
+        permalink: string;
+      };
+
+      // Store in our database
+      await prisma.wordPressPost.create({
+        data: {
+          siteId: site.id,
+          wpPostId: wpResult.post_id,
+          title: pageTitle,
+          content: cleanHtml,
+          status: status === "publish" ? "publish" : "draft",
+          permalink: wpResult.permalink,
+        },
+      });
+
+      logger.info({ userId, postId: wpResult.post_id, permalink: wpResult.permalink }, "Web Builder: page published to WordPress");
+
+      return {
+        success: true,
+        postId: wpResult.post_id,
+        permalink: wpResult.permalink,
+      };
+    } catch (err) {
+      return { success: false, error: `Publish error: ${err instanceof Error ? err.message : "Unknown"}` };
+    }
+  },
+
+  /**
+   * Update an existing WordPress page with new content
+   */
+  async updateWordPressPage(
+    userId: string,
+    pageId: number,
+    html: string,
+    pageTitle: string,
+    status: "draft" | "publish" = "publish",
+  ): Promise<PublishResult> {
+    const site = await prisma.wordPressSite.findFirst({
+      where: { userId, connected: true },
+      orderBy: { updatedAt: "desc" },
+    });
+
+    if (!site) {
+      return { success: false, error: "No connected WordPress site found." };
+    }
+
+    const pluginHeaders = {
+      "X-Quasar-Token": site.token,
+      "Content-Type": "application/json",
+    };
+
+    // Extract schema
+    let schemaJson: string | null = null;
+    let cleanHtml = html;
+    cleanHtml = cleanHtml.replace(/<script\s+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi, (_match, json) => {
+      const trimmed = String(json).trim();
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && (parsed["@context"] || (parsed["@graph"] && Array.isArray(parsed["@graph"])))) {
+          schemaJson = trimmed;
+        }
+      } catch { /* not valid JSON-LD */ }
+      return "";
+    });
+
+    const pageData = {
+      title: pageTitle,
+      content: cleanHtml,
+      status,
+      schema_json: schemaJson || "",
+    };
+
+    try {
+      const wpRes = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/pages/${pageId}`, {
+        method: "PATCH",
+        headers: pluginHeaders,
+        body: JSON.stringify(pageData),
+      });
+
+      if (!wpRes.ok) {
+        const errText = await wpRes.text();
+        logger.error({ errText, status: wpRes.status }, "Web Builder: WordPress page update failed");
+        return { success: false, error: `WordPress rejected the update: HTTP ${wpRes.status}` };
+      }
+
+      const wpResult = await wpRes.json() as {
+        success: boolean;
+        post: { id: number; permalink: string };
+      };
+
+      return {
+        success: true,
+        postId: wpResult.post.id,
+        permalink: wpResult.post.permalink,
+      };
+    } catch (err) {
+      return { success: false, error: `Update error: ${err instanceof Error ? err.message : "Unknown"}` };
+    }
+  },
+
+  /**
+   * List WordPress pages (post_type = 'page') from the connected site
+   */
+  async listPages(userId: string): Promise<{
+    success: boolean;
+    pages?: Array<{ id: number; title: string; status: string; permalink: string; date: string }>;
+    error?: string;
+  }> {
+    const site = await prisma.wordPressSite.findFirst({
+      where: { userId, connected: true },
+      orderBy: { updatedAt: "desc" },
+    });
+
+    if (!site) {
+      return { success: false, error: "No connected WordPress site found." };
+    }
+
+    try {
+      const wpRes = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/pages`, {
+        headers: { "X-Quasar-Token": site.token },
+      });
+
+      if (!wpRes.ok) {
+        return { success: false, error: `Failed to list pages: HTTP ${wpRes.status}` };
+      }
+
+      const data = await wpRes.json() as {
+        pages: Array<{ id: number; title: string; status: string; permalink: string; date: string }>;
+      };
+
+      return { success: true, pages: data.pages };
+    } catch (err) {
+      return { success: false, error: `List pages error: ${err instanceof Error ? err.message : "Unknown"}` };
+    }
+  },
+};
