@@ -444,13 +444,13 @@ export async function listModelsController(request: Request, response: Response)
 
 export async function generateImagesController(request: Request, response: Response) {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
-  const body = request.body as { imagePrompts?: Array<{ placement: string; prompt: string }>; brandingId?: string };
+  const body = request.body as { imagePrompts?: Array<{ placement: string; prompt: string }>; brandingId?: string; title?: string; headings?: string[] };
   if (!body.imagePrompts || !Array.isArray(body.imagePrompts) || body.imagePrompts.length === 0) {
     response.status(400).json({ message: "imagePrompts array is required." });
     return;
   }
   try {
-    const result = await wordpressService.generateImages(request.user.sub, body.imagePrompts, body.brandingId);
+    const result = await wordpressService.generateImages(request.user.sub, body.imagePrompts, body.brandingId, body.title, body.headings);
     response.json(result);
   } catch (error) {
     if (error instanceof WordPressServiceError) {

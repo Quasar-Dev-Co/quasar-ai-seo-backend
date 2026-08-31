@@ -103,6 +103,25 @@ export class WordPressServiceError extends Error {
 export const IMAGE_STYLE_SUFFIX =
   " Style: professional photographic or editorial illustration, realistic, high detail, natural lighting. Do NOT render any text, words, letters, numbers, captions, headlines, labels, or typography anywhere in the image — pure visual imagery only, not a poster or infographic design.";
 
+// When we know exactly which heading an image belongs to (featured -> main title,
+// after-section-N -> that section's H2), ask the model to render ONLY that single
+// heading as a clean overlay, and nothing else — no extra labels, captions, or text.
+function buildTextOverlaySuffix(headingText: string | null): string {
+  if (!headingText) return IMAGE_STYLE_SUFFIX;
+  const safeText = headingText.replace(/["\n\r]/g, " ").trim();
+  return ` Style: professional photographic or editorial illustration, realistic, high detail, natural lighting, with clean negative space for a headline. Render EXACTLY one short text overlay on the image — the headline "${safeText}" — in a bold, modern, legible font, placed naturally in the negative space. Do NOT render any other text, words, letters, numbers, captions, labels, or typography anywhere else in the image — only that single headline, nothing more.`;
+}
+
+function getHeadingTextForPlacement(placement: string, title: string, headings: string[]): string | null {
+  if (placement === "featured") return title || null;
+  const sectionMatch = placement.match(/after-section-(\d+)/);
+  if (sectionMatch) {
+    const idx = parseInt(sectionMatch[1], 10) - 1;
+    return headings?.[idx] || null;
+  }
+  return null;
+}
+
 interface GeneratedContent {
   title: string;
   metaDescription: string;
@@ -1716,7 +1735,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
    * Image generation is OpenAI-only (OpenRouter has no image API).
    * Uses the user's OpenAI key if configured, otherwise server key.
    */
-  async generateImages(userId: string, imagePrompts: Array<{ placement: string; prompt: string }>, brandingId?: string) {
+  async generateImages(userId: string, imagePrompts: Array<{ placement: string; prompt: string }>, brandingId?: string, title?: string, headings?: string[]) {
     // Try user's OpenAI key first, fall back to server key
     let imageApiKey = env.OPENAI_API_KEY;
     try {
@@ -1798,7 +1817,8 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     for (const imgPrompt of imagePrompts) {
       const isFeatured = imgPrompt.placement === "featured";
       const size = isFeatured ? "1536x1024" : "1024x1024";
-      const fullPrompt = imgPrompt.prompt + brandContext + IMAGE_STYLE_SUFFIX;
+      const headingText = getHeadingTextForPlacement(imgPrompt.placement, title || "", headings || []);
+      const fullPrompt = imgPrompt.prompt + brandContext + buildTextOverlaySuffix(headingText);
 
       try {
         const controller = new AbortController();
