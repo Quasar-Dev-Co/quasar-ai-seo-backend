@@ -13,6 +13,140 @@ function mapSheetStatus(value?: string): "todo" | "in_progress" | "review" | "do
   return "todo";
 }
 
+async function getSheetGridId(accessToken: string, spreadsheetId: string, sheetTabName: string): Promise<number | null> {
+  const res = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+  if (!res.ok) return null;
+  const data = (await res.json()) as { sheets?: Array<{ properties: { sheetId: number; title: string } }> };
+  const sheet = data.sheets?.find((s) => s.properties.title === sheetTabName) ?? data.sheets?.[0];
+  return sheet?.properties.sheetId ?? null;
+}
+
+async function runSheetBatchUpdate(accessToken: string, spreadsheetId: string, requests: Record<string, unknown>[]): Promise<void> {
+  const res = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ requests }),
+    },
+  );
+  if (!res.ok) {
+    const errText = await res.text();
+    // Formatting is cosmetic — don't fail the whole request if a batchUpdate call has issues
+    logger.warn({ errText }, "Google Sheets formatting request had issues (non-fatal)");
+  }
+}
+
+/**
+ * Applies clean, professional header/body formatting to a task sheet:
+ * bold white-on-navy header row, frozen header, sensible row height,
+ * readable body font, and auto-sized columns. Safe to call repeatedly
+ * (idempotent — does not add banding).
+ */
+async function formatTaskSheet(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetTabName: string,
+  columnCount: number,
+): Promise<void> {
+  const sheetId = await getSheetGridId(accessToken, spreadsheetId, sheetTabName);
+  if (sheetId === null) return;
+
+  await runSheetBatchUpdate(accessToken, spreadsheetId, [
+    // Header row styling: navy background, white bold text
+    {
+      repeatCell: {
+        range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: columnCount },
+        cell: {
+          userEnteredFormat: {
+            backgroundColor: { red: 0.06, green: 0.11, blue: 0.24 },
+            textFormat: {
+              foregroundColor: { red: 1, green: 1, blue: 1 },
+              bold: true,
+              fontSize: 10,
+            },
+            verticalAlignment: "MIDDLE",
+            horizontalAlignment: "LEFT",
+            wrapStrategy: "WRAP",
+          },
+        },
+        fields: "userEnteredFormat(backgroundColor,textFormat,verticalAlignment,horizontalAlignment,wrapStrategy)",
+      },
+    },
+    // Freeze the header row
+    {
+      updateSheetProperties: {
+        properties: { sheetId, gridProperties: { frozenRowCount: 1 } },
+        fields: "gridProperties.frozenRowCount",
+      },
+    },
+    // Row height for header
+    {
+      updateDimensionProperties: {
+        range: { sheetId, dimension: "ROWS", startIndex: 0, endIndex: 1 },
+        properties: { pixelSize: 36 },
+        fields: "pixelSize",
+      },
+    },
+    // Default font for the whole sheet body
+    {
+      repeatCell: {
+        range: { sheetId, startRowIndex: 1, startColumnIndex: 0, endColumnIndex: columnCount },
+        cell: {
+          userEnteredFormat: {
+            textFormat: { fontSize: 10 },
+            verticalAlignment: "MIDDLE",
+            wrapStrategy: "WRAP",
+          },
+        },
+        fields: "userEnteredFormat(textFormat,verticalAlignment,wrapStrategy)",
+      },
+    },
+    // Auto-resize all columns to fit content
+    {
+      autoResizeDimensions: {
+        dimensions: { sheetId, dimension: "COLUMNS", startIndex: 0, endIndex: columnCount },
+      },
+    },
+  ]);
+}
+
+/**
+ * Adds alternating row banding for readability. Only call this ONCE
+ * (e.g. right after sheet creation) — calling it again on a range that
+ * already has banding will fail (harmlessly logged as a warning).
+ */
+async function addTaskSheetBanding(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetTabName: string,
+  columnCount: number,
+): Promise<void> {
+  const sheetId = await getSheetGridId(accessToken, spreadsheetId, sheetTabName);
+  if (sheetId === null) return;
+
+  await runSheetBatchUpdate(accessToken, spreadsheetId, [
+    {
+      addBanding: {
+        bandedRange: {
+          range: { sheetId, startRowIndex: 1, startColumnIndex: 0, endColumnIndex: columnCount },
+          rowProperties: {
+            headerColor: { red: 0.06, green: 0.11, blue: 0.24 },
+            firstBandColor: { red: 1, green: 1, blue: 1 },
+            secondBandColor: { red: 0.96, green: 0.97, blue: 0.99 },
+          },
+        },
+      },
+    },
+  ]);
+}
+
 async function getValidAccessToken(userId: string): Promise<string> {
   const conn = await googleRepository.getConnection(userId);
   if (!conn) {
@@ -505,11 +639,6 @@ export const googleService = {
       "Feedback doc",
     ];
 
-    const sampleRows = [
-      ["", "Fix Page Console Errors", "example.com", "Technical SEO", "Resolve indexing, coverage, mobile usability, and enhancement errors", "Solved", "", "", "", ""],
-      ["", "Bulk delete all forum pages", "example.com", "Technical SEO", "Remove 404, redirected, duplicate, and noindex URLs from sitemap", "Solved", "", "", "", ""],
-    ];
-
     const taskRows = tasks.map((t) => [
       t.dueDate ?? "",
       t.title ?? "",
@@ -523,7 +652,13 @@ export const googleService = {
       t.tags ? String(t.tags) : "",
     ]);
 
-    const values = [headers, ...sampleRows, ...taskRows];
+    const values = [headers, ...taskRows];
+
+    // Clear the sheet first so removed/reordered tasks don't leave stale rows behind
+    await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(sheetTabName)}!A1:J5000:clear`,
+      { method: "POST", headers: { Authorization: `Bearer ${accessToken}` } },
+    );
 
     const res = await fetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(sheetTabName)}!A1:J${values.length}?valueInputOption=USER_ENTERED`,
@@ -542,6 +677,10 @@ export const googleService = {
       logger.error({ errText }, "Google Sheets write audit template failed");
       throw new GoogleServiceError("Failed to write audit template to Google Sheet.", 502);
     }
+
+    await formatTaskSheet(accessToken, spreadsheetId, sheetTabName, headers.length);
+    // Best-effort — no-op / harmless warning if banding already exists on this sheet
+    await addTaskSheetBanding(accessToken, spreadsheetId, sheetTabName, headers.length);
 
     return { success: true };
   },
@@ -682,15 +821,34 @@ export const googleService = {
       spreadsheetUrl: string;
     };
 
+    const sheetTabName = options?.sheetTabName ?? "Tasks";
+
     await googleRepository.createSheetRecord({
       userId,
       spreadsheetId: data.spreadsheetId,
       title,
       spreadsheetUrl: data.spreadsheetUrl,
-      sheetTabName: options?.sheetTabName ?? "Tasks",
+      sheetTabName,
       locale: options?.locale ?? "en_US",
       timeZone: options?.timeZone ?? "UTC",
     });
+
+    // Write the header row immediately and apply clean formatting so the
+    // sheet looks designed from the moment it's created, before any tasks sync
+    const headers = [
+      "Date", "Task / Page", "For", "Type", "Outline",
+      "Status", "Completed Date", "What has been done", "Feedback", "Feedback doc",
+    ];
+    await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${data.spreadsheetId}/values/${encodeURIComponent(sheetTabName)}!A1:J1?valueInputOption=USER_ENTERED`,
+      {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ values: [headers] }),
+      },
+    );
+    await formatTaskSheet(accessToken, data.spreadsheetId, sheetTabName, headers.length);
+    await addTaskSheetBanding(accessToken, data.spreadsheetId, sheetTabName, headers.length);
 
     return {
       spreadsheetId: data.spreadsheetId,
