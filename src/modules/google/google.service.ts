@@ -684,13 +684,16 @@ export const googleService = {
     const values = [headers, ...taskRows];
 
     // Clear the sheet first so removed/reordered tasks don't leave stale rows behind
+    // The range (e.g. "Tasks!A1:J5000") must be fully URL-encoded, with :clear appended after
+    const clearRange = encodeURIComponent(`${sheetTabName}!A1:J5000`);
     await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(sheetTabName)}!A1:J5000:clear`,
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${clearRange}:clear`,
       { method: "POST", headers: { Authorization: `Bearer ${accessToken}` } },
     );
 
+    const writeRange = encodeURIComponent(`${sheetTabName}!A1:J${values.length}`);
     const res = await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(sheetTabName)}!A1:J${values.length}?valueInputOption=USER_ENTERED`,
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${writeRange}?valueInputOption=USER_ENTERED`,
       {
         method: "PUT",
         headers: {
@@ -777,6 +780,12 @@ export const googleService = {
     tasks: Array<Record<string, string | number>>,
   ) {
     const accessToken = await getValidAccessToken(userId);
+    // Look up the correct tab name from the stored sheet record — the sheet was
+    // created with a user-specified tab name (default "Tasks"), NOT "Sheet1".
+    const record = await googleRepository.getSheetRecords(userId).then((rows) =>
+      rows.find((r: { spreadsheetId: string }) => r.spreadsheetId === spreadsheetId),
+    );
+    const sheetTabName = record?.sheetTabName ?? "Tasks";
     const headers = ["ID", "Title", "Description", "Assignee", "Priority", "Status", "Work Type", "Website", "Due Date", "Progress", "Tags"];
     const values = [
       headers,
@@ -795,8 +804,16 @@ export const googleService = {
       ]),
     ];
 
+    // Clear first to remove stale rows, then write
+    const clearRange = encodeURIComponent(`${sheetTabName}!A1:K5000`);
+    await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${clearRange}:clear`,
+      { method: "POST", headers: { Authorization: `Bearer ${accessToken}` } },
+    );
+
+    const writeRange = encodeURIComponent(`${sheetTabName}!A1:K${values.length}`);
     const res = await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Sheet1!A1:K${values.length}?valueInputOption=RAW`,
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${writeRange}?valueInputOption=RAW`,
       {
         method: "PUT",
         headers: {
@@ -812,6 +829,9 @@ export const googleService = {
       logger.error({ errText }, "Google Sheets API write failed");
       throw new GoogleServiceError("Failed to write to Google Sheet.", 502);
     }
+
+    // Apply the same clean formatting as writeAuditTemplate
+    await formatTaskSheet(accessToken, spreadsheetId, sheetTabName, headers.length);
 
     const data = (await res.json()) as { updatedCells?: number };
     return { updatedCells: data.updatedCells ?? 0, rowsWritten: values.length };
