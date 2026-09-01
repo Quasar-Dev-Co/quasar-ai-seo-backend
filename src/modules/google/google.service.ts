@@ -108,19 +108,29 @@ async function formatTaskSheet(
         fields: "userEnteredFormat(textFormat,verticalAlignment,wrapStrategy)",
       },
     },
-    // Auto-resize all columns to fit content
-    {
-      autoResizeDimensions: {
-        dimensions: { sheetId, dimension: "COLUMNS", startIndex: 0, endIndex: columnCount },
+    // Fixed, readable column widths (wide enough that header text doesn't wrap/squish)
+    ...TASK_SHEET_COLUMN_WIDTHS.slice(0, columnCount).map((pixelSize, index) => ({
+      updateDimensionProperties: {
+        range: { sheetId, dimension: "COLUMNS", startIndex: index, endIndex: index + 1 },
+        properties: { pixelSize },
+        fields: "pixelSize",
       },
-    },
+    })),
   ]);
 }
+
+// Wide enough that header labels sit on a single line and body text stays readable
+const TASK_SHEET_COLUMN_WIDTHS = [110, 220, 140, 140, 260, 100, 130, 220, 160, 160];
 
 /**
  * Adds alternating row banding for readability. Only call this ONCE
  * (e.g. right after sheet creation) — calling it again on a range that
  * already has banding will fail (harmlessly logged as a warning).
+ *
+ * IMPORTANT: no `headerColor` is set here — Sheets treats that as a
+ * special stripe on the FIRST ROW OF THE BANDED RANGE (i.e. the first
+ * data row, not the sheet's actual header row), which would incorrectly
+ * paint the first task row navy. Plain alternating bands only.
  */
 async function addTaskSheetBanding(
   accessToken: string,
@@ -131,13 +141,32 @@ async function addTaskSheetBanding(
   const sheetId = await getSheetGridId(accessToken, spreadsheetId, sheetTabName);
   if (sheetId === null) return;
 
+  // Remove any existing (possibly mis-configured) banding on this sheet first,
+  // so we can safely re-apply a corrected version — Sheets rejects addBanding
+  // if a banded range already overlaps the target range.
+  const metaRes = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets(properties.sheetId,bandedRanges.bandedRangeId,bandedRanges.range.sheetId)`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+  if (metaRes.ok) {
+    const meta = (await metaRes.json()) as {
+      sheets?: Array<{ properties: { sheetId: number }; bandedRanges?: Array<{ bandedRangeId: number }> }>;
+    };
+    const sheet = meta.sheets?.find((s) => s.properties.sheetId === sheetId);
+    const existingBandingIds = sheet?.bandedRanges?.map((b) => b.bandedRangeId) ?? [];
+    if (existingBandingIds.length > 0) {
+      await runSheetBatchUpdate(accessToken, spreadsheetId, existingBandingIds.map((bandedRangeId) => ({
+        deleteBanding: { bandedRangeId },
+      })));
+    }
+  }
+
   await runSheetBatchUpdate(accessToken, spreadsheetId, [
     {
       addBanding: {
         bandedRange: {
           range: { sheetId, startRowIndex: 1, startColumnIndex: 0, endColumnIndex: columnCount },
           rowProperties: {
-            headerColor: { red: 0.06, green: 0.11, blue: 0.24 },
             firstBandColor: { red: 1, green: 1, blue: 1 },
             secondBandColor: { red: 0.96, green: 0.97, blue: 0.99 },
           },
