@@ -421,3 +421,170 @@ export async function sheetsImportTasksController(request: Request, response: Re
     response.status(500).json({ message: "Internal server error." });
   }
 }
+
+/* ──────────────────────────────────────────────────────────────────────────
+ *  Search Console — advanced endpoints (multi-dimension, URL inspection, sitemaps)
+ * ────────────────────────────────────────────────────────────────────────── */
+
+export async function searchConsoleDimensionController(request: Request, response: Response) {
+  if (!request.user) {
+    response.status(401).json({ message: "Not authenticated." });
+    return;
+  }
+
+  const { siteUrl, startDate, endDate, dimensions, searchType, filters, rowLimit } = request.query as {
+    siteUrl?: string;
+    startDate?: string;
+    endDate?: string;
+    dimensions?: string;
+    searchType?: string;
+    filters?: string;
+    rowLimit?: string;
+  };
+
+  if (!siteUrl || !startDate || !endDate || !dimensions) {
+    response.status(400).json({ message: "siteUrl, startDate, endDate, and dimensions are required." });
+    return;
+  }
+
+  try {
+    const parsedFilters = filters ? JSON.parse(filters) as Array<{
+      dimension: string;
+      operator: string;
+      expression: string;
+    }> : undefined;
+
+    const rows = await googleService.getSearchConsoleByDimension(
+      request.user.sub,
+      siteUrl,
+      startDate,
+      endDate,
+      {
+        dimensions: dimensions.split(","),
+        searchType,
+        filters: parsedFilters,
+        rowLimit: rowLimit ? parseInt(rowLimit, 10) : 1000,
+      },
+    );
+    response.json({ rows });
+  } catch (error) {
+    if (error instanceof GoogleServiceError) {
+      response.status(error.statusCode).json({ message: error.message });
+      return;
+    }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+export async function urlInspectionController(request: Request, response: Response) {
+  if (!request.user) {
+    response.status(401).json({ message: "Not authenticated." });
+    return;
+  }
+
+  const { siteUrl, inspectionUrl } = request.query as {
+    siteUrl?: string;
+    inspectionUrl?: string;
+  };
+
+  if (!siteUrl || !inspectionUrl) {
+    response.status(400).json({ message: "siteUrl and inspectionUrl are required." });
+    return;
+  }
+
+  try {
+    const result = await googleService.inspectUrl(
+      request.user.sub,
+      siteUrl,
+      inspectionUrl,
+    );
+    response.json({ inspectionResult: result });
+  } catch (error) {
+    if (error instanceof GoogleServiceError) {
+      response.status(error.statusCode).json({ message: error.message });
+      return;
+    }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+export async function sitemapsListController(request: Request, response: Response) {
+  if (!request.user) {
+    response.status(401).json({ message: "Not authenticated." });
+    return;
+  }
+
+  const { siteUrl } = request.query as { siteUrl?: string };
+
+  if (!siteUrl) {
+    response.status(400).json({ message: "siteUrl is required." });
+    return;
+  }
+
+  try {
+    const sitemaps = await googleService.getSitemaps(request.user.sub, siteUrl);
+    response.json({ sitemaps });
+  } catch (error) {
+    if (error instanceof GoogleServiceError) {
+      response.status(error.statusCode).json({ message: error.message });
+      return;
+    }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+export async function sitemapSubmitController(request: Request, response: Response) {
+  if (!request.user) {
+    response.status(401).json({ message: "Not authenticated." });
+    return;
+  }
+
+  const { siteUrl, feedpath } = request.body as {
+    siteUrl?: string;
+    feedpath?: string;
+  };
+
+  if (!siteUrl || !feedpath) {
+    response.status(400).json({ message: "siteUrl and feedpath are required." });
+    return;
+  }
+
+  try {
+    const result = await googleService.submitSitemap(request.user.sub, siteUrl, feedpath);
+    response.json(result);
+  } catch (error) {
+    if (error instanceof GoogleServiceError) {
+      response.status(error.statusCode).json({ message: error.message });
+      return;
+    }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
+export async function sitemapDeleteController(request: Request, response: Response) {
+  if (!request.user) {
+    response.status(401).json({ message: "Not authenticated." });
+    return;
+  }
+
+  const { siteUrl, feedpath } = request.body as {
+    siteUrl?: string;
+    feedpath?: string;
+  };
+
+  if (!siteUrl || !feedpath) {
+    response.status(400).json({ message: "siteUrl and feedpath are required." });
+    return;
+  }
+
+  try {
+    const result = await googleService.deleteSitemap(request.user.sub, siteUrl, feedpath);
+    response.json(result);
+  } catch (error) {
+    if (error instanceof GoogleServiceError) {
+      response.status(error.statusCode).json({ message: error.message });
+      return;
+    }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}

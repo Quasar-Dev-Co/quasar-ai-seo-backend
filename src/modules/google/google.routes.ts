@@ -8,6 +8,11 @@ import {
   searchConsoleSitesController,
   searchConsoleAnalyticsController,
   searchConsoleDailyController,
+  searchConsoleDimensionController,
+  urlInspectionController,
+  sitemapsListController,
+  sitemapSubmitController,
+  sitemapDeleteController,
   analyticsPropertiesController,
   analyticsDataController,
   sheetsListController,
@@ -29,6 +34,11 @@ googleRouter.post("/disconnect", requireAuth, disconnectController);
 googleRouter.get("/search-console/sites", requireAuth, searchConsoleSitesController);
 googleRouter.get("/search-console/analytics", requireAuth, searchConsoleAnalyticsController);
 googleRouter.get("/search-console/daily", requireAuth, searchConsoleDailyController);
+googleRouter.get("/search-console/dimension", requireAuth, searchConsoleDimensionController);
+googleRouter.get("/search-console/inspect-url", requireAuth, urlInspectionController);
+googleRouter.get("/search-console/sitemaps", requireAuth, sitemapsListController);
+googleRouter.post("/search-console/sitemaps/submit", requireAuth, sitemapSubmitController);
+googleRouter.post("/search-console/sitemaps/delete", requireAuth, sitemapDeleteController);
 googleRouter.get("/analytics/properties", requireAuth, analyticsPropertiesController);
 googleRouter.get("/analytics/data", requireAuth, analyticsDataController);
 googleRouter.get("/sheets", requireAuth, sheetsListController);

@@ -504,6 +504,255 @@ export const googleService = {
     }));
   },
 
+  /**
+   * Generic Search Console query by any dimension(s).
+   * Supports: query, page, country, device, searchAppearance
+   * Also supports searchType filter (web, image, video, news, discover, googleNews)
+   * and dimensionFilterGroups for advanced filtering.
+   */
+  async getSearchConsoleByDimension(
+    userId: string,
+    siteUrl: string,
+    startDate: string,
+    endDate: string,
+    options: {
+      dimensions: string[];
+      searchType?: string;
+      filters?: Array<{
+        dimension: string;
+        operator: string;
+        expression: string;
+      }>;
+      rowLimit?: number;
+    },
+  ) {
+    const accessToken = await getValidAccessToken(userId);
+    const body: Record<string, unknown> = {
+      startDate,
+      endDate,
+      dimensions: options.dimensions,
+      rowLimit: options.rowLimit ?? 1000,
+    };
+
+    if (options.searchType && options.searchType !== "web") {
+      body.type = options.searchType;
+    }
+
+    if (options.filters && options.filters.length > 0) {
+      body.dimensionFilterGroups = [
+        {
+          groupType: "and",
+          filters: options.filters.map((f) => ({
+            dimension: f.dimension,
+            operator: f.operator,
+            expression: f.expression,
+          })),
+        },
+      ];
+    }
+
+    const res = await fetch(
+      `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Search Console dimension query failed");
+      throw new GoogleServiceError("Failed to fetch Search Console data.", 502);
+    }
+
+    const data = (await res.json()) as {
+      rows?: Array<{
+        keys: string[];
+        clicks: number;
+        impressions: number;
+        ctr: number;
+        position: number;
+      }>;
+    };
+
+    return (data.rows ?? []).map((r) => ({
+      keys: r.keys,
+      clicks: r.clicks,
+      impressions: r.impressions,
+      ctr: r.ctr,
+      position: r.position,
+    }));
+  },
+
+  /**
+   * URL Inspection — check index status of a specific URL.
+   */
+  async inspectUrl(
+    userId: string,
+    siteUrl: string,
+    inspectionUrl: string,
+  ) {
+    const accessToken = await getValidAccessToken(userId);
+    const res = await fetch(
+      "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          inspectionUrl,
+          siteUrl,
+          languageCode: "en-US",
+        }),
+      },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "URL Inspection API failed");
+      throw new GoogleServiceError("Failed to inspect URL.", 502);
+    }
+
+    const data = (await res.json()) as {
+      inspectionResult?: {
+        inspectionResultLink?: string;
+        indexStatusResult?: {
+          verdict?: string;
+          coverageState?: string;
+          robotsTxtState?: string;
+          indexingState?: string;
+          lastCrawlTime?: string;
+          pageFetchState?: string;
+          googleCanonical?: string;
+          userCanonical?: string;
+          sitemap?: string[];
+          referringUrls?: string[];
+          crawledAs?: string;
+        };
+        mobileUsabilityResult?: {
+          verdict?: string;
+          issues?: Array<{ issueType: string; severity: string; message: string }>;
+        };
+        richResultsResult?: {
+          verdict?: string;
+          detectedItems?: Array<{ items: Array<{ name: string; issues?: Array<unknown> }> }>;
+        };
+      };
+    };
+
+    return data.inspectionResult ?? null;
+  },
+
+  /**
+   * List sitemaps for a Search Console property.
+   */
+  async getSitemaps(
+    userId: string,
+    siteUrl: string,
+  ) {
+    const accessToken = await getValidAccessToken(userId);
+    const res = await fetch(
+      `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/sitemaps`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Sitemaps API failed");
+      throw new GoogleServiceError("Failed to fetch sitemaps.", 502);
+    }
+
+    const data = (await res.json()) as {
+      sitemap?: Array<{
+        path: string;
+        lastSubmitted?: string;
+        lastDownloaded?: string;
+        isPending?: boolean;
+        isSitemapsIndex?: boolean;
+        type?: string;
+        errors?: string;
+        warnings?: string;
+        contents?: Array<{ type: string; submitted: string; indexed: string }>;
+      }>;
+    };
+
+    return (data.sitemap ?? []).map((s) => ({
+      path: s.path,
+      lastSubmitted: s.lastSubmitted ?? null,
+      lastDownloaded: s.lastDownloaded ?? null,
+      isPending: s.isPending ?? false,
+      isSitemapsIndex: s.isSitemapsIndex ?? false,
+      type: s.type ?? "unknown",
+      errors: s.errors ?? "0",
+      warnings: s.warnings ?? "0",
+      contents: s.contents ?? [],
+    }));
+  },
+
+  /**
+   * Submit a sitemap to Search Console.
+   */
+  async submitSitemap(
+    userId: string,
+    siteUrl: string,
+    feedpath: string,
+  ) {
+    const accessToken = await getValidAccessToken(userId);
+    const res = await fetch(
+      `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/sitemaps/${encodeURIComponent(feedpath)}`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ path: feedpath }),
+      },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Submit sitemap API failed");
+      throw new GoogleServiceError("Failed to submit sitemap.", 502);
+    }
+
+    return { success: true };
+  },
+
+  /**
+   * Delete a sitemap from Search Console.
+   */
+  async deleteSitemap(
+    userId: string,
+    siteUrl: string,
+    feedpath: string,
+  ) {
+    const accessToken = await getValidAccessToken(userId);
+    const res = await fetch(
+      `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/sitemaps/${encodeURIComponent(feedpath)}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${accessToken}` },
+      },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Delete sitemap API failed");
+      throw new GoogleServiceError("Failed to delete sitemap.", 502);
+    }
+
+    return { success: true };
+  },
+
   async getAnalyticsProperties(userId: string) {
     const accessToken = await getValidAccessToken(userId);
     const res = await fetch(
