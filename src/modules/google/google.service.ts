@@ -869,6 +869,163 @@ export const googleService = {
     return { rows, totals };
   },
 
+  /**
+   * GA4 multi-dimension report — query by any dimensions with any metrics.
+   * Supports comparison (two date ranges), filtering, and ordering.
+   */
+  async getAnalyticsReport(
+    userId: string,
+    propertyId: string,
+    options: {
+      startDate: string;
+      endDate: string;
+      prevStartDate?: string;
+      prevEndDate?: string;
+      dimensions: string[];
+      metrics: string[];
+      dimensionFilter?: { fieldName: string; stringFilter: { value: string; matchType?: string } };
+      orderBys?: Array<{ metric: { metricName: string }; desc: boolean }>;
+      limit?: number;
+    },
+  ) {
+    const accessToken = await getValidAccessToken(userId);
+
+    const dateRanges: Array<{ startDate: string; endDate: string }> = [
+      { startDate: options.startDate, endDate: options.endDate },
+    ];
+    if (options.prevStartDate && options.prevEndDate) {
+      dateRanges.push({ startDate: options.prevStartDate, endDate: options.prevEndDate });
+    }
+
+    const body: Record<string, unknown> = {
+      dateRanges,
+      dimensions: options.dimensions.map(d => ({ name: d })),
+      metrics: options.metrics.map(m => ({ name: m })),
+      limit: String(options.limit ?? 50),
+    };
+
+    if (options.dimensionFilter) {
+      body.dimensionFilter = {
+        filter: {
+          fieldName: options.dimensionFilter.fieldName,
+          stringFilter: {
+            value: options.dimensionFilter.stringFilter.value,
+            matchType: options.dimensionFilter.stringFilter.matchType ?? "EXACT",
+          },
+        },
+      };
+    }
+
+    if (options.orderBys && options.orderBys.length > 0) {
+      body.orderBys = options.orderBys.map(o => ({
+        metric: { metricName: o.metric.metricName },
+        desc: o.desc,
+      }));
+    } else {
+      // Default: order by first metric descending
+      body.orderBys = [{ metric: { metricName: options.metrics[0] }, desc: true }];
+    }
+
+    const res = await fetch(
+      `https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runReport`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Analytics report API failed");
+      throw new GoogleServiceError("Failed to fetch Analytics report.", 502);
+    }
+
+    const data = (await res.json()) as {
+      rows?: Array<{
+        dimensionValues: Array<{ value: string }>;
+        metricValues: Array<{ value: string }>;
+      }>;
+      totals?: Array<{
+        metricValues: Array<{ value: string }>;
+      }>;
+    };
+
+    const rows = (data.rows ?? []).map(r => ({
+      dimensionValues: r.dimensionValues.map(dv => dv.value ?? ""),
+      metricValues: r.metricValues.map(mv => Number(mv.value ?? 0)),
+    }));
+
+    const totals = data.totals?.[0]?.metricValues?.map((m, i) => ({
+      metric: options.metrics[i],
+      value: Number(m.value ?? 0),
+    })) ?? [];
+
+    return { rows, totals, metrics: options.metrics, dimensions: options.dimensions };
+  },
+
+  /**
+   * GA4 Realtime report — current active users.
+   */
+  async getRealtimeReport(
+    userId: string,
+    propertyId: string,
+  ) {
+    const accessToken = await getValidAccessToken(userId);
+    const res = await fetch(
+      `https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runRealtimeReport`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          dimensions: [{ name: "country" }],
+          metrics: [
+            { name: "activeUsers" },
+            { name: "screenPageViews" },
+          ],
+        }),
+      },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      logger.error({ errText }, "Realtime report API failed");
+      throw new GoogleServiceError("Failed to fetch realtime report.", 502);
+    }
+
+    const data = (await res.json()) as {
+      rows?: Array<{
+        dimensionValues: Array<{ value: string }>;
+        metricValues: Array<{ value: string }>;
+      }>;
+      totals?: Array<{
+        metricValues: Array<{ value: string }>;
+      }>;
+    };
+
+    const totalActiveUsers = data.totals?.[0]?.metricValues?.[0]?.value
+      ? Number(data.totals[0].metricValues[0].value)
+      : 0;
+
+    const totalPageViews = data.totals?.[0]?.metricValues?.[1]?.value
+      ? Number(data.totals[0].metricValues[1].value)
+      : 0;
+
+    const byCountry = (data.rows ?? []).map(r => ({
+      country: r.dimensionValues[0]?.value ?? "Unknown",
+      activeUsers: Number(r.metricValues[0]?.value ?? 0),
+      pageViews: Number(r.metricValues[1]?.value ?? 0),
+    }));
+
+    return { totalActiveUsers, totalPageViews, byCountry };
+  },
+
   async getSheets(userId: string) {
     const records = await googleRepository.getSheetRecords(userId);
     return records.map((r: { spreadsheetId: string; title: string; updatedAt: Date; spreadsheetUrl: string; sheetTabName: string }) => ({

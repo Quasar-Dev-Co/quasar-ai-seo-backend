@@ -15,6 +15,8 @@ import {
   sitemapDeleteController,
   analyticsPropertiesController,
   analyticsDataController,
+  analyticsReportController,
+  analyticsRealtimeController,
   sheetsListController,
   sheetsReadController,
   sheetsWriteTasksController,
@@ -41,6 +43,8 @@ googleRouter.post("/search-console/sitemaps/submit", requireAuth, sitemapSubmitC
 googleRouter.post("/search-console/sitemaps/delete", requireAuth, sitemapDeleteController);
 googleRouter.get("/analytics/properties", requireAuth, analyticsPropertiesController);
 googleRouter.get("/analytics/data", requireAuth, analyticsDataController);
+googleRouter.get("/analytics/report", requireAuth, analyticsReportController);
+googleRouter.get("/analytics/realtime", requireAuth, analyticsRealtimeController);
 googleRouter.get("/sheets", requireAuth, sheetsListController);
 googleRouter.get("/sheets/read", requireAuth, sheetsReadController);
 googleRouter.post("/sheets/write-tasks", requireAuth, sheetsWriteTasksController);
