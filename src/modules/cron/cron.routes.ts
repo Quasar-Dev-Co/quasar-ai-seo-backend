@@ -20,8 +20,8 @@ cronRouter.get("/sync-models", async (request: Request, response: Response) => {
   const querySecret = request.query.secret as string | undefined;
   const providedSecret = authHeader?.replace("Bearer ", "") || querySecret;
 
-  // Use JWT_SECRET as the cron secret if no dedicated CRON_SECRET is set
-  const expectedSecret = (process.env.CRON_SECRET || env.JWT_SECRET).trim();
+  // Use CRON_SECRET if set, otherwise fall back to JWT_SECRET
+  const expectedSecret = (env.CRON_SECRET || env.JWT_SECRET).trim();
 
   if (!providedSecret || providedSecret.trim() !== expectedSecret) {
     response.status(401).json({ message: "Unauthorized: invalid cron secret." });

@@ -41,6 +41,7 @@ const envSchema = z.object({
   AWS_S3_IMAGES_PREFIX: z.string().default("generated-images/"),
   AWS_S3_LOGOS_PREFIX: z.string().default("branding-logos/"),
   SERPAPI_KEY: z.string().optional(),
+  CRON_SECRET: z.string().optional(),
 });
 
 export const env = envSchema.parse(process.env);
