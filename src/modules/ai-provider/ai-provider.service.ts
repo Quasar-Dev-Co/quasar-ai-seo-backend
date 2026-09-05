@@ -599,7 +599,9 @@ export const aiProviderService = {
 
   /**
    * List available models from the user's configured provider.
-   * Returns a curated list of popular models for each provider.
+   * Merges the curated list with any new models discovered by the
+   * cron sync job — so newly released models appear in the dropdowns
+   * automatically without waiting for a curated list update.
    */
   async listModels(userId: string): Promise<Array<{ id: string; label?: string }>> {
     const config = await this.getUserProvider(userId);
@@ -607,39 +609,60 @@ export const aiProviderService = {
       throw new Error("No AI provider configured. Go to Settings to add your API key.");
     }
 
-    if (config.provider === "openrouter") {
-      return CURATED_OPENROUTER_MODELS;
-    }
+    const curated = config.provider === "openrouter"
+      ? CURATED_OPENROUTER_MODELS
+      : CURATED_OPENAI_MODELS;
 
-    if (config.provider === "openai") {
-      return CURATED_OPENAI_MODELS;
-    }
-
-    // Fallback: fetch from provider API
-    const providerConfig = PROVIDER_DEFAULTS[config.provider as "openai" | "openrouter"];
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${config.apiKey}`,
-    };
-
-    if (config.provider === "openrouter") {
-      headers["HTTP-Referer"] = env.APP_URL;
-      headers["X-Title"] = env.APP_NAME;
-    }
-
-    const response = await fetch(`${providerConfig.url}/models`, {
-      headers,
-      signal: AbortSignal.timeout(15000),
+    // Get all discovered models for this provider from the database.
+    // Filter out non-chat models (audio, image, realtime, transcribe, etc.)
+    // — those can't be used for chat completions in the dropdowns.
+    const discovered = await prisma.aiModel.findMany({
+      where: {
+        provider: config.provider,
+        NOT: {
+          OR: [
+            { modelId: { contains: "realtime" } },
+            { modelId: { contains: "audio" } },
+            { modelId: { contains: "transcribe" } },
+            { modelId: { contains: "whisper" } },
+            { modelId: { contains: "tts" } },
+            { modelId: { contains: "image" } },
+            { modelId: { contains: "dall-e" } },
+            { modelId: { contains: "embedding" } },
+            { modelId: { contains: "search-preview" } },
+            { modelId: { contains: "search-api" } },
+            { modelId: { contains: "codex" } },
+            { modelId: { contains: "instruct" } },
+            { modelId: { contains: "diarize" } },
+            { modelId: { contains: "translate" } },
+            { modelId: { contains: "live" } },
+            { modelId: { contains: "deep-research" } },
+          ],
+        },
+      },
+      orderBy: { discoveredAt: "desc" },
     });
 
-    if (!response.ok) {
-      throw new Error(`Failed to fetch models: ${response.status}`);
+    const discoveredIds = new Set(discovered.map(m => m.modelId));
+    const curatedIds = new Set(curated.map(m => m.id));
+
+    // Build the final list: curated first, then new discovered models
+    const merged: Array<{ id: string; label?: string }> = [...curated];
+
+    for (const m of discovered) {
+      if (curatedIds.has(m.modelId)) continue; // already in curated list
+      const priceInfo = m.inputCostPer1M !== null && m.outputCostPer1M !== null
+        ? ` ($${m.inputCostPer1M.toFixed(2)}/$${m.outputCostPer1M.toFixed(2)} per 1M)`
+        : m.isFree ? " (FREE)" : "";
+      const ctxInfo = m.contextLength ? `, ${Math.round(m.contextLength / 1000)}K ctx` : "";
+      const name = m.modelName && m.modelName !== m.modelId ? `${m.modelName} — ` : "";
+      merged.push({
+        id: m.modelId,
+        label: `${name}${m.modelId}${priceInfo}${ctxInfo}`,
+      });
     }
 
-    const data = (await response.json()) as { data: Array<{ id: string; name?: string }> };
-    return data.data.map((m) => ({
-      id: m.id,
-      label: m.name || m.id,
-    }));
+    return merged;
   },
 
   /**
