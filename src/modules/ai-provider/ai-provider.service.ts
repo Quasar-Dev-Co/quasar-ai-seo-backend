@@ -126,6 +126,78 @@ const PROVIDER_DEFAULTS: Record<string, { model: string; url: string; label: str
   },
 };
 
+/**
+ * Extracts a numeric version score from a model ID for sorting.
+ * Higher score = newer/better model. Used to sort discovered models
+ * so the latest releases appear at the top of the dropdown.
+ *
+ * Examples:
+ *   gpt-6-astra     → 60000
+ *   gpt-5.6-luna    → 50600
+ *   gpt-5.5-pro     → 50500
+ *   gpt-4o          → 40000
+ *   o4-mini         → 40000
+ *   o3              → 30000
+ *   claude-sonnet-5 → 20500
+ *   claude-opus-4.8 → 20480
+ *   deepseek-v4     → 10400
+ */
+function getModelVersionScore(modelId: string): number {
+  const m = modelId.toLowerCase();
+
+  // Extract version numbers: "gpt-5.6" → 5.6, "o4" → 4, "claude-sonnet-5" → 5
+  const versionMatch = m.match(/(\d+(?:\.\d+)*)/);
+  const version = versionMatch ? parseFloat(versionMatch[1]) : 0;
+
+  // Brand family scores (higher = more important)
+  if (/^gpt-6/.test(m)) return 60000 + version * 100;
+  if (/^gpt-5\.6/.test(m)) return 50600 + version * 100;
+  if (/^gpt-5\.5/.test(m)) return 50500 + version * 100;
+  if (/^gpt-5\.4/.test(m)) return 50400 + version * 100;
+  if (/^gpt-5\.[23]/.test(m)) return 50300 + version * 100;
+  if (/^gpt-5/.test(m)) return 50200 + version * 100;
+  if (/^gpt-4\.1/.test(m)) return 40100 + version * 100;
+  if (/^gpt-4o/.test(m)) return 40000 + version * 100;
+  if (/^gpt-4/.test(m)) return 39000 + version * 100;
+  if (/^gpt-3\.5/.test(m)) return 30500 + version * 100;
+  if (/^o4/.test(m)) return 20400 + version * 100;
+  if (/^o3/.test(m)) return 20300 + version * 100;
+  if (/^o1/.test(m)) return 20100 + version * 100;
+  if (/^chatgpt/.test(m)) return 10000;
+
+  // OpenRouter models — extract provider prefix and version
+  if (m.includes("claude-sonnet-5") || m.includes("claude-5")) return 10500 + version * 100;
+  if (m.includes("claude-opus-5") || m.includes("claude-5")) return 10450 + version * 100;
+  if (m.includes("claude-sonnet-4") || m.includes("claude-4")) return 10400 + version * 100;
+  if (m.includes("claude-opus-4")) return 10350 + version * 100;
+  if (m.includes("claude")) return 10200 + version * 100;
+  if (m.includes("gpt-5.6")) return 9560 + version * 100;
+  if (m.includes("gpt-5.5")) return 9550 + version * 100;
+  if (m.includes("gpt-5")) return 9520 + version * 100;
+  if (m.includes("gpt-4.1")) return 9410 + version * 100;
+  if (m.includes("gpt-4o")) return 9400 + version * 100;
+  if (m.includes("gpt-4")) return 9390 + version * 100;
+  if (m.includes("deepseek-v4") || m.includes("deepseek-v3")) return 8400 + version * 100;
+  if (m.includes("deepseek")) return 8200 + version * 100;
+  if (m.includes("grok-4")) return 8400 + version * 100;
+  if (m.includes("grok")) return 8300 + version * 100;
+  if (m.includes("glm-5")) return 8500 + version * 100;
+  if (m.includes("glm")) return 8100 + version * 100;
+  if (m.includes("gemini-3")) return 9300 + version * 100;
+  if (m.includes("gemini")) return 9200 + version * 100;
+  if (m.includes("llama-4") || m.includes("llama-3")) return 9400 + version * 100;
+  if (m.includes("llama")) return 9100 + version * 100;
+  if (m.includes("mistral")) return 9000 + version * 100;
+  if (m.includes("qwen")) return 8800 + version * 100;
+  if (m.includes("kimi") || m.includes("moonshot")) return 8700 + version * 100;
+  if (m.includes("phi")) return 8600 + version * 100;
+  if (m.includes("nova")) return 8500 + version * 100;
+  if (m.includes("perplexity") || m.includes("sonar")) return 8400 + version * 100;
+
+  // Default: use version * 100 as the score
+  return Math.round(version * 100);
+}
+
 // Curated OpenAI models — latest models with pricing (per 1M tokens)
 // Prices verified from OpenAI API pricing page on 2025-08-22
 const CURATED_OPENAI_MODELS: Array<{ id: string; label: string }> = [
@@ -643,14 +715,20 @@ export const aiProviderService = {
       orderBy: { discoveredAt: "desc" },
     });
 
-    const discoveredIds = new Set(discovered.map(m => m.modelId));
     const curatedIds = new Set(curated.map(m => m.id));
 
-    // Build the final list: curated first, then new discovered models
-    const merged: Array<{ id: string; label?: string }> = [...curated];
+    // Split discovered into: already-in-curated (skip) vs truly new
+    const newDiscovered = discovered.filter(m => !curatedIds.has(m.modelId));
 
-    for (const m of discovered) {
-      if (curatedIds.has(m.modelId)) continue; // already in curated list
+    // Sort new discovered models so newest/highest version appears first
+    const discoveredWithScore = newDiscovered.map(m => ({
+      model: m,
+      score: getModelVersionScore(m.modelId),
+    }));
+    discoveredWithScore.sort((a, b) => b.score - a.score);
+
+    const merged: Array<{ id: string; label?: string }> = [...curated];
+    for (const { model: m } of discoveredWithScore) {
       const priceInfo = m.inputCostPer1M !== null && m.outputCostPer1M !== null
         ? ` ($${m.inputCostPer1M.toFixed(2)}/$${m.outputCostPer1M.toFixed(2)} per 1M)`
         : m.isFree ? " (FREE)" : "";
