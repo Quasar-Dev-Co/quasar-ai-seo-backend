@@ -21,6 +21,7 @@ import { aiProviderRouter } from "./modules/ai-provider/ai-provider.routes.js";
 import { keywordResearchRouter } from "./modules/keyword-research/keyword-research.routes.js";
 import { keywordMcpRouter } from "./modules/keyword-research/keyword-mcp.routes.js";
 import { webBuilderRouter } from "./modules/web-builder/web-builder.routes.js";
+import { cronRouter } from "./modules/cron/cron.routes.js";
 
 const require = createRequire(import.meta.url);
 const pinoHttp = require("pino-http") as typeof import("pino-http").default;
@@ -94,6 +95,7 @@ export function createApp() {
   app.use("/api/keyword-research", keywordResearchRouter);
   app.use("/api/keyword-mcp", keywordMcpRouter);
   app.use("/api/web-builder", webBuilderRouter);
+  app.use("/api/cron", cronRouter);
 
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (error instanceof ZodError) {

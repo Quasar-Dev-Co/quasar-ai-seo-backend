@@ -655,4 +655,282 @@ export const aiProviderService = {
   getProviderDefaultModel(provider: "openai" | "openrouter"): string {
     return PROVIDER_DEFAULTS[provider].model;
   },
+
+  /* ════════════════════════════════════════════════════════════════════════
+   *  Model Sync — fetch models from OpenAI / OpenRouter APIs and save new
+   *  ones to the AiModel table. Called by the cron job every hour and by
+   *  the manual refresh button.
+   * ════════════════════════════════════════════════════════════════════════ */
+
+  /**
+   * Fetch all models from OpenAI's /v1/models endpoint.
+   * Uses the server-level OPENAI_API_KEY (cron runs without a user context).
+   */
+  async fetchOpenaiModels(): Promise<Array<{
+    modelId: string;
+    modelName: string | null;
+    contextLength: number | null;
+    inputCostPer1M: number | null;
+    outputCostPer1M: number | null;
+    isFree: boolean;
+  }>> {
+    if (!env.OPENAI_API_KEY) return [];
+
+    const res = await fetch("https://api.openai.com/v1/models", {
+      headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}` },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) {
+      logger.error({ status: res.status }, "OpenAI models fetch failed");
+      return [];
+    }
+
+    const data = (await res.json()) as {
+      data?: Array<{ id: string; owned_by?: string }>;
+    };
+
+    // OpenAI's /models endpoint doesn't return pricing, so we leave costs null.
+    // We only keep chat models (skip embedding, tts, whisper, dall-e, etc.)
+    const chatModelPatterns = /^(gpt-|o[134]-|chatgpt-)/i;
+    return (data.data ?? [])
+      .filter(m => chatModelPatterns.test(m.id))
+      .map(m => ({
+        modelId: m.id,
+        modelName: m.id,
+        contextLength: null,
+        inputCostPer1M: null,
+        outputCostPer1M: null,
+        isFree: false,
+      }));
+  },
+
+  /**
+   * Fetch all models from OpenRouter's /v1/models endpoint.
+   * OpenRouter returns pricing and context length in the response.
+   * No API key required for the models list endpoint.
+   */
+  async fetchOpenrouterModels(): Promise<Array<{
+    modelId: string;
+    modelName: string | null;
+    contextLength: number | null;
+    inputCostPer1M: number | null;
+    outputCostPer1M: number | null;
+    isFree: boolean;
+  }>> {
+    const res = await fetch("https://openrouter.ai/api/v1/models", {
+      headers: {
+        "HTTP-Referer": env.APP_URL,
+        "X-Title": env.APP_NAME,
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) {
+      logger.error({ status: res.status }, "OpenRouter models fetch failed");
+      return [];
+    }
+
+    const data = (await res.json()) as {
+      data?: Array<{
+        id: string;
+        name?: string;
+        context_length?: number;
+        pricing?: { prompt?: string; completion?: string };
+      }>;
+    };
+
+    return (data.data ?? []).map(m => {
+      const promptCost = m.pricing?.prompt ? parseFloat(m.pricing.prompt) : null;
+      const completionCost = m.pricing?.completion ? parseFloat(m.pricing.completion) : null;
+      // OpenRouter returns costs per token — convert to per 1M tokens
+      const inputPer1M = promptCost !== null ? promptCost * 1_000_000 : null;
+      const outputPer1M = completionCost !== null ? completionCost * 1_000_000 : null;
+      const isFree = (inputPer1M === 0 && outputPer1M === 0) || m.id.includes(":free");
+      return {
+        modelId: m.id,
+        modelName: m.name ?? m.id,
+        contextLength: m.context_length ?? null,
+        inputCostPer1M: inputPer1M,
+        outputCostPer1M: outputPer1M,
+        isFree,
+      };
+    });
+  },
+
+  /**
+   * Sync models from both providers into the AiModel table.
+   * Only inserts NEW models that don't already exist. Updates lastSeenAt
+   * for existing models. Returns a summary of what was inserted.
+   */
+  async syncModels(): Promise<{
+    openai: { total: number; new: number };
+    openrouter: { total: number; new: number };
+    newModels: Array<{
+      provider: string;
+      modelId: string;
+      modelName: string | null;
+      inputCostPer1M: number | null;
+      outputCostPer1M: number | null;
+      isFree: boolean;
+      discoveredAt: Date;
+    }>;
+  }> {
+    const [openaiModels, openrouterModels] = await Promise.all([
+      this.fetchOpenaiModels(),
+      this.fetchOpenrouterModels(),
+    ]);
+
+    const newModels: Array<{
+      provider: string;
+      modelId: string;
+      modelName: string | null;
+      inputCostPer1M: number | null;
+      outputCostPer1M: number | null;
+      isFree: boolean;
+      discoveredAt: Date;
+    }> = [];
+
+    // ─── Process OpenAI models ───
+    let openaiNew = 0;
+    for (const m of openaiModels) {
+      const existing = await prisma.aiModel.findUnique({
+        where: { provider_modelId: { provider: "openai", modelId: m.modelId } },
+      });
+      if (existing) {
+        // Update lastSeenAt
+        await prisma.aiModel.update({
+          where: { id: existing.id },
+          data: { lastSeenAt: new Date() },
+        });
+      } else {
+        const created = await prisma.aiModel.create({
+          data: {
+            provider: "openai",
+            modelId: m.modelId,
+            modelName: m.modelName,
+            contextLength: m.contextLength,
+            inputCostPer1M: m.inputCostPer1M,
+            outputCostPer1M: m.outputCostPer1M,
+            isFree: m.isFree,
+          },
+        });
+        openaiNew++;
+        newModels.push({
+          provider: "openai",
+          modelId: created.modelId,
+          modelName: created.modelName,
+          inputCostPer1M: created.inputCostPer1M,
+          outputCostPer1M: created.outputCostPer1M,
+          isFree: created.isFree,
+          discoveredAt: created.discoveredAt,
+        });
+      }
+    }
+
+    // ─── Process OpenRouter models ───
+    let openrouterNew = 0;
+    for (const m of openrouterModels) {
+      const existing = await prisma.aiModel.findUnique({
+        where: { provider_modelId: { provider: "openrouter", modelId: m.modelId } },
+      });
+      if (existing) {
+        await prisma.aiModel.update({
+          where: { id: existing.id },
+          data: {
+            lastSeenAt: new Date(),
+            // Update pricing if it changed
+            inputCostPer1M: m.inputCostPer1M,
+            outputCostPer1M: m.outputCostPer1M,
+            isFree: m.isFree,
+          },
+        });
+      } else {
+        const created = await prisma.aiModel.create({
+          data: {
+            provider: "openrouter",
+            modelId: m.modelId,
+            modelName: m.modelName,
+            contextLength: m.contextLength,
+            inputCostPer1M: m.inputCostPer1M,
+            outputCostPer1M: m.outputCostPer1M,
+            isFree: m.isFree,
+          },
+        });
+        openrouterNew++;
+        newModels.push({
+          provider: "openrouter",
+          modelId: created.modelId,
+          modelName: created.modelName,
+          inputCostPer1M: created.inputCostPer1M,
+          outputCostPer1M: created.outputCostPer1M,
+          isFree: created.isFree,
+          discoveredAt: created.discoveredAt,
+        });
+      }
+    }
+
+    logger.info(
+      { openai: { total: openaiModels.length, new: openaiNew }, openrouter: { total: openrouterModels.length, new: openrouterNew } },
+      "Model sync completed",
+    );
+
+    return {
+      openai: { total: openaiModels.length, new: openaiNew },
+      openrouter: { total: openrouterModels.length, new: openrouterNew },
+      newModels,
+    };
+  },
+
+  /**
+   * List all discovered models from the database, newest first.
+   */
+  async listDiscoveredModels(filters?: {
+    provider?: string;
+    onlyNew?: boolean;
+    limit?: number;
+  }): Promise<Array<{
+    id: string;
+    provider: string;
+    modelId: string;
+    modelName: string | null;
+    contextLength: number | null;
+    inputCostPer1M: number | null;
+    outputCostPer1M: number | null;
+    isFree: boolean;
+    discoveredAt: Date;
+    lastSeenAt: Date;
+  }>> {
+    const where: Record<string, unknown> = {};
+    if (filters?.provider) where.provider = filters.provider;
+
+    const models = await prisma.aiModel.findMany({
+      where,
+      orderBy: { discoveredAt: "desc" },
+      take: filters?.limit ?? 200,
+    });
+
+    return models;
+  },
+
+  /**
+   * Get models discovered in the last 7 days (for the "new models" view).
+   */
+  async getRecentModels(days: number = 7): Promise<Array<{
+    id: string;
+    provider: string;
+    modelId: string;
+    modelName: string | null;
+    contextLength: number | null;
+    inputCostPer1M: number | null;
+    outputCostPer1M: number | null;
+    isFree: boolean;
+    discoveredAt: Date;
+    lastSeenAt: Date;
+  }>> {
+    const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    return prisma.aiModel.findMany({
+      where: { discoveredAt: { gte: cutoff } },
+      orderBy: { discoveredAt: "desc" },
+      take: 100,
+    });
+  },
 };
