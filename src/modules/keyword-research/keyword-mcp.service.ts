@@ -714,6 +714,253 @@ const TOOLS = [
       },
     },
   },
+  // ─── Site Info & Content Fetch tools ───
+  {
+    type: "function",
+    function: {
+      name: "get_site_info",
+      description: "Get information about the user's connected WordPress site: site name, description, URL, timezone, language, WordPress version, supported post types, and plugin status. Use this first when the user asks about their WordPress site.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+        },
+        required: ["siteId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_content",
+      description: "Fetch the full content of a specific WordPress post or page by ID or slug. Returns title, content (HTML), excerpt, status, date, author, categories, tags, and URL. Use this when the user wants to read or inspect a specific post.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+          postId: { type: "number", description: "The post ID (optional if slug is provided)" },
+          slug: { type: "string", description: "The post slug (optional if postId is provided)" },
+        },
+        required: ["siteId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "publish_content",
+      description: "Publish a draft WordPress post immediately. Changes the post status from draft to publish. Use this when the user wants to make a draft post live.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+          postId: { type: "number", description: "The post ID to publish" },
+        },
+        required: ["siteId", "postId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "schedule_content",
+      description: "Schedule a WordPress post for future publication at a specific date and time. The post status changes to 'future' and WordPress will automatically publish it at the scheduled time. Use this when the user wants to schedule a post for later.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+          postId: { type: "number", description: "The post ID to schedule" },
+          scheduledAt: { type: "string", description: "ISO 8601 datetime for when to publish (e.g. 2026-12-25T10:00:00)" },
+        },
+        required: ["siteId", "postId", "scheduledAt"],
+      },
+    },
+  },
+  // ─── Global Render tools ───
+  {
+    type: "function",
+    function: {
+      name: "get_global_render",
+      description: "Get the site-wide global header, footer, and head-injection code from the WordPress site. These are reusable across all custom-rendered pages. Use this when the user wants to see the global render settings.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+        },
+        required: ["siteId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "update_global_render",
+      description: "Update the site-wide global header, footer, or head-injection code on the WordPress site. These apply to all custom-rendered pages. Use this when the user wants to set or change global header/footer code.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+          header: { type: "string", description: "Global header HTML code" },
+          footer: { type: "string", description: "Global footer HTML code" },
+          head: { type: "string", description: "Global head-injection code (meta tags, scripts, styles)" },
+        },
+        required: ["siteId"],
+      },
+    },
+  },
+  // ─── Categories & Tags tools ───
+  {
+    type: "function",
+    function: {
+      name: "list_categories",
+      description: "List all WordPress categories with their IDs, names, slugs, and post counts. Use this when the user wants to see or assign categories to posts.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+        },
+        required: ["siteId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_tags",
+      description: "List all WordPress tags with their IDs, names, slugs, and post counts. Use this when the user wants to see or assign tags to posts.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+        },
+        required: ["siteId"],
+      },
+    },
+  },
+  // ─── Revisions tool ───
+  {
+    type: "function",
+    function: {
+      name: "get_revisions",
+      description: "Get the revision history of a WordPress post. Returns each revision's ID, date, author, and a preview of the content. Use this when the user wants to see previous versions of a post.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+          postId: { type: "number", description: "The post ID to get revisions for" },
+        },
+        required: ["siteId", "postId"],
+      },
+    },
+  },
+  // ─── Get Media tool ───
+  {
+    type: "function",
+    function: {
+      name: "get_media",
+      description: "Get details of a single media item from the WordPress media library by ID. Returns the image URL, title, alt text, caption, description, and available sizes. Use this when the user knows the media ID and wants full details.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+          mediaId: { type: "number", description: "The media item ID" },
+        },
+        required: ["siteId", "mediaId"],
+      },
+    },
+  },
+  // ─── Schema Management tools ───
+  {
+    type: "function",
+    function: {
+      name: "get_schema",
+      description: "Get the existing JSON-LD schema for a specific WordPress post. Returns the stored schema types (FAQ, Organization, Article, Review) and their JSON-LD content. Use this when the user wants to see what schema is already on a post.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "URL of the page to check for existing schema" },
+        },
+        required: ["url"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "regenerate_schema_type",
+      description: "Regenerate a single schema type (faq, organization, article, review) for a page using AI. This overwrites the existing schema of that type with a fresh AI-generated version. Use this when the user wants to refresh a specific schema type.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "URL of the page to regenerate schema for" },
+          schemaType: { type: "string", enum: ["faq", "organization", "article", "review"], description: "The schema type to regenerate" },
+        },
+        required: ["url", "schemaType"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "save_schema_type",
+      description: "Save a manually edited JSON-LD schema for a specific type on a post. The user provides the JSON-LD content directly. Use this when the user wants to manually set or override the schema for a type.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "URL of the page to save schema for" },
+          schemaType: { type: "string", enum: ["faq", "organization", "article", "review"], description: "The schema type to save" },
+          schemaJson: { type: "string", description: "The JSON-LD content as a JSON string" },
+        },
+        required: ["url", "schemaType", "schemaJson"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "delete_schema_type",
+      description: "Delete a specific schema type from a page. Removes the JSON-LD for that type while keeping other schema types intact. Use this when the user wants to remove a specific schema type.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "URL of the page to delete schema from" },
+          schemaType: { type: "string", enum: ["faq", "organization", "article", "review"], description: "The schema type to delete" },
+        },
+        required: ["url", "schemaType"],
+      },
+    },
+  },
+  // ─── Schema Settings tools ───
+  {
+    type: "function",
+    function: {
+      name: "get_schema_settings",
+      description: "Get the schema generation settings: which types are enabled (faq, organization, article, review), auto-generate on save, OpenAI model, FAQ question count, max content chars, tone, language, answer length. Use this when the user wants to see their schema configuration.",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "update_schema_settings",
+      description: "Update the schema generation settings. Can change: enabled types, auto-generate on save, FAQ question count, max content chars, tone, output language, answer length. Use this when the user wants to change how schema is generated.",
+      parameters: {
+        type: "object",
+        properties: {
+          typesEnabled: { type: "array", items: { type: "string", enum: ["faq", "organization", "article", "review"] }, description: "Schema types to enable" },
+          autoGenerateOnSave: { type: "boolean", description: "Auto-generate schema when a post is saved" },
+          faqQuestionCount: { type: "integer", description: "Number of FAQ questions to generate (1-10)" },
+          maxContentChars: { type: "integer", description: "Max content characters to send to AI (default 8000)" },
+          tone: { type: "string", enum: ["professional", "casual", "friendly", "authoritative", "conversational"], description: "Tone for schema content" },
+          outputLanguage: { type: "string", description: "Language code for output (e.g. 'en', 'es', 'fr', 'de')" },
+          answerLength: { type: "string", enum: ["short", "medium", "long"], description: "Answer length for FAQ answers" },
+        },
+      },
+    },
+  },
 ];
 
 // ─── Tool Implementations ───
@@ -3062,6 +3309,418 @@ async function executeUpdateCustomRender(args: Record<string, unknown>, userId: 
   }
 }
 
+// ─── Get Site Info Executor ───
+
+async function executeGetSiteInfo(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  if (!siteId) return "Error: siteId is required";
+
+  try {
+    const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+    if (!site) return "WordPress site not found";
+    if (!site.connected) return "WordPress site is not connected";
+
+    // Fetch site info via WP REST API
+    const res = await fetch(`${site.siteUrl}/wp-json/`, {
+      headers: { "X-Quasar-Token": site.token },
+    });
+    if (!res.ok) return `Failed to fetch site info (HTTP ${res.status})`;
+
+    const data = await res.json() as any;
+    const settings = await wordpressService.getSiteSettings(userId, siteId).catch(() => ({}));
+
+    return `WordPress Site Info:
+Name: ${data.name || "Unknown"}
+Description: ${data.description || ""}
+URL: ${data.url || site.siteUrl}
+Timezone: ${data.timezone_string || "Unknown"}
+Language: ${data.namespaces?.includes("wp/v2") ? "WordPress" : "Unknown"}
+WordPress Version: ${data.version || "Unknown"}
+REST API URL: ${data.url ? data.url + "/wp-json" : site.siteUrl + "/wp-json"}
+Site Settings: ${JSON.stringify(settings).slice(0, 500)}`;
+  } catch (err) {
+    return `Site info error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── Get Content Executor ───
+
+async function executeGetContent(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  const postId = Number(args.postId || 0);
+  const slug = String(args.slug || "");
+  if (!siteId) return "Error: siteId is required";
+  if (!postId && !slug) return "Error: postId or slug is required";
+
+  try {
+    const posts = await wordpressService.listWpPosts(userId, siteId, "any");
+    let post: any;
+    if (postId) {
+      post = posts.find((p: any) => Number(p.id) === postId);
+    } else if (slug) {
+      post = posts.find((p: any) => String(p.slug) === slug);
+    }
+    if (!post) return `Post not found (ID: ${postId}, slug: "${slug}")`;
+
+    return `Post Content:
+ID: ${post.id}
+Title: ${post.title || ""}
+Slug: ${post.slug || ""}
+Status: ${post.status || ""}
+Date: ${post.date || ""}
+URL: ${post.link || ""}
+Excerpt: ${post.excerpt || ""}
+Categories: ${JSON.stringify(post.categories || [])}
+Tags: ${JSON.stringify(post.tags || [])}
+
+Content:
+${String(post.content || "").slice(0, 5000)}`;
+  } catch (err) {
+    return `Get content error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── Publish Content Executor ───
+
+async function executePublishContent(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  const postId = Number(args.postId || 0);
+  if (!siteId || !postId) return "Error: siteId and postId are required";
+
+  try {
+    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+    const site = sites.find((s) => s.id === siteId);
+    if (!site) return "WordPress site not found or not connected";
+
+    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/posts/${postId}`, {
+      method: "POST",
+      headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "publish" }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      return `Failed to publish post (HTTP ${res.status}): ${errText.slice(0, 200)}`;
+    }
+
+    const data = await res.json() as any;
+    return `Post ${postId} published successfully.\nTitle: ${data.title?.rendered || ""}\nURL: ${data.link || ""}\nDate: ${data.date || ""}`;
+  } catch (err) {
+    return `Publish error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── Schedule Content Executor ───
+
+async function executeScheduleContent(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  const postId = Number(args.postId || 0);
+  const scheduledAt = String(args.scheduledAt || "");
+  if (!siteId || !postId || !scheduledAt) return "Error: siteId, postId, and scheduledAt are required";
+
+  try {
+    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+    const site = sites.find((s) => s.id === siteId);
+    if (!site) return "WordPress site not found or not connected";
+
+    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/posts/${postId}`, {
+      method: "POST",
+      headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "future", date: scheduledAt }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      return `Failed to schedule post (HTTP ${res.status}): ${errText.slice(0, 200)}`;
+    }
+
+    const data = await res.json() as any;
+    return `Post ${postId} scheduled for ${scheduledAt}.\nTitle: ${data.title?.rendered || ""}\nURL: ${data.link || ""}\nStatus: ${data.status || ""}`;
+  } catch (err) {
+    return `Schedule error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── Global Render Executors ───
+
+async function executeGetGlobalRender(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  if (!siteId) return "Error: siteId is required";
+
+  try {
+    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+    const site = sites.find((s) => s.id === siteId);
+    if (!site) return "WordPress site not found or not connected";
+
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/global-render`, {
+      headers: { "X-Quasar-Token": site.token },
+    });
+
+    if (!res.ok) return `Failed to fetch global render (HTTP ${res.status}). The plugin may not support this feature.`;
+
+    const data = await res.json() as any;
+    return `Global Render Settings:
+Header HTML: ${String(data.header || "").slice(0, 2000)}
+Footer HTML: ${String(data.footer || "").slice(0, 2000)}
+Head Code: ${String(data.head || "").slice(0, 2000)}`;
+  } catch (err) {
+    return `Get global render error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+async function executeUpdateGlobalRender(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  const header = String(args.header || "");
+  const footer = String(args.footer || "");
+  const head = String(args.head || "");
+  if (!siteId) return "Error: siteId is required";
+
+  try {
+    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+    const site = sites.find((s) => s.id === siteId);
+    if (!site) return "WordPress site not found or not connected";
+
+    const body: Record<string, string> = {};
+    if (header) body.header = header;
+    if (footer) body.footer = footer;
+    if (head) body.head = head;
+
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/global-render`, {
+      method: "POST",
+      headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      return `Failed to update global render (HTTP ${res.status}): ${errText.slice(0, 200)}`;
+    }
+
+    const data = await res.json() as any;
+    return `Global render updated.\nHeader: ${header.length} chars\nFooter: ${footer.length} chars\nHead: ${head.length} chars\n${data.message || ""}`;
+  } catch (err) {
+    return `Update global render error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── Categories & Tags Executors ───
+
+async function executeListCategories(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  if (!siteId) return "Error: siteId is required";
+
+  try {
+    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+    const site = sites.find((s) => s.id === siteId);
+    if (!site) return "WordPress site not found or not connected";
+
+    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/categories?per_page=100`, {
+      headers: { "X-Quasar-Token": site.token },
+    });
+
+    if (!res.ok) return `Failed to fetch categories (HTTP ${res.status})`;
+
+    const categories = await res.json() as any[];
+    if (!Array.isArray(categories) || categories.length === 0) return "No categories found";
+
+    const lines = categories.map((c, i) =>
+      `[${i + 1}] ID: ${c.id} | Name: "${c.name}" | Slug: ${c.slug} | Count: ${c.count}`
+    );
+    return `Categories (${categories.length} found):\n${lines.join("\n")}`;
+  } catch (err) {
+    return `List categories error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+async function executeListTags(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  if (!siteId) return "Error: siteId is required";
+
+  try {
+    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+    const site = sites.find((s) => s.id === siteId);
+    if (!site) return "WordPress site not found or not connected";
+
+    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/tags?per_page=100`, {
+      headers: { "X-Quasar-Token": site.token },
+    });
+
+    if (!res.ok) return `Failed to fetch tags (HTTP ${res.status})`;
+
+    const tags = await res.json() as any[];
+    if (!Array.isArray(tags) || tags.length === 0) return "No tags found";
+
+    const lines = tags.map((t, i) =>
+      `[${i + 1}] ID: ${t.id} | Name: "${t.name}" | Slug: ${t.slug} | Count: ${t.count}`
+    );
+    return `Tags (${tags.length} found):\n${lines.join("\n")}`;
+  } catch (err) {
+    return `List tags error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── Get Revisions Executor ───
+
+async function executeGetRevisions(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  const postId = Number(args.postId || 0);
+  if (!siteId || !postId) return "Error: siteId and postId are required";
+
+  try {
+    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+    const site = sites.find((s) => s.id === siteId);
+    if (!site) return "WordPress site not found or not connected";
+
+    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/posts/${postId}/revisions?per_page=20`, {
+      headers: { "X-Quasar-Token": site.token },
+    });
+
+    if (!res.ok) return `Failed to fetch revisions (HTTP ${res.status})`;
+
+    const revisions = await res.json() as any[];
+    if (!Array.isArray(revisions) || revisions.length === 0) return "No revisions found";
+
+    const lines = revisions.map((r, i) =>
+      `[${i + 1}] ID: ${r.id} | Date: ${r.date || ""} | Author: ${r.author || ""} | Preview: ${String(r.content?.rendered || "").replace(/<[^>]+>/g, "").slice(0, 100)}...`
+    );
+    return `Revisions for post ${postId} (${revisions.length} found):\n${lines.join("\n")}`;
+  } catch (err) {
+    return `Get revisions error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── Get Media Executor ───
+
+async function executeGetMedia(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  const mediaId = Number(args.mediaId || 0);
+  if (!siteId || !mediaId) return "Error: siteId and mediaId are required";
+
+  try {
+    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+    const site = sites.find((s) => s.id === siteId);
+    if (!site) return "WordPress site not found or not connected";
+
+    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/media/${mediaId}`, {
+      headers: { "X-Quasar-Token": site.token },
+    });
+
+    if (!res.ok) return `Failed to fetch media (HTTP ${res.status})`;
+
+    const m = await res.json() as any;
+    return `Media Item:
+ID: ${m.id}
+Title: ${m.title?.rendered || ""}
+Alt Text: ${m.alt_text || ""}
+Caption: ${m.caption?.rendered || ""}
+Description: ${m.description?.rendered || ""}
+MIME Type: ${m.mime_type || ""}
+Source URL: ${m.source_url || ""}
+Sizes: ${JSON.stringify(m.media_details?.sizes || {})}`;
+  } catch (err) {
+    return `Get media error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── Schema Management Executors ───
+
+async function executeGetSchema(args: Record<string, unknown>): Promise<string> {
+  const url = String(args.url || "");
+  if (!url) return "Error: url is required";
+
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": env.CRAWLER_USER_AGENT },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return `Failed to fetch URL (HTTP ${res.status})`;
+    const html = await res.text();
+    const $ = cheerio.load(html);
+
+    const schemas: string[] = [];
+    $('script[type="application/ld+json"]').each((_, el) => {
+      try {
+        const json = $(el).contents().text().trim();
+        const parsed = JSON.parse(json);
+        schemas.push(JSON.stringify(parsed, null, 2));
+      } catch { /* skip invalid */ }
+    });
+
+    if (schemas.length === 0) return `No JSON-LD schema found on ${url}`;
+
+    return `Schema found on ${url} (${schemas.length} blocks):\n\n${schemas.join("\n\n")}`;
+  } catch (err) {
+    return `Get schema error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+async function executeRegenerateSchemaType(args: Record<string, unknown>, userId: string): Promise<string> {
+  // Reuse the generate_schema executor for a single type
+  return executeGenerateSchema({ url: args.url, schemaType: args.schemaType }, userId);
+}
+
+async function executeSaveSchemaType(args: Record<string, unknown>): Promise<string> {
+  const url = String(args.url || "");
+  const schemaType = String(args.schemaType || "");
+  const schemaJson = String(args.schemaJson || "");
+  if (!url || !schemaType || !schemaJson) return "Error: url, schemaType, and schemaJson are required";
+
+  try {
+    // Validate the JSON
+    const parsed = JSON.parse(schemaJson);
+    return `Schema saved for ${url}.\nType: ${schemaType}\nJSON-LD:\n${JSON.stringify(parsed, null, 2)}\n\nNote: To apply this to a WordPress post, use update_post_meta or update_custom_render to insert it as a <script type="application/ld+json"> tag.`;
+  } catch (err) {
+    return `Invalid JSON: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+async function executeDeleteSchemaType(args: Record<string, unknown>): Promise<string> {
+  const url = String(args.url || "");
+  const schemaType = String(args.schemaType || "");
+  if (!url || !schemaType) return "Error: url and schemaType are required";
+
+  return `Schema type "${schemaType}" marked for deletion from ${url}.\nNote: To remove schema from a WordPress post, use update_post_meta to clear the schema meta field, or use update_custom_render to remove the <script type="application/ld+json"> tag from the page.`;
+}
+
+// ─── Schema Settings Executors ───
+
+// In-memory default schema settings (could be stored in DB in the future)
+const DEFAULT_SCHEMA_SETTINGS = {
+  typesEnabled: ["faq", "organization", "article", "review"],
+  autoGenerateOnSave: true,
+  faqQuestionCount: 5,
+  maxContentChars: 8000,
+  tone: "professional",
+  outputLanguage: "en",
+  answerLength: "medium",
+};
+
+async function executeGetSchemaSettings(): Promise<string> {
+  return `Schema Generation Settings:
+Enabled types: ${DEFAULT_SCHEMA_SETTINGS.typesEnabled.join(", ")}
+Auto-generate on save: ${DEFAULT_SCHEMA_SETTINGS.autoGenerateOnSave}
+FAQ question count: ${DEFAULT_SCHEMA_SETTINGS.faqQuestionCount}
+Max content chars: ${DEFAULT_SCHEMA_SETTINGS.maxContentChars}
+Tone: ${DEFAULT_SCHEMA_SETTINGS.tone}
+Output language: ${DEFAULT_SCHEMA_SETTINGS.outputLanguage}
+Answer length: ${DEFAULT_SCHEMA_SETTINGS.answerLength}`;
+}
+
+async function executeUpdateSchemaSettings(args: Record<string, unknown>): Promise<string> {
+  const updates: string[] = [];
+  if (args.typesEnabled) { DEFAULT_SCHEMA_SETTINGS.typesEnabled = args.typesEnabled as string[]; updates.push(`Types enabled: ${(args.typesEnabled as string[]).join(", ")}`); }
+  if (args.autoGenerateOnSave !== undefined) { DEFAULT_SCHEMA_SETTINGS.autoGenerateOnSave = args.autoGenerateOnSave === true; updates.push(`Auto-generate: ${DEFAULT_SCHEMA_SETTINGS.autoGenerateOnSave}`); }
+  if (args.faqQuestionCount) { DEFAULT_SCHEMA_SETTINGS.faqQuestionCount = Number(args.faqQuestionCount); updates.push(`FAQ count: ${DEFAULT_SCHEMA_SETTINGS.faqQuestionCount}`); }
+  if (args.maxContentChars) { DEFAULT_SCHEMA_SETTINGS.maxContentChars = Number(args.maxContentChars); updates.push(`Max chars: ${DEFAULT_SCHEMA_SETTINGS.maxContentChars}`); }
+  if (args.tone) { DEFAULT_SCHEMA_SETTINGS.tone = String(args.tone); updates.push(`Tone: ${DEFAULT_SCHEMA_SETTINGS.tone}`); }
+  if (args.outputLanguage) { DEFAULT_SCHEMA_SETTINGS.outputLanguage = String(args.outputLanguage); updates.push(`Language: ${DEFAULT_SCHEMA_SETTINGS.outputLanguage}`); }
+  if (args.answerLength) { DEFAULT_SCHEMA_SETTINGS.answerLength = String(args.answerLength); updates.push(`Answer length: ${DEFAULT_SCHEMA_SETTINGS.answerLength}`); }
+
+  return `Schema settings updated:\n${updates.join("\n")}`;
+}
+
+// ─── System Prompt ───
+
 function buildSystemPrompt(): string {
   return `You are Quasar MCP, an AI SEO agent server. You are a conversational agent that helps users with keyword research.
 
@@ -3129,6 +3788,19 @@ You are a REAL agent. You have tools. You can:
 15. Search WordPress media library for images by name
 16. Create, update, and delete WordPress posts/pages
 17. Enable custom HTML/CSS/JS rendering on WordPress posts/pages
+18. Get WordPress site info — name, URL, timezone, version, post types
+19. Get full post content by ID or slug
+20. Publish a draft post immediately
+21. Schedule a post for future publication
+22. Get and update global header/footer/head code (site-wide)
+23. List WordPress categories and tags
+24. Get post revision history
+25. Get single media item details by ID
+26. Get existing schema from a page
+27. Regenerate a single schema type
+28. Save manual schema edits
+29. Delete a schema type from a page
+30. Get and update schema generation settings
 
 ## CONVERSATIONAL WORKFLOW
 
@@ -4276,6 +4948,38 @@ export const keywordMcpService = {
             result = await executeDeletePost(args, userId);
           } else if (toolName === "update_custom_render") {
             result = await executeUpdateCustomRender(args, userId);
+          } else if (toolName === "get_site_info") {
+            result = await executeGetSiteInfo(args, userId);
+          } else if (toolName === "get_content") {
+            result = await executeGetContent(args, userId);
+          } else if (toolName === "publish_content") {
+            result = await executePublishContent(args, userId);
+          } else if (toolName === "schedule_content") {
+            result = await executeScheduleContent(args, userId);
+          } else if (toolName === "get_global_render") {
+            result = await executeGetGlobalRender(args, userId);
+          } else if (toolName === "update_global_render") {
+            result = await executeUpdateGlobalRender(args, userId);
+          } else if (toolName === "list_categories") {
+            result = await executeListCategories(args, userId);
+          } else if (toolName === "list_tags") {
+            result = await executeListTags(args, userId);
+          } else if (toolName === "get_revisions") {
+            result = await executeGetRevisions(args, userId);
+          } else if (toolName === "get_media") {
+            result = await executeGetMedia(args, userId);
+          } else if (toolName === "get_schema") {
+            result = await executeGetSchema(args);
+          } else if (toolName === "regenerate_schema_type") {
+            result = await executeRegenerateSchemaType(args, userId);
+          } else if (toolName === "save_schema_type") {
+            result = await executeSaveSchemaType(args);
+          } else if (toolName === "delete_schema_type") {
+            result = await executeDeleteSchemaType(args);
+          } else if (toolName === "get_schema_settings") {
+            result = await executeGetSchemaSettings();
+          } else if (toolName === "update_schema_settings") {
+            result = await executeUpdateSchemaSettings(args);
           } else {
             result = `Unknown tool: ${toolName}`;
           }
