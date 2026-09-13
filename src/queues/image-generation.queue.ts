@@ -3,6 +3,7 @@ import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3
 import { prisma } from "../lib/prisma.js";
 import { logger } from "../config/logger.js";
 import { env } from "../config/env.js";
+import { aiProviderService } from "../modules/ai-provider/ai-provider.service.js";
 
 const connection = { url: env.REDIS_URL };
 
@@ -23,6 +24,7 @@ interface ImageGenerationJobData {
   jobId: string;
   imagePrompts: Array<{ placement: string; prompt: string }>;
   brandingId?: string;
+  userId?: string;
 }
 
 // Appended to every AI image-generation prompt so blog images read as clean photography/
@@ -112,7 +114,7 @@ export function startImageGenerationWorker() {
   const worker = new Worker<ImageGenerationJobData>(
     "image-generation",
     async (job) => {
-      const { jobId, imagePrompts, brandingId } = job.data;
+      const { jobId, imagePrompts, brandingId, userId } = job.data;
       logger.info({ jobId, promptCount: imagePrompts.length }, "Processing image generation job");
 
       const generationJob = await prisma.generationJob.findUnique({ where: { id: jobId } });
@@ -132,8 +134,34 @@ export function startImageGenerationWorker() {
         readingTime: number;
       };
 
-      if (!env.OPENAI_API_KEY) {
-        logger.error({ jobId }, "OpenAI API key not configured for image generation");
+      // ─── Resolve the OpenAI API key ───
+      // Priority: user's saved OpenAI key from Settings → server-level env key
+      let openaiApiKey: string | null = null;
+
+      if (userId) {
+        try {
+          openaiApiKey = await aiProviderService.getOpenAiApiKey(userId);
+          if (openaiApiKey) {
+            logger.info({ jobId, userId }, "Using user's saved OpenAI key for image generation");
+          }
+        } catch (err) {
+          logger.warn({ jobId, userId, error: err }, "Failed to fetch user's OpenAI key — falling back to server key");
+          openaiApiKey = env.OPENAI_API_KEY || null;
+        }
+      } else {
+        openaiApiKey = env.OPENAI_API_KEY || null;
+      }
+
+      if (!openaiApiKey) {
+        logger.error({ jobId }, "No OpenAI API key available for image generation — neither user key nor server key configured");
+        await prisma.generationJob.update({
+          where: { id: jobId },
+          data: {
+            status: "failed",
+            errorMessage: "No OpenAI API key configured. Save your OpenAI key in Settings → AI Provider.",
+            completedAt: new Date(),
+          },
+        });
         return;
       }
 
@@ -224,7 +252,7 @@ export function startImageGenerationWorker() {
             response = await fetch("https://api.openai.com/v1/images/edits", {
               method: "POST",
               headers: {
-                Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+                Authorization: `Bearer ${openaiApiKey}`,
               },
               body: formData,
               signal: controller.signal,
@@ -234,7 +262,7 @@ export function startImageGenerationWorker() {
             response = await fetch("https://api.openai.com/v1/images/generations", {
               method: "POST",
               headers: {
-                Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+                Authorization: `Bearer ${openaiApiKey}`,
                 "Content-Type": "application/json",
               },
               body: JSON.stringify({

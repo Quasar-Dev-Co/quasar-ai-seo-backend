@@ -1034,4 +1034,26 @@ export const aiProviderService = {
       take: 100,
     });
   },
+
+  /**
+   * Get the user's OpenAI API key specifically (regardless of which provider is active).
+   * Used by features that only work with OpenAI (e.g. image generation).
+   * Falls back to the server-level OPENAI_API_KEY if the user has no OpenAI key saved.
+   * Returns null if neither is available.
+   */
+  async getOpenAiApiKey(userId: string): Promise<string | null> {
+    const setting = await prisma.userAiSetting.findUnique({
+      where: { userId },
+    });
+
+    if (setting?.openaiApiKey) {
+      try {
+        return decrypt(setting.openaiApiKey);
+      } catch {
+        // fall through to server key
+      }
+    }
+
+    return env.OPENAI_API_KEY || null;
+  },
 };

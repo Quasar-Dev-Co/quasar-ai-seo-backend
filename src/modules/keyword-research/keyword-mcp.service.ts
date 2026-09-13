@@ -10,6 +10,7 @@ import { env } from "../../config/env.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
 import { brandingService } from "../branding/branding.service.js";
 import { wordpressService } from "../wordpress/wordpress.service.js";
+import { googleService } from "../google/google.service.js";
 import { buildKeywordPdfHtml } from "./build-pdf-html.js";
 import { webBuilderService } from "../web-builder/web-builder.service.js";
 
@@ -408,6 +409,63 @@ const TOOLS = [
           rankmathFocusKeyword: { type: "string", description: "New RankMath focus keyword for this post" },
         },
         required: ["postId"],
+      },
+    },
+  },
+  // ─── Google Search Console tools ───
+  {
+    type: "function",
+    function: {
+      name: "get_search_console_sites",
+      description: "List all websites the user has verified in Google Search Console. Returns site URL and permission level for each. Use this FIRST before calling get_search_console_data — you need a siteUrl from here.",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_search_console_data",
+      description: "Fetch keyword performance data from Google Search Console — clicks, impressions, CTR, and position for each search query. Use this to find which keywords are already bringing traffic, which are on page 2 (position 11-20) that could be improved, and which have high impressions but low CTR. Date format: YYYY-MM-DD. If no siteUrl is provided, uses the first site from get_search_console_sites.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteUrl: { type: "string", description: "The Search Console site URL (e.g. sc-domain:example.com or https://example.com/). Get from get_search_console_sites. If omitted, uses the first available site." },
+          startDate: { type: "string", description: "Start date (YYYY-MM-DD). Default: 28 days ago." },
+          endDate: { type: "string", description: "End date (YYYY-MM-DD). Default: today." },
+          dimension: { type: "string", enum: ["query", "page", "country", "device", "searchAppearance"], description: "Break down by: query (keywords), page (URLs), country, device, or searchAppearance. Default: query." },
+        },
+        required: [],
+      },
+    },
+  },
+  // ─── Google Analytics (GA4) tools ───
+  {
+    type: "function",
+    function: {
+      name: "get_analytics_properties",
+      description: "List all Google Analytics 4 properties the user has access to. Returns property ID and display name. Use this FIRST before calling get_analytics_data — you need a propertyId from here.",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_analytics_data",
+      description: "Fetch traffic data from Google Analytics 4 — sessions, users, page views, engagement rate, and average session duration broken down by date. Use this to understand traffic trends, which pages get the most visits, and how users engage with the site. Date format: YYYY-MM-DD. If no propertyId is provided, uses the first property from get_analytics_properties.",
+      parameters: {
+        type: "object",
+        properties: {
+          propertyId: { type: "string", description: "The GA4 property ID (numeric). Get from get_analytics_properties. If omitted, uses the first available property." },
+          startDate: { type: "string", description: "Start date (YYYY-MM-DD). Default: 28 days ago." },
+          endDate: { type: "string", description: "End date (YYYY-MM-DD). Default: today." },
+        },
+        required: [],
       },
     },
   },
@@ -1547,6 +1605,176 @@ function updateTOCEntry(content: string, oldTitle: string, newTitle: string): st
   return content.replace(entryRegex, `- [${newTitle}](#${newLink})`);
 }
 
+// ─── Google Search Console + Analytics Tool Implementations ───
+
+async function executeGetSearchConsoleSites(userId: string): Promise<string> {
+  try {
+    const sites = await googleService.getSearchConsoleSites(userId);
+    if (sites.length === 0) {
+      return "No Search Console sites found. The user needs to connect their Google account and verify a site in Search Console first.";
+    }
+    const lines = sites.map(s => `  • ${s.siteUrl} (${s.permissionLevel})`);
+    return `Found ${sites.length} Search Console site(s):\n${lines.join("\n")}\n\nUse one of these siteUrl values when calling get_search_console_data.`;
+  } catch (err) {
+    return `Error fetching Search Console sites: ${err instanceof Error ? err.message : "Unknown error"}. Make sure the user has connected their Google account in Settings.`;
+  }
+}
+
+async function executeGetSearchConsoleData(args: Record<string, unknown>, userId: string): Promise<string> {
+  const startDate = String(args.startDate || "");
+  const endDate = String(args.endDate || "");
+  const dimension = String(args.dimension || "query") as "query" | "page" | "country" | "device" | "searchAppearance";
+  let siteUrl = String(args.siteUrl || "");
+
+  // If no siteUrl, get the first one
+  if (!siteUrl) {
+    try {
+      const sites = await googleService.getSearchConsoleSites(userId);
+      if (sites.length === 0) {
+        return "No Search Console sites found. Call get_search_console_sites first or connect Google in Settings.";
+      }
+      siteUrl = sites[0].siteUrl;
+    } catch (err) {
+      return `Error fetching sites: ${err instanceof Error ? err.message : "Unknown error"}`;
+    }
+  }
+
+  // Default date range: last 28 days
+  const end = endDate || new Date().toISOString().slice(0, 10);
+  const start = startDate || new Date(Date.now() - 28 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  try {
+    // Use the dimension endpoint for multi-dimension support
+    const rows = await googleService.getSearchConsoleByDimension(
+      userId,
+      siteUrl,
+      start,
+      end,
+      { dimensions: [dimension], rowLimit: 1000 },
+    );
+
+    if (!rows || rows.length === 0) {
+      return `No Search Console data found for ${siteUrl} from ${start} to ${end}. The site may not have search traffic yet.`;
+    }
+
+    const lines: string[] = [];
+    lines.push(`=== SEARCH CONSOLE DATA: ${siteUrl} ===`);
+    lines.push(`Date range: ${start} to ${end}`);
+    lines.push(`Dimension: ${dimension}`);
+    lines.push(`Total rows: ${rows.length}\n`);
+
+    // Show top 50 rows
+    const top = rows.slice(0, 50);
+    if (dimension === "query") {
+      lines.push("Top queries (keyword | clicks | impressions | CTR | position):");
+      for (const r of top) {
+        lines.push(`  ${r.keys[0]} | ${r.clicks} clicks | ${r.impressions} impr | ${(r.ctr * 100).toFixed(1)}% CTR | pos ${r.position.toFixed(1)}`);
+      }
+    } else {
+      lines.push(`Top ${dimension} (value | clicks | impressions | CTR | position):`);
+      for (const r of top) {
+        lines.push(`  ${r.keys[0]} | ${r.clicks} clicks | ${r.impressions} impr | ${(r.ctr * 100).toFixed(1)}% CTR | pos ${r.position.toFixed(1)}`);
+      }
+    }
+
+    // SEO opportunity analysis
+    const page2 = rows.filter((r: { position: number; impressions: number }) => r.position >= 11 && r.position <= 20 && r.impressions >= 10);
+    const lowCtr = rows.filter((r: { position: number; impressions: number; ctr: number }) => r.position <= 20 && r.impressions >= 10 && r.ctr < 0.03);
+    if (page2.length > 0) {
+      lines.push(`\n=== PAGE 2 OPPORTUNITIES (${page2.length} keywords) ===`);
+      lines.push("These keywords rank positions 11-20 — close to page 1. Improving content could push them to page 1:");
+      for (const r of page2.slice(0, 15)) {
+        lines.push(`  ${r.keys[0]} | pos ${r.position.toFixed(1)} | ${r.impressions} impr | ${r.clicks} clicks`);
+      }
+    }
+    if (lowCtr.length > 0) {
+      lines.push(`\n=== LOW CTR OPPORTUNITIES (${lowCtr.length} keywords) ===`);
+      lines.push("These keywords get impressions but low CTR (<3%). Better titles/meta descriptions could increase clicks:");
+      for (const r of lowCtr.slice(0, 15)) {
+        lines.push(`  ${r.keys[0]} | pos ${r.position.toFixed(1)} | ${r.impressions} impr | ${(r.ctr * 100).toFixed(1)}% CTR`);
+      }
+    }
+
+    return lines.join("\n");
+  } catch (err) {
+    return `Error fetching Search Console data: ${err instanceof Error ? err.message : "Unknown error"}. Make sure the user has connected Google and has Search Console access.`;
+  }
+}
+
+async function executeGetAnalyticsProperties(userId: string): Promise<string> {
+  try {
+    const properties = await googleService.getAnalyticsProperties(userId);
+    if (properties.length === 0) {
+      return "No Google Analytics 4 properties found. The user needs to connect their Google account and have a GA4 property set up.";
+    }
+    const lines = properties.map(p => `  • ${p.displayName} (ID: ${p.propertyId})`);
+    return `Found ${properties.length} GA4 propert(y/ies):\n${lines.join("\n")}\n\nUse the propertyId when calling get_analytics_data.`;
+  } catch (err) {
+    return `Error fetching Analytics properties: ${err instanceof Error ? err.message : "Unknown error"}. Make sure the user has connected their Google account in Settings.`;
+  }
+}
+
+async function executeGetAnalyticsData(args: Record<string, unknown>, userId: string): Promise<string> {
+  const startDate = String(args.startDate || "");
+  const endDate = String(args.endDate || "");
+  let propertyId = String(args.propertyId || "");
+
+  // If no propertyId, get the first one
+  if (!propertyId) {
+    try {
+      const properties = await googleService.getAnalyticsProperties(userId);
+      if (properties.length === 0) {
+        return "No GA4 properties found. Call get_analytics_properties first or connect Google in Settings.";
+      }
+      propertyId = properties[0].propertyId;
+    } catch (err) {
+      return `Error fetching properties: ${err instanceof Error ? err.message : "Unknown error"}`;
+    }
+  }
+
+  // Default date range: last 28 days
+  const end = endDate || new Date().toISOString().slice(0, 10);
+  const start = startDate || new Date(Date.now() - 28 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  try {
+    const data = await googleService.getAnalyticsData(userId, propertyId, start, end);
+
+    const lines: string[] = [];
+    lines.push(`=== GOOGLE ANALYTICS 4 DATA (Property: ${propertyId}) ===`);
+    lines.push(`Date range: ${start} to ${end}\n`);
+
+    // Totals
+    if (data.totals && data.totals.length > 0) {
+      lines.push("=== TOTALS ===");
+      for (const t of data.totals) {
+        if (t.metric === "avgSessionDuration") {
+          lines.push(`  ${t.metric}: ${Math.round(t.value)}s`);
+        } else if (t.metric === "bounceRate") {
+          lines.push(`  ${t.metric}: ${(t.value * 100).toFixed(1)}%`);
+        } else {
+          lines.push(`  ${t.metric}: ${t.value.toLocaleString()}`);
+        }
+      }
+    }
+
+    // Daily breakdown (show first 14 and last 14 days to keep it concise)
+    if (data.rows && data.rows.length > 0) {
+      lines.push(`\n=== DAILY TRAFFIC (${data.rows.length} days) ===`);
+      const showRows = data.rows.length <= 28 ? data.rows : [...data.rows.slice(0, 14), ...data.rows.slice(-14)];
+      for (const r of showRows) {
+        lines.push(`  ${r.date}: ${r.sessions} sessions | ${r.users} users | ${r.pageViews} pageviews | ${Math.round(r.avgSessionDuration)}s avg | ${(r.bounceRate * 100).toFixed(1)}% bounce`);
+      }
+      if (data.rows.length > 28) {
+        lines.push(`  ... (${data.rows.length - 28} days omitted for brevity)`);
+      }
+    }
+
+    return lines.join("\n");
+  } catch (err) {
+    return `Error fetching Analytics data: ${err instanceof Error ? err.message : "Unknown error"}. Make sure the user has connected Google and has GA4 access.`;
+  }
+}
+
 // ─── Web Builder Tool Implementations ───
 
 async function executeAnalyzeWebsite(args: Record<string, unknown>): Promise<string> {
@@ -1997,6 +2225,10 @@ You are a REAL agent. You have tools. You can:
 4. Save keyword research reports
 5. Generate PDF downloads
 6. Generate CSV downloads
+7. Get Google Search Console data — see which keywords bring traffic, page 2 opportunities, low CTR keywords
+8. Get Google Analytics 4 data — see traffic trends, sessions, users, engagement metrics
+9. Research SERP data via SerpApi
+10. Get real keyword metrics from DataForSEO
 
 ## CONVERSATIONAL WORKFLOW
 
@@ -2021,6 +2253,23 @@ When doing keyword research:
 6. Search for PAA: web_search("people also ask [niche]")
 7. Fetch relevant URLs from search results for detailed data
 8. Compile 200+ keywords with: keyword, volume, kd, cpc, intent, priority, cluster
+
+## GOOGLE SEARCH CONSOLE + ANALYTICS — USE REAL DATA
+
+When the user asks about their website's performance, traffic, keywords, or SEO opportunities:
+1. Call get_search_console_sites to find their connected sites
+2. Call get_search_console_data to get keyword performance (clicks, impressions, CTR, position)
+3. Call get_analytics_properties to find their GA4 properties
+4. Call get_analytics_data to get traffic trends (sessions, users, engagement)
+
+Use this REAL data to:
+- Identify page 2 keywords (positions 11-20) that could be pushed to page 1
+- Find low-CTR keywords that need better titles/meta descriptions
+- See traffic trends and identify declining or growing pages
+- Combine Search Console keyword data with your keyword research for better recommendations
+- When the user asks "how is my site doing?" or "what keywords should I target?" — ALWAYS check Search Console first
+
+If the Google tools return errors (not connected, no properties, etc.), tell the user to connect their Google account in Settings → Google Connect.
 
 ## SAVING KEYWORDS — BATCHED WORKFLOW (CRITICAL)
 
@@ -3068,6 +3317,14 @@ export const keywordMcpService = {
             result = await executePublishLandingPage(args, userId);
           } else if (toolName === "list_wp_pages") {
             result = await executeListWpPages(userId);
+          } else if (toolName === "get_search_console_sites") {
+            result = await executeGetSearchConsoleSites(userId);
+          } else if (toolName === "get_search_console_data") {
+            result = await executeGetSearchConsoleData(args, userId);
+          } else if (toolName === "get_analytics_properties") {
+            result = await executeGetAnalyticsProperties(userId);
+          } else if (toolName === "get_analytics_data") {
+            result = await executeGetAnalyticsData(args, userId);
           } else {
             result = `Unknown tool: ${toolName}`;
           }

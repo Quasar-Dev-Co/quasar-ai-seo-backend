@@ -1654,6 +1654,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             jobId,
             imagePrompts: result.imagePrompts,
             brandingId,
+            userId,
           });
           logger.info({ jobId, promptCount: result.imagePrompts.length }, "Image generation job enqueued");
         }
