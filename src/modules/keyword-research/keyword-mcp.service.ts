@@ -3166,38 +3166,19 @@ async function executeSearchMedia(args: Record<string, unknown>, userId: string)
     if (!site) return "WordPress site not found or not connected";
 
     // Search media via standard WP REST API
-    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/media?search=${encodeURIComponent(search)}&per_page=20`, {
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/media?search=${encodeURIComponent(search)}&per_page=20`, {
       headers: { "X-Quasar-Token": site.token },
     });
 
     if (!res.ok) {
-      // Try the plugin's custom endpoint as fallback
-      const pluginRes = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/media?search=${encodeURIComponent(search)}`, {
-        headers: { "X-Quasar-Token": site.token },
-      });
-      if (!pluginRes.ok) {
-        return `Failed to search media (HTTP ${res.status}). The WordPress plugin may not support media search.`;
-      }
-      const pluginData = await pluginRes.json() as any;
-      if (!pluginData.media || pluginData.media.length === 0) return `No media found for "${search}"`;
-      const lines = pluginData.media.map((m: any, i: number) =>
-        `[${i + 1}] ID: ${m.id} | Title: "${m.title}" | URL: ${m.url} | Alt: ${m.alt || ""}`
-      );
-      return `Media results for "${search}" (${pluginData.media.length} found):\n${lines.join("\n")}`;
+      return `Failed to search media (HTTP ${res.status}). The WordPress plugin may not support media search.`;
     }
-
-    const media = await res.json() as any[];
-    if (!Array.isArray(media) || media.length === 0) return `No media found for "${search}"`;
-
-    const lines = media.map((m, i) => {
-      const sourceUrl = m.source_url || m.guid?.rendered || "";
-      const title = m.title?.rendered || "";
-      const alt = m.alt_text || "";
-      const mimeType = m.mime_type || "";
-      return `[${i + 1}] ID: ${m.id} | Title: "${title}" | URL: ${sourceUrl} | Alt: "${alt}" | Type: ${mimeType}`;
-    });
-
-    return `Media results for "${search}" (${media.length} found):\n${lines.join("\n")}`;
+    const data = await res.json() as any;
+    if (!data.media || data.media.length === 0) return `No media found for "${search}"`;
+    const lines = data.media.map((m: any, i: number) =>
+      `[${i + 1}] ID: ${m.id} | Title: "${m.title}" | URL: ${m.url} | Alt: ${m.alt || ""}`
+    );
+    return `Media results for "${search}" (${data.media.length} found):\n${lines.join("\n")}`;
   } catch (err) {
     return `Media search error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
@@ -3242,7 +3223,7 @@ async function executeUpdatePost(args: Record<string, unknown>, userId: string):
     if (args.status) body.status = String(args.status);
     if (args.slug) body.slug = String(args.slug);
 
-    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/posts/${postId}`, {
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}`, {
       method: "POST",
       headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -3254,7 +3235,7 @@ async function executeUpdatePost(args: Record<string, unknown>, userId: string):
     }
 
     const data = await res.json() as any;
-    return `Post ${postId} updated successfully.\nTitle: ${data.title?.rendered || ""}\nURL: ${data.link || ""}\nStatus: ${data.status || ""}`;
+    return `Post ${postId} updated successfully.\nTitle: ${data.post?.title?.rendered || data.title || ""}\nURL: ${data.post?.link || data.url || ""}\nStatus: ${data.post?.status || data.status || ""}`;
   } catch (err) {
     return `Update post error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
@@ -3392,10 +3373,9 @@ async function executePublishContent(args: Record<string, unknown>, userId: stri
     const site = sites.find((s) => s.id === siteId);
     if (!site) return "WordPress site not found or not connected";
 
-    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/posts/${postId}`, {
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}/publish`, {
       method: "POST",
       headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "publish" }),
     });
 
     if (!res.ok) {
@@ -3404,7 +3384,7 @@ async function executePublishContent(args: Record<string, unknown>, userId: stri
     }
 
     const data = await res.json() as any;
-    return `Post ${postId} published successfully.\nTitle: ${data.title?.rendered || ""}\nURL: ${data.link || ""}\nDate: ${data.date || ""}`;
+    return `Post ${postId} published successfully.\nURL: ${data.url || ""}\nStatus: ${data.status || "publish"}`;
   } catch (err) {
     return `Publish error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
@@ -3423,10 +3403,10 @@ async function executeScheduleContent(args: Record<string, unknown>, userId: str
     const site = sites.find((s) => s.id === siteId);
     if (!site) return "WordPress site not found or not connected";
 
-    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/posts/${postId}`, {
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}/schedule`, {
       method: "POST",
       headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "future", date: scheduledAt }),
+      body: JSON.stringify({ scheduled_at: scheduledAt }),
     });
 
     if (!res.ok) {
@@ -3435,7 +3415,7 @@ async function executeScheduleContent(args: Record<string, unknown>, userId: str
     }
 
     const data = await res.json() as any;
-    return `Post ${postId} scheduled for ${scheduledAt}.\nTitle: ${data.title?.rendered || ""}\nURL: ${data.link || ""}\nStatus: ${data.status || ""}`;
+    return `Post ${postId} scheduled for ${scheduledAt}.\nURL: ${data.url || ""}\nStatus: ${data.status || "future"}`;
   } catch (err) {
     return `Schedule error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
@@ -3514,16 +3494,17 @@ async function executeListCategories(args: Record<string, unknown>, userId: stri
     const site = sites.find((s) => s.id === siteId);
     if (!site) return "WordPress site not found or not connected";
 
-    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/categories?per_page=100`, {
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/categories?per_page=100`, {
       headers: { "X-Quasar-Token": site.token },
     });
 
     if (!res.ok) return `Failed to fetch categories (HTTP ${res.status})`;
 
-    const categories = await res.json() as any[];
-    if (!Array.isArray(categories) || categories.length === 0) return "No categories found";
+    const data = await res.json() as any;
+    const categories = data.categories || [];
+    if (categories.length === 0) return "No categories found";
 
-    const lines = categories.map((c, i) =>
+    const lines = categories.map((c: any, i: number) =>
       `[${i + 1}] ID: ${c.id} | Name: "${c.name}" | Slug: ${c.slug} | Count: ${c.count}`
     );
     return `Categories (${categories.length} found):\n${lines.join("\n")}`;
@@ -3541,16 +3522,17 @@ async function executeListTags(args: Record<string, unknown>, userId: string): P
     const site = sites.find((s) => s.id === siteId);
     if (!site) return "WordPress site not found or not connected";
 
-    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/tags?per_page=100`, {
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/tags?per_page=100`, {
       headers: { "X-Quasar-Token": site.token },
     });
 
     if (!res.ok) return `Failed to fetch tags (HTTP ${res.status})`;
 
-    const tags = await res.json() as any[];
-    if (!Array.isArray(tags) || tags.length === 0) return "No tags found";
+    const data = await res.json() as any;
+    const tags = data.tags || [];
+    if (tags.length === 0) return "No tags found";
 
-    const lines = tags.map((t, i) =>
+    const lines = tags.map((t: any, i: number) =>
       `[${i + 1}] ID: ${t.id} | Name: "${t.name}" | Slug: ${t.slug} | Count: ${t.count}`
     );
     return `Tags (${tags.length} found):\n${lines.join("\n")}`;
@@ -3571,17 +3553,18 @@ async function executeGetRevisions(args: Record<string, unknown>, userId: string
     const site = sites.find((s) => s.id === siteId);
     if (!site) return "WordPress site not found or not connected";
 
-    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/posts/${postId}/revisions?per_page=20`, {
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}/revisions?per_page=20`, {
       headers: { "X-Quasar-Token": site.token },
     });
 
     if (!res.ok) return `Failed to fetch revisions (HTTP ${res.status})`;
 
-    const revisions = await res.json() as any[];
-    if (!Array.isArray(revisions) || revisions.length === 0) return "No revisions found";
+    const data = await res.json() as any;
+    const revisions = data.revisions || [];
+    if (revisions.length === 0) return "No revisions found";
 
-    const lines = revisions.map((r, i) =>
-      `[${i + 1}] ID: ${r.id} | Date: ${r.date || ""} | Author: ${r.author || ""} | Preview: ${String(r.content?.rendered || "").replace(/<[^>]+>/g, "").slice(0, 100)}...`
+    const lines = revisions.map((r: any, i: number) =>
+      `[${i + 1}] ID: ${r.id} | Date: ${r.date || ""} | Author: ${r.author || ""} | Preview: ${String(r.preview || "").slice(0, 100)}...`
     );
     return `Revisions for post ${postId} (${revisions.length} found):\n${lines.join("\n")}`;
   } catch (err) {
@@ -3601,7 +3584,7 @@ async function executeGetMedia(args: Record<string, unknown>, userId: string): P
     const site = sites.find((s) => s.id === siteId);
     if (!site) return "WordPress site not found or not connected";
 
-    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/media/${mediaId}`, {
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/media/${mediaId}`, {
       headers: { "X-Quasar-Token": site.token },
     });
 
@@ -3610,13 +3593,14 @@ async function executeGetMedia(args: Record<string, unknown>, userId: string): P
     const m = await res.json() as any;
     return `Media Item:
 ID: ${m.id}
-Title: ${m.title?.rendered || ""}
-Alt Text: ${m.alt_text || ""}
-Caption: ${m.caption?.rendered || ""}
-Description: ${m.description?.rendered || ""}
+Title: ${m.title || ""}
+Alt Text: ${m.alt || ""}
+Caption: ${m.caption || ""}
+Description: ${m.description || ""}
 MIME Type: ${m.mime_type || ""}
-Source URL: ${m.source_url || ""}
-Sizes: ${JSON.stringify(m.media_details?.sizes || {})}`;
+Source URL: ${m.url || ""}
+Width: ${m.width || 0}
+Height: ${m.height || 0}`;
   } catch (err) {
     return `Get media error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
