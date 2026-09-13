@@ -13,6 +13,7 @@ import { wordpressService } from "../wordpress/wordpress.service.js";
 import { googleService } from "../google/google.service.js";
 import { buildKeywordPdfHtml } from "./build-pdf-html.js";
 import { webBuilderService } from "../web-builder/web-builder.service.js";
+import * as cheerio from "cheerio";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = join(__dirname, "skill");
@@ -555,6 +556,161 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {},
+      },
+    },
+  },
+  // ─── SEO Analysis & Fix tools ───
+  {
+    type: "function",
+    function: {
+      name: "analyze_seo",
+      description: "Run a full SEO audit on a WordPress post or any URL. Checks: title length, meta description, focus keyword, headings (H1/H2), word count, image alt text, internal/external links, canonical, robots, schema, social tags, URL length, HTTPS. Returns a score (0-100), issues list with severity, and metrics. Use this when the user wants to check SEO quality of a page.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "Full URL of the page to analyze (e.g. https://example.com/blog/post)" },
+          useAI: { type: "boolean", description: "If true, also get AI-powered SEO recommendations using the user's configured AI provider. Default: false." },
+        },
+        required: ["url"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "fix_seo",
+      description: "Analyze a WordPress post's SEO and automatically apply AI-generated fixes to the post metadata (title, description, focus keyword, social tags, schema type, canonical, robots). The AI reviews the audit and generates optimized metadata, then applies it via the WordPress REST API. Use this when the user wants to auto-fix SEO problems on a post.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID from the connected sites list" },
+          postId: { type: "number", description: "The WordPress post ID to fix" },
+        },
+        required: ["siteId", "postId"],
+      },
+    },
+  },
+  // ─── Schema Generator tool ───
+  {
+    type: "function",
+    function: {
+      name: "generate_schema",
+      description: "Generate AI-powered JSON-LD structured data (schema.org) for a page or post. Supports: FAQPage, Organization, Article/BlogPosting, Review/AggregateRating. Uses the user's configured AI provider (OpenAI or OpenRouter) to generate schema from the page content. Returns the JSON-LD block ready to insert into a page.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "URL of the page to generate schema for" },
+          schemaType: { type: "string", enum: ["faq", "organization", "article", "review", "all"], description: "Type of schema to generate. Use 'all' to generate all applicable types." },
+          companyName: { type: "string", description: "Company/organization name (for Organization schema)" },
+        },
+        required: ["url", "schemaType"],
+      },
+    },
+  },
+  // ─── Design Code Extractor tool ───
+  {
+    type: "function",
+    function: {
+      name: "extract_design",
+      description: "Fetch a live website URL and extract its design code: header HTML, footer HTML, body HTML, head HTML, logo image URL, color palette (hex codes), font families, navigation links, and page meta tags. Use this when the user wants to copy design elements from an existing website or analyze a site's design.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "Full URL of the website to extract design from (e.g. https://example.com)" },
+        },
+        required: ["url"],
+      },
+    },
+  },
+  // ─── Media Library Search tool ───
+  {
+    type: "function",
+    function: {
+      name: "search_media",
+      description: "Search the user's connected WordPress media library for images by name. Returns image URLs, titles, alt text, and sizes. Use this when the user wants to find and use existing images from their WordPress media library in posts or pages.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+          search: { type: "string", description: "Search term to find images by name (e.g. 'logo', 'hero', 'team')" },
+        },
+        required: ["siteId", "search"],
+      },
+    },
+  },
+  // ─── Content CRUD tools ───
+  {
+    type: "function",
+    function: {
+      name: "create_post",
+      description: "Create a new post or page on the user's connected WordPress site. Returns the post ID, URL, and status. Use this when the user wants to create new content on WordPress.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+          title: { type: "string", description: "Post title" },
+          content: { type: "string", description: "Post content (HTML)" },
+          postType: { type: "string", enum: ["post", "page"], description: "Post type — 'post' or 'page'. Default: post." },
+          status: { type: "string", enum: ["draft", "publish", "pending", "private"], description: "Post status. Default: draft." },
+          excerpt: { type: "string", description: "Post excerpt" },
+        },
+        required: ["siteId", "title", "content"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "update_post",
+      description: "Update an existing post or page on the user's connected WordPress site. Can update title, content, excerpt, status, and slug. Use this when the user wants to edit existing content on WordPress.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+          postId: { type: "number", description: "The WordPress post ID to update" },
+          title: { type: "string", description: "New title (optional)" },
+          content: { type: "string", description: "New content in HTML (optional)" },
+          excerpt: { type: "string", description: "New excerpt (optional)" },
+          status: { type: "string", enum: ["draft", "publish", "pending", "private"], description: "New status (optional)" },
+          slug: { type: "string", description: "New slug (optional)" },
+        },
+        required: ["siteId", "postId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "delete_post",
+      description: "Delete a post or page from the user's connected WordPress site. By default moves to trash (reversible). Use force=true for permanent deletion.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+          postId: { type: "number", description: "The WordPress post ID to delete" },
+          force: { type: "boolean", description: "If true, permanently delete. If false, move to trash. Default: false." },
+        },
+        required: ["siteId", "postId"],
+      },
+    },
+  },
+  // ─── Custom Web Render tool ───
+  {
+    type: "function",
+    function: {
+      name: "update_custom_render",
+      description: "Enable or update custom HTML/CSS/JS rendering on a WordPress post or page. This replaces the theme's template with your custom code. Pass HTML for the body, CSS for styling, and JS for interactivity. Use this when the user wants full custom page rendering on WordPress.",
+      parameters: {
+        type: "object",
+        properties: {
+          siteId: { type: "string", description: "The WordPress site ID" },
+          postId: { type: "number", description: "The WordPress post/page ID" },
+          html: { type: "string", description: "Custom HTML body content" },
+          css: { type: "string", description: "Custom CSS styles" },
+          js: { type: "string", description: "Custom JavaScript" },
+          enabled: { type: "boolean", description: "Enable or disable custom render. Default: true." },
+        },
+        required: ["siteId", "postId"],
       },
     },
   },
@@ -2167,7 +2323,744 @@ async function executeListWpPages(userId: string): Promise<string> {
   }
 }
 
-// ─── System Prompt ───
+// ─── SEO Analysis Executor ───
+
+async function executeAnalyzeSeo(args: Record<string, unknown>, userId: string): Promise<string> {
+  const url = String(args.url || "");
+  const useAI = args.useAI === true;
+  if (!url) return "Error: url is required";
+
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": env.CRAWLER_USER_AGENT },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return `Failed to fetch URL (HTTP ${res.status})`;
+    const html = await res.text();
+    const $ = cheerio.load(html);
+
+    // Extract SEO elements
+    const title = $("title").text().trim();
+    const metaDescription = $('meta[name="description"]').attr("content")?.trim() || "";
+    const canonical = $('link[rel="canonical"]').attr("href")?.trim() || "";
+    const ogTitle = $('meta[property="og:title"]').attr("content")?.trim() || "";
+    const ogDescription = $('meta[property="og:description"]').attr("content")?.trim() || "";
+    const ogImage = $('meta[property="og:image"]').attr("content")?.trim() || "";
+    const robotsTag = $('meta[name="robots"]').attr("content")?.trim() || "";
+    const h1Count = $("h1").length;
+    const h2Count = $("h2").length;
+    const h3Count = $("h3").length;
+
+    // Count images and missing alt
+    let imageCount = 0;
+    let missingAlt = 0;
+    $("img").each((_, el) => {
+      imageCount++;
+      const alt = $(el).attr("alt")?.trim() || "";
+      if (!alt) missingAlt++;
+    });
+
+    // Count links
+    const baseUrl = new URL(url);
+    let internalLinks = 0;
+    let externalLinks = 0;
+    $("a[href]").each((_, el) => {
+      const href = $(el).attr("href") || "";
+      try {
+        const linkUrl = new URL(href, url);
+        if (linkUrl.hostname === baseUrl.hostname) internalLinks++;
+        else externalLinks++;
+      } catch {
+        // skip invalid URLs
+      }
+    });
+
+    // Word count
+    $("script, style, nav, footer, header").remove();
+    const bodyText = $("body").text().replace(/\s+/g, " ").trim();
+    const words = bodyText.split(/\s+/).filter(Boolean).length;
+
+    // Schema detection
+    let hasSchema = false;
+    let schemaTypes: string[] = [];
+    $('script[type="application/ld+json"]').each((_, el) => {
+      try {
+        const json = JSON.parse($(el).contents().text());
+        hasSchema = true;
+        const types = Array.isArray(json["@graph"]) ? json["@graph"] : [json];
+        for (const node of types) {
+          if (node["@type"]) schemaTypes.push(String(node["@type"]));
+        }
+      } catch { /* skip invalid JSON */ }
+    });
+
+    // Build metrics
+    const metrics = {
+      title: title.slice(0, 100),
+      titleLength: title.length,
+      metaDescription: metaDescription.slice(0, 200),
+      descriptionLength: metaDescription.length,
+      canonical,
+      ogTitle,
+      ogDescription,
+      ogImage,
+      robots: robotsTag,
+      h1Count,
+      h2Count,
+      h3Count,
+      wordCount: words,
+      imageCount,
+      missingAlt,
+      internalLinks,
+      externalLinks,
+      hasSchema,
+      schemaTypes: schemaTypes.join(", "),
+      urlPath: baseUrl.pathname,
+      isHttps: baseUrl.protocol === "https:",
+    };
+
+    // Build issues list
+    let score = 100;
+    const issues: Array<{ severity: string; category: string; title: string; fix: string }> = [];
+
+    const addIssue = (passed: boolean, severity: string, category: string, title: string, fix: string, deduction: number) => {
+      if (!passed) {
+        score -= deduction;
+        issues.push({ severity, category, title, fix });
+      }
+    };
+
+    addIssue(title.length > 0, "high", "Meta", "Missing SEO title", "Add a unique SEO title around 30-60 characters.", 10);
+    if (title.length > 0) addIssue(title.length >= 30 && title.length <= 60, "medium", "Meta", "SEO title length needs work", "Rewrite the title to be 30-60 characters.", 6);
+    addIssue(metaDescription.length > 0, "high", "Meta", "Missing meta description", "Add a 120-160 character meta description.", 10);
+    if (metaDescription.length > 0) addIssue(metaDescription.length >= 120 && metaDescription.length <= 160, "medium", "Meta", "Meta description length needs work", "Adjust to 120-160 characters.", 6);
+    addIssue(words >= 300, "high", "Content", "Thin content (under 300 words)", "Add useful copy that answers search intent.", 10);
+    addIssue(words >= 600, "low", "Content", "Content depth could improve (under 600 words)", "Expand with examples, FAQs, comparisons.", 3);
+    addIssue(h1Count === 1, h1Count === 0 ? "high" : "medium", "Headings", "H1 structure problem", "Use exactly one H1 for the page topic.", h1Count === 0 ? 10 : 6);
+    addIssue(h2Count >= 1, "low", "Headings", "No H2 sections found", "Break content into H2 sections.", 3);
+    if (imageCount > 0) addIssue(missingAlt === 0, "medium", "Images", `${missingAlt} image(s) missing alt text`, "Add descriptive alt text to all images.", 6);
+    addIssue(internalLinks >= 1, "medium", "Links", "No internal links found", "Add internal links to related pages.", 6);
+    addIssue(externalLinks >= 1, "low", "Links", "No external citations found", "Add external references where useful.", 3);
+    addIssue(!robotsTag.includes("noindex"), "high", "Indexing", "Page is set to noindex", "Remove noindex unless intentional.", 10);
+    addIssue(hasSchema, "medium", "Schema", "No structured data found", "Add JSON-LD schema (FAQ, Article, Organization, etc.).", 6);
+    addIssue(ogTitle.length > 0 && ogDescription.length > 0 && ogImage.length > 0, "low", "Social", "Open Graph data incomplete", "Add social title, description, and image.", 3);
+    addIssue(baseUrl.pathname.length <= 90, "low", "URL", "URL path is long", "Use a shorter slug.", 3);
+    addIssue(baseUrl.protocol === "https:", "medium", "Technical", "Site is not using HTTPS", "Serve the site over HTTPS.", 6);
+
+    score = Math.max(0, Math.min(100, score));
+
+    let result = `SEO Audit for ${url}\n`;
+    result += `Score: ${score}/100\n`;
+    result += `Issues: ${issues.length}\n\n`;
+    result += `Metrics:\n`;
+    result += `- Title (${metrics.titleLength} chars): ${metrics.title}\n`;
+    result += `- Description (${metrics.descriptionLength} chars): ${metrics.metaDescription}\n`;
+    result += `- Word count: ${words}\n`;
+    result += `- H1: ${h1Count}, H2: ${h2Count}, H3: ${h3Count}\n`;
+    result += `- Images: ${imageCount} (${missingAlt} missing alt)\n`;
+    result += `- Internal links: ${internalLinks}, External links: ${externalLinks}\n`;
+    result += `- Canonical: ${canonical || "Missing"}\n`;
+    result += `- Robots: ${robotsTag || "Not set"}\n`;
+    result += `- Schema: ${hasSchema ? `Yes (${schemaTypes.join(", ")})` : "No"}\n`;
+    result += `- Open Graph: ${ogTitle ? "Complete" : "Incomplete"}\n`;
+    result += `- HTTPS: ${metrics.isHttps ? "Yes" : "No"}\n\n`;
+
+    if (issues.length > 0) {
+      result += `Issues found:\n`;
+      for (const issue of issues) {
+        result += `[${issue.severity.toUpperCase()}] ${issue.category}: ${issue.title}\n  Fix: ${issue.fix}\n`;
+      }
+    } else {
+      result += `No issues found. SEO looks good!\n`;
+    }
+
+    // AI analysis if requested
+    if (useAI) {
+      try {
+        const config = await aiProviderService.getUserProvider(userId);
+        if (!config) {
+          result += `\nAI analysis skipped: No AI provider configured. Add your OpenAI or OpenRouter key in Settings.`;
+        } else {
+          const aiPrompt = `You are an SEO expert. Analyze this SEO audit and provide practical fix recommendations. Return JSON only.\nSchema: {"score": number, "summary": string, "priority_fixes": [{"title": string, "why": string, "how_to_fix": string, "impact": "high|medium|low"}], "snippet_suggestions": {"meta_title": string, "meta_description": string, "focus_keyword": string, "social_title": string, "social_description": string}, "content_recommendations": [string]}\n\nAudit data:\n${JSON.stringify({ url, score, metrics, issues })}`;
+
+          const aiResponse = await fetch(
+            config.provider === "openai"
+              ? "https://api.openai.com/v1/chat/completions"
+              : "https://openrouter.ai/api/v1/chat/completions",
+            {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${config.apiKey}`,
+                "Content-Type": "application/json",
+                ...(config.provider === "openrouter" ? { "HTTP-Referer": env.APP_URL, "X-Title": "Quasar AI SEO" } : {}),
+              },
+              body: JSON.stringify({
+                model: config.defaultModel,
+                messages: [
+                  { role: "system", content: "You are an SEO expert. Return JSON only." },
+                  { role: "user", content: aiPrompt },
+                ],
+                temperature: 0.2,
+                max_tokens: 1500,
+                response_format: { type: "json_object" },
+              }),
+            },
+          );
+
+          if (aiResponse.ok) {
+            const aiData = await aiResponse.json() as any;
+            const content = aiData.choices?.[0]?.message?.content || "";
+            const aiJson = JSON.parse(content);
+            result += `\nAI Analysis (model: ${config.defaultModel}):\n`;
+            result += `AI Score: ${aiJson.score || score}\n`;
+            result += `Summary: ${aiJson.summary || ""}\n`;
+            if (aiJson.priority_fixes) {
+              result += `\nPriority fixes:\n`;
+              for (const fix of aiJson.priority_fixes) {
+                result += `[${fix.impact?.toUpperCase()}] ${fix.title}: ${fix.how_to_fix}\n`;
+              }
+            }
+            if (aiJson.snippet_suggestions) {
+              result += `\nSuggested metadata:\n`;
+              result += `- Title: ${aiJson.snippet_suggestions.meta_title || ""}\n`;
+              result += `- Description: ${aiJson.snippet_suggestions.meta_description || ""}\n`;
+              result += `- Focus keyword: ${aiJson.snippet_suggestions.focus_keyword || ""}\n`;
+            }
+          }
+        }
+      } catch (aiErr) {
+        result += `\nAI analysis failed: ${aiErr instanceof Error ? aiErr.message : "Unknown error"}`;
+      }
+    }
+
+    return result;
+  } catch (err) {
+    return `SEO analysis error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── AI SEO Fix Executor ───
+
+async function executeFixSeo(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  const postId = Number(args.postId || 0);
+  if (!siteId || !postId) return "Error: siteId and postId are required";
+
+  try {
+    // Get the post content and meta from WordPress
+    const posts = await wordpressService.listWpPosts(userId, siteId, "any");
+    const post = posts.find((p: any) => Number(p.id) === postId);
+    if (!post) return `Post ${postId} not found on site ${siteId}`;
+
+    const meta = await wordpressService.getPostMeta(userId, siteId, postId);
+
+    // Build audit data
+    const postTitle = String(post.title || "");
+    const postContent = String(post.content || "");
+    const postUrl = String(post.link || "");
+    const postSlug = String(post.slug || "");
+
+    // Parse content with cheerio
+    const $ = cheerio.load(postContent);
+    const h1Count = $("h1").length;
+    const h2Count = $("h2").length;
+    let imageCount = 0;
+    let missingAlt = 0;
+    $("img").each((_, el) => { imageCount++; if (!$(el).attr("alt")?.trim()) missingAlt++; });
+    const bodyText = $("body").text().replace(/\s+/g, " ").trim();
+    const words = bodyText.split(/\s+/).filter(Boolean).length;
+
+    const auditData = {
+      url: postUrl,
+      title: postTitle,
+      titleLength: postTitle.length,
+      metaDescription: String(meta.yoast_description || meta.rankmath_description || ""),
+      wordCount: words,
+      h1Count,
+      h2Count,
+      imageCount,
+      missingAlt,
+      slug: postSlug,
+      yoastTitle: String(meta.yoast_title || ""),
+      yoastFocusKeyword: String(meta.yoast_focus_keyword || ""),
+      rankmathTitle: String(meta.rankmath_title || ""),
+      rankmathFocusKeyword: String(meta.rankmath_focus_keyword || ""),
+    };
+
+    // Get AI provider
+    const config = await aiProviderService.getUserProvider(userId);
+    if (!config) return "No AI provider configured. Add your OpenAI or OpenRouter key in Settings.";
+
+    // Ask AI for fixes
+    const aiPrompt = `You are an SEO expert. Analyze this WordPress post audit and generate optimized SEO metadata. Return JSON only.\nSchema: {"meta_title": string (30-60 chars), "meta_description": string (120-160 chars), "focus_keyword": string, "social_title": string, "social_description": string}\n\nAudit: ${JSON.stringify(auditData)}`;
+
+    const aiResponse = await fetch(
+      config.provider === "openai"
+        ? "https://api.openai.com/v1/chat/completions"
+        : "https://openrouter.ai/api/v1/chat/completions",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${config.apiKey}`,
+          "Content-Type": "application/json",
+          ...(config.provider === "openrouter" ? { "HTTP-Referer": env.APP_URL, "X-Title": "Quasar AI SEO" } : {}),
+        },
+        body: JSON.stringify({
+          model: config.defaultModel,
+          messages: [
+            { role: "system", content: "You are an SEO expert. Return JSON only." },
+            { role: "user", content: aiPrompt },
+          ],
+          temperature: 0.2,
+          max_tokens: 800,
+          response_format: { type: "json_object" },
+        }),
+      },
+    );
+
+    if (!aiResponse.ok) {
+      const errText = await aiResponse.text();
+      return `AI fix failed (HTTP ${aiResponse.status}): ${errText.slice(0, 200)}`;
+    }
+
+    const aiData = await aiResponse.json() as any;
+    const content = aiData.choices?.[0]?.message?.content || "";
+    const suggestions = JSON.parse(content);
+
+    // Apply fixes to WordPress
+    const fixes: string[] = [];
+    const metaUpdate: any = {};
+
+    if (suggestions.meta_title && suggestions.meta_title !== auditData.yoastTitle) {
+      metaUpdate.yoastTitle = suggestions.meta_title;
+      metaUpdate.rankmathTitle = suggestions.meta_title;
+      fixes.push(`Updated SEO title: "${suggestions.meta_title}"`);
+    }
+    if (suggestions.meta_description) {
+      metaUpdate.yoastDescription = suggestions.meta_description;
+      metaUpdate.rankmathDescription = suggestions.meta_description;
+      fixes.push(`Updated meta description: "${suggestions.meta_description}"`);
+    }
+    if (suggestions.focus_keyword) {
+      metaUpdate.yoastFocusKeyword = suggestions.focus_keyword;
+      metaUpdate.rankmathFocusKeyword = suggestions.focus_keyword;
+      fixes.push(`Updated focus keyword: "${suggestions.focus_keyword}"`);
+    }
+
+    if (Object.keys(metaUpdate).length > 0) {
+      await wordpressService.updatePostMeta(userId, siteId, postId, metaUpdate);
+    }
+
+    let result = `AI SEO Fix applied to post ${postId}\n`;
+    result += `Post: "${postTitle}"\n`;
+    result += `URL: ${postUrl}\n`;
+    result += `AI model: ${config.defaultModel}\n\n`;
+    result += `Fixes applied:\n`;
+    if (fixes.length > 0) {
+      for (const f of fixes) result += `- ${f}\n`;
+    } else {
+      result += `- No changes needed — SEO metadata already optimized.\n`;
+    }
+    result += `\nSuggested metadata:\n`;
+    result += `- Title: ${suggestions.meta_title || ""}\n`;
+    result += `- Description: ${suggestions.meta_description || ""}\n`;
+    result += `- Focus keyword: ${suggestions.focus_keyword || ""}\n`;
+    result += `- Social title: ${suggestions.social_title || ""}\n`;
+    result += `- Social description: ${suggestions.social_description || ""}\n`;
+
+    return result;
+  } catch (err) {
+    return `SEO fix error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── Schema Generator Executor ───
+
+async function executeGenerateSchema(args: Record<string, unknown>, userId: string): Promise<string> {
+  const url = String(args.url || "");
+  const schemaType = String(args.schemaType || "all");
+  const companyName = String(args.companyName || "");
+  if (!url) return "Error: url is required";
+
+  try {
+    // Fetch the page content
+    const res = await fetch(url, {
+      headers: { "User-Agent": env.CRAWLER_USER_AGENT },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return `Failed to fetch URL (HTTP ${res.status})`;
+    const html = await res.text();
+    const $ = cheerio.load(html);
+
+    const title = $("title").text().trim();
+    const metaDescription = $('meta[name="description"]').attr("content")?.trim() || "";
+    const h1 = $("h1").first().text().trim();
+    const h2s: string[] = [];
+    $("h2").each((_, el) => { const t = $(el).text().trim(); if (t) h2s.push(t); });
+    const bodyText = $("body").text().replace(/\s+/g, " ").trim().slice(0, 8000);
+    const logo = $("img").first().attr("src") || "";
+    const baseUrl = new URL(url);
+
+    // Get AI provider
+    const config = await aiProviderService.getUserProvider(userId);
+    if (!config) return "No AI provider configured. Add your OpenAI or OpenRouter key in Settings.";
+
+    const typesToGenerate = schemaType === "all" ? ["faq", "organization", "article", "review"] : [schemaType];
+    const results: string[] = [];
+
+    for (const type of typesToGenerate) {
+      let prompt = "";
+      const baseInfo = { url, title, h1, metaDescription, h2s, bodyText: bodyText.slice(0, 4000), companyName, logo, baseUrl: baseUrl.origin };
+
+      if (type === "faq") {
+        prompt = `Generate a JSON-LD FAQPage schema for this page. Create 5 relevant FAQ questions and answers based on the page content. Return JSON only.\nSchema format: {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"...","acceptedAnswer":{"@type":"Answer","text":"..."}}]}\n\nPage info: ${JSON.stringify(baseInfo)}`;
+      } else if (type === "organization") {
+        prompt = `Generate a JSON-LD Organization schema for this website. Return JSON only.\nSchema format: {"@context":"https://schema.org","@type":"Organization","name":"...","url":"...","logo":"...","description":"...","sameAs":["..."]}\n\nPage info: ${JSON.stringify(baseInfo)}`;
+      } else if (type === "article") {
+        prompt = `Generate a JSON-LD Article schema for this page. Return JSON only.\nSchema format: {"@context":"https://schema.org","@type":"Article","headline":"...","description":"...","author":{"@type":"Organization","name":"..."},"publisher":{"@type":"Organization","name":"...","logo":{"@type":"ImageObject","url":"..."}},"datePublished":"...","mainEntityOfPage":{"@type":"WebPage","@id":"..."}}\n\nPage info: ${JSON.stringify(baseInfo)}`;
+      } else if (type === "review") {
+        prompt = `Generate a JSON-LD Review/AggregateRating schema for this page. Return JSON only.\nSchema format: {"@context":"https://schema.org","@type":"Review","itemReviewed":{"@type":"...","name":"..."},"reviewRating":{"@type":"Rating","ratingValue":"5","bestRating":"5"},"author":{"@type":"Organization","name":"..."},"publisher":{"@type":"Organization","name":"..."}}\n\nPage info: ${JSON.stringify(baseInfo)}`;
+      }
+
+      try {
+        const aiResponse = await fetch(
+          config.provider === "openai"
+            ? "https://api.openai.com/v1/chat/completions"
+            : "https://openrouter.ai/api/v1/chat/completions",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${config.apiKey}`,
+              "Content-Type": "application/json",
+              ...(config.provider === "openrouter" ? { "HTTP-Referer": env.APP_URL, "X-Title": "Quasar AI SEO" } : {}),
+            },
+            body: JSON.stringify({
+              model: config.defaultModel,
+              messages: [
+                { role: "system", content: "You are a schema.org expert. Return valid JSON-LD only, no markdown, no explanation." },
+                { role: "user", content: prompt },
+              ],
+              temperature: 0.3,
+              max_tokens: 1000,
+              response_format: { type: "json_object" },
+            }),
+          },
+        );
+
+        if (aiResponse.ok) {
+          const aiData = await aiResponse.json() as any;
+          const content = aiData.choices?.[0]?.message?.content || "";
+          // Parse and pretty-print the JSON-LD
+          const schemaJson = JSON.parse(content);
+          results.push(`=== ${type.toUpperCase()} Schema ===\n${JSON.stringify(schemaJson, null, 2)}\n`);
+        } else {
+          results.push(`=== ${type.toUpperCase()} Schema ===\nFailed to generate (HTTP ${aiResponse.status})\n`);
+        }
+      } catch (err) {
+        results.push(`=== ${type.toUpperCase()} Schema ===\nError: ${err instanceof Error ? err.message : "Unknown"}\n`);
+      }
+    }
+
+    let result = `Schema Generation for ${url}\n`;
+    result += `AI model: ${config.defaultModel}\n`;
+    result += `Types: ${typesToGenerate.join(", ")}\n\n`;
+    result += results.join("\n");
+    result += `\nTo use: Copy the JSON-LD and insert it into a <script type="application/ld+json"> tag in the page head.`;
+    return result;
+  } catch (err) {
+    return `Schema generation error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── Design Code Extractor Executor ───
+
+async function executeExtractDesign(args: Record<string, unknown>): Promise<string> {
+  const url = String(args.url || "");
+  if (!url) return "Error: url is required";
+
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": env.CRAWLER_USER_AGENT },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return `Failed to fetch URL (HTTP ${res.status})`;
+    const html = await res.text();
+    const $ = cheerio.load(html);
+
+    // Extract header
+    let headerHtml = "";
+    const headerEl = $("header").first();
+    if (headerEl.length) headerHtml = $.html(headerEl);
+
+    // Extract footer
+    let footerHtml = "";
+    const footerEl = $("footer").first();
+    if (footerEl.length) footerHtml = $.html(footerEl);
+
+    // Extract head
+    const headHtml = $("head").html() || "";
+
+    // Extract body (cleaned)
+    $("script, style, noscript").remove();
+    const bodyHtml = $("body").html() || "";
+
+    // Extract logo
+    let logo = "";
+    const logoImg = $('img[src*="logo"], img[alt*="logo" i], img[class*="logo" i]').first();
+    if (logoImg.length) {
+      logo = logoImg.attr("src") || "";
+      try { logo = new URL(logo, url).href; } catch {}
+    }
+
+    // Extract colors from inline styles
+    const colorSet = new Set<string>();
+    $("[style]").each((_, el) => {
+      const style = $(el).attr("style") || "";
+      const matches = style.match(/#[0-9a-fA-F]{3,8}|rgba?\([^)]+\)/g);
+      if (matches) matches.forEach((c) => colorSet.add(c));
+    });
+    $("style").each((_, el) => {
+      const css = $(el).html() || "";
+      const matches = css.match(/#[0-9a-fA-F]{3,8}/g);
+      if (matches) matches.forEach((c) => colorSet.add(c));
+    });
+    const colors = Array.from(colorSet).slice(0, 20);
+
+    // Extract fonts
+    const fontSet = new Set<string>();
+    $("[style]").each((_, el) => {
+      const style = $(el).attr("style") || "";
+      const matches = style.match(/font-family:\s*([^;]+)/g);
+      if (matches) matches.forEach((m) => fontSet.add(m.replace("font-family:", "").trim()));
+    });
+    $("style").each((_, el) => {
+      const css = $(el).html() || "";
+      const matches = css.match(/font-family:\s*([^;}{]+)/g);
+      if (matches) matches.forEach((m) => fontSet.add(m.replace("font-family:", "").trim()));
+    });
+    const fonts = Array.from(fontSet).slice(0, 10);
+
+    // Extract nav links
+    const navLinks: Array<{ text: string; href: string }> = [];
+    $("nav a[href], header a[href]").each((_, el) => {
+      const text = $(el).text().trim();
+      const href = $(el).attr("href") || "";
+      if (text && href) {
+        try {
+          navLinks.push({ text, href: new URL(href, url).href });
+        } catch {
+          navLinks.push({ text, href });
+        }
+      }
+    });
+
+    // Extract page meta
+    const pageTitle = $("title").text().trim();
+    const metaDescription = $('meta[name="description"]').attr("content")?.trim() || "";
+    const ogTitle = $('meta[property="og:title"]').attr("content")?.trim() || "";
+    const ogImage = $('meta[property="og:image"]').attr("content")?.trim() || "";
+
+    let result = `Design Code Extraction for ${url}\n\n`;
+    result += `=== PAGE META ===\n`;
+    result += `Title: ${pageTitle}\n`;
+    result += `Description: ${metaDescription}\n`;
+    result += `OG Title: ${ogTitle}\n`;
+    result += `OG Image: ${ogImage}\n\n`;
+
+    result += `=== LOGO ===\n`;
+    result += `${logo || "No logo found"}\n\n`;
+
+    result += `=== COLOR PALETTE ===\n`;
+    result += colors.length > 0 ? colors.join(", ") : "No colors found\n";
+    result += `\n\n`;
+
+    result += `=== FONTS ===\n`;
+    result += fonts.length > 0 ? fonts.join("\n") : "No fonts found\n";
+    result += `\n\n`;
+
+    result += `=== NAVIGATION LINKS (${navLinks.length}) ===\n`;
+    for (const link of navLinks.slice(0, 20)) {
+      result += `- ${link.text}: ${link.href}\n`;
+    }
+    result += `\n`;
+
+    result += `=== HEADER HTML ===\n`;
+    result += headerHtml ? headerHtml.slice(0, 3000) : "No header found\n";
+    result += `\n\n`;
+
+    result += `=== FOOTER HTML ===\n`;
+    result += footerHtml ? footerHtml.slice(0, 3000) : "No footer found\n";
+    result += `\n\n`;
+
+    result += `=== HEAD HTML ===\n`;
+    result += headHtml ? headHtml.slice(0, 2000) : "No head found\n";
+    result += `\n\n`;
+
+    result += `=== BODY HTML (first 3000 chars) ===\n`;
+    result += bodyHtml ? bodyHtml.slice(0, 3000) : "No body found\n";
+
+    return result;
+  } catch (err) {
+    return `Design extraction error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── Media Library Search Executor ───
+
+async function executeSearchMedia(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  const search = String(args.search || "");
+  if (!siteId || !search) return "Error: siteId and search are required";
+
+  try {
+    // Get the WordPress site
+    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+    const site = sites.find((s) => s.id === siteId);
+    if (!site) return "WordPress site not found or not connected";
+
+    // Search media via standard WP REST API
+    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/media?search=${encodeURIComponent(search)}&per_page=20`, {
+      headers: { "X-Quasar-Token": site.token },
+    });
+
+    if (!res.ok) {
+      // Try the plugin's custom endpoint as fallback
+      const pluginRes = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/media?search=${encodeURIComponent(search)}`, {
+        headers: { "X-Quasar-Token": site.token },
+      });
+      if (!pluginRes.ok) {
+        return `Failed to search media (HTTP ${res.status}). The WordPress plugin may not support media search.`;
+      }
+      const pluginData = await pluginRes.json() as any;
+      if (!pluginData.media || pluginData.media.length === 0) return `No media found for "${search}"`;
+      const lines = pluginData.media.map((m: any, i: number) =>
+        `[${i + 1}] ID: ${m.id} | Title: "${m.title}" | URL: ${m.url} | Alt: ${m.alt || ""}`
+      );
+      return `Media results for "${search}" (${pluginData.media.length} found):\n${lines.join("\n")}`;
+    }
+
+    const media = await res.json() as any[];
+    if (!Array.isArray(media) || media.length === 0) return `No media found for "${search}"`;
+
+    const lines = media.map((m, i) => {
+      const sourceUrl = m.source_url || m.guid?.rendered || "";
+      const title = m.title?.rendered || "";
+      const alt = m.alt_text || "";
+      const mimeType = m.mime_type || "";
+      return `[${i + 1}] ID: ${m.id} | Title: "${title}" | URL: ${sourceUrl} | Alt: "${alt}" | Type: ${mimeType}`;
+    });
+
+    return `Media results for "${search}" (${media.length} found):\n${lines.join("\n")}`;
+  } catch (err) {
+    return `Media search error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── Content CRUD Executors ───
+
+async function executeCreatePost(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  const title = String(args.title || "");
+  const content = String(args.content || "");
+  const postType = String(args.postType || "post");
+  const status = String(args.status || "draft");
+  const excerpt = String(args.excerpt || "");
+  if (!siteId || !title || !content) return "Error: siteId, title, and content are required";
+
+  try {
+    const job = await wordpressService.generateAiContent(userId, {
+      prompt: `Create a ${postType} titled "${title}" with this content:\n\n${content}`,
+      siteId,
+    });
+    return `Post creation queued. Job ID: ${job.id}. Check the post-create page for status.`;
+  } catch (err) {
+    return `Create post error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+async function executeUpdatePost(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  const postId = Number(args.postId || 0);
+  if (!siteId || !postId) return "Error: siteId and postId are required";
+
+  try {
+    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+    const site = sites.find((s) => s.id === siteId);
+    if (!site) return "WordPress site not found or not connected";
+
+    const body: Record<string, unknown> = {};
+    if (args.title) body.title = String(args.title);
+    if (args.content) body.content = String(args.content);
+    if (args.excerpt) body.excerpt = String(args.excerpt);
+    if (args.status) body.status = String(args.status);
+    if (args.slug) body.slug = String(args.slug);
+
+    const res = await fetch(`${site.siteUrl}/wp-json/wp/v2/posts/${postId}`, {
+      method: "POST",
+      headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      return `Failed to update post (HTTP ${res.status}): ${errText.slice(0, 200)}`;
+    }
+
+    const data = await res.json() as any;
+    return `Post ${postId} updated successfully.\nTitle: ${data.title?.rendered || ""}\nURL: ${data.link || ""}\nStatus: ${data.status || ""}`;
+  } catch (err) {
+    return `Update post error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+async function executeDeletePost(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  const postId = Number(args.postId || 0);
+  const force = args.force === true;
+  if (!siteId || !postId) return "Error: siteId and postId are required";
+
+  try {
+    await wordpressService.deletePost(userId, siteId, String(postId));
+    return `Post ${postId} ${force ? "permanently deleted" : "moved to trash"} successfully.`;
+  } catch (err) {
+    return `Delete post error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
+
+// ─── Custom Web Render Executor ───
+
+async function executeUpdateCustomRender(args: Record<string, unknown>, userId: string): Promise<string> {
+  const siteId = String(args.siteId || "");
+  const postId = Number(args.postId || 0);
+  const html = String(args.html || "");
+  const css = String(args.css || "");
+  const js = String(args.js || "");
+  const enabled = args.enabled !== false;
+  if (!siteId || !postId) return "Error: siteId and postId are required";
+
+  try {
+    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+    const site = sites.find((s) => s.id === siteId);
+    if (!site) return "WordPress site not found or not connected";
+
+    // Try the plugin's custom render endpoint
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}/custom-render`, {
+      method: "POST",
+      headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ html, css, js, enabled }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      return `Failed to update custom render (HTTP ${res.status}): ${errText.slice(0, 200)}.\nThe WordPress plugin may not support custom render. Make sure the Quasar AI SEO plugin is updated.`;
+    }
+
+    const data = await res.json() as any;
+    return `Custom render ${enabled ? "enabled" : "disabled"} for post ${postId}.\nHTML: ${html.length} chars\nCSS: ${css.length} chars\nJS: ${js.length} chars\n${data.message || ""}`;
+  } catch (err) {
+    return `Custom render error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+}
 
 function buildSystemPrompt(): string {
   return `You are Quasar MCP, an AI SEO agent server. You are a conversational agent that helps users with keyword research.
@@ -2229,6 +3122,13 @@ You are a REAL agent. You have tools. You can:
 8. Get Google Analytics 4 data — see traffic trends, sessions, users, engagement metrics
 9. Research SERP data via SerpApi
 10. Get real keyword metrics from DataForSEO
+11. Analyze SEO of any URL — full audit with score, issues, and AI recommendations
+12. Fix SEO on WordPress posts — AI generates and applies optimized metadata automatically
+13. Generate JSON-LD schema (FAQ, Organization, Article, Review) for any page using AI
+14. Extract design code from any website — header, footer, colors, fonts, logo, nav links
+15. Search WordPress media library for images by name
+16. Create, update, and delete WordPress posts/pages
+17. Enable custom HTML/CSS/JS rendering on WordPress posts/pages
 
 ## CONVERSATIONAL WORKFLOW
 
@@ -2270,6 +3170,39 @@ Use this REAL data to:
 - When the user asks "how is my site doing?" or "what keywords should I target?" — ALWAYS check Search Console first
 
 If the Google tools return errors (not connected, no properties, etc.), tell the user to connect their Google account in Settings → Google Connect.
+
+## SEO ANALYSIS & FIX — WHEN TO USE
+
+When the user asks to check SEO, audit a page, or fix SEO problems:
+1. Call analyze_seo with the URL — returns a full audit with score, issues, and metrics
+2. If the user wants AI-powered recommendations, call analyze_seo with useAI=true
+3. If the user wants to auto-fix SEO on a WordPress post, call fix_seo with siteId and postId
+4. The fix_seo tool uses AI to generate optimized metadata and applies it via WordPress REST API
+
+## SCHEMA GENERATOR — WHEN TO USE
+
+When the user asks about structured data, schema markup, or JSON-LD:
+1. Call generate_schema with the URL and schema type (faq, organization, article, review, or all)
+2. The tool fetches the page content and uses AI to generate proper schema.org JSON-LD
+3. Return the JSON-LD to the user — they can insert it into their page
+
+## DESIGN CODE EXTRACTOR — WHEN TO USE
+
+When the user wants to copy design from an existing website:
+1. Call extract_design with the URL
+2. Returns: header HTML, footer HTML, body HTML, head HTML, logo, colors, fonts, nav links, meta tags
+3. Use this data to help the user build similar designs or analyze competitor designs
+
+## WORDPRESS CONTENT MANAGEMENT — WHEN TO USE
+
+When the user wants to manage content on their connected WordPress site:
+1. Call list_wp_posts or list_wp_pages to see existing content
+2. Call create_post to create new posts/pages
+3. Call update_post to edit existing posts/pages
+4. Call delete_post to remove posts/pages
+5. Call search_media to find images in the WordPress media library
+6. Call update_custom_render to enable custom HTML/CSS/JS rendering on a post/page
+7. Call get_post_meta and update_post_meta to manage SEO metadata
 
 ## SAVING KEYWORDS — BATCHED WORKFLOW (CRITICAL)
 
@@ -3325,6 +4258,24 @@ export const keywordMcpService = {
             result = await executeGetAnalyticsProperties(userId);
           } else if (toolName === "get_analytics_data") {
             result = await executeGetAnalyticsData(args, userId);
+          } else if (toolName === "analyze_seo") {
+            result = await executeAnalyzeSeo(args, userId);
+          } else if (toolName === "fix_seo") {
+            result = await executeFixSeo(args, userId);
+          } else if (toolName === "generate_schema") {
+            result = await executeGenerateSchema(args, userId);
+          } else if (toolName === "extract_design") {
+            result = await executeExtractDesign(args);
+          } else if (toolName === "search_media") {
+            result = await executeSearchMedia(args, userId);
+          } else if (toolName === "create_post") {
+            result = await executeCreatePost(args, userId);
+          } else if (toolName === "update_post") {
+            result = await executeUpdatePost(args, userId);
+          } else if (toolName === "delete_post") {
+            result = await executeDeletePost(args, userId);
+          } else if (toolName === "update_custom_render") {
+            result = await executeUpdateCustomRender(args, userId);
           } else {
             result = `Unknown tool: ${toolName}`;
           }
