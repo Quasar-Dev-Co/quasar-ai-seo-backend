@@ -3224,7 +3224,7 @@ async function executeUpdatePost(args: Record<string, unknown>, userId: string):
     if (args.slug) body.slug = String(args.slug);
 
     const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}`, {
-      method: "POST",
+      method: "PATCH",
       headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
