@@ -151,10 +151,8 @@ export const authService = {
   async forgotPassword(payload: ForgotPasswordPayload): Promise<{ sent: boolean; devResetLink?: string }> {
     const user = await authRepository.findByEmail(payload.email);
 
-    // Always return success — don't reveal whether the email exists
     if (!user) {
-      logger.info({ email: payload.email }, "Password reset requested for unknown email");
-      return { sent: false };
+      throw new AuthError("No account found with this email address. Create one for free?", 404);
     }
 
     // Generate a secure random token (32 bytes = 64 hex chars)
