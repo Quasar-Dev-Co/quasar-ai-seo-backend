@@ -48,7 +48,9 @@ const envSchema = z.object({
   SMTP_SECURE: z.coerce.boolean().default(false),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
-  SMTP_FROM: z.string().default("Quasar AI SEO <noreply@quasarasoft.com>"),
+  SMTP_FROM: z.string().optional(),
+  SMTP_FROM_EMAIL: z.string().optional(),
+  SMTP_FROM_NAME: z.string().optional(),
 });
 
 export const env = envSchema.parse(process.env);

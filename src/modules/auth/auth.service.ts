@@ -166,12 +166,12 @@ export const authService = {
 
     const resetLink = `${env.FRONTEND_URL}/reset-password?token=${rawToken}`;
 
-    await emailService.sendPasswordResetEmail(user.email, resetLink);
+    const emailResult = await emailService.sendPasswordResetEmail(user.email, resetLink);
 
-    logger.info({ userId: user.id, email: user.email }, "Password reset requested");
+    logger.info({ userId: user.id, email: user.email, sent: emailResult.sent }, "Password reset requested");
 
-    // In dev mode (no SMTP), return the link so it can be tested
-    if (!emailService.isConfigured()) {
+    // In dev mode (no SMTP) or if email failed, return the link so it can be tested
+    if (!emailResult.sent) {
       return { sent: false, devResetLink: resetLink };
     }
 

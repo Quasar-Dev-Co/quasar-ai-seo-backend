@@ -29,12 +29,20 @@ function getTransporter(): Transporter | null {
   return transporter;
 }
 
+function getFromAddress(): string {
+  if (env.SMTP_FROM) return env.SMTP_FROM;
+  if (env.SMTP_FROM_EMAIL) {
+    return env.SMTP_FROM_NAME ? `${env.SMTP_FROM_NAME} <${env.SMTP_FROM_EMAIL}>` : env.SMTP_FROM_EMAIL;
+  }
+  return "Quasar AI SEO <noreply@quasarasoft.com>";
+}
+
 export const emailService = {
   isConfigured(): boolean {
     return getTransporter() !== null;
   },
 
-  async sendPasswordResetEmail(toEmail: string, resetLink: string): Promise<void> {
+  async sendPasswordResetEmail(toEmail: string, resetLink: string): Promise<{ sent: boolean; error?: string }> {
     const t = getTransporter();
 
     const html = `
@@ -102,17 +110,23 @@ If you didn't request this, you can safely ignore this email. Your password will
         { to: toEmail, resetLink },
         "SMTP not configured — password reset link (dev mode)",
       );
-      return;
+      return { sent: false };
     }
 
-    await t.sendMail({
-      from: env.SMTP_FROM,
-      to: toEmail,
-      subject: "Reset your QuasarAISEO password",
-      html,
-      text,
-    });
+    try {
+      await t.sendMail({
+        from: getFromAddress(),
+        to: toEmail,
+        subject: "Reset your QuasarAISEO password",
+        html,
+        text,
+      });
 
-    logger.info({ to: toEmail }, "Password reset email sent");
+      logger.info({ to: toEmail }, "Password reset email sent");
+      return { sent: true };
+    } catch (err) {
+      logger.error({ err, to: toEmail }, "Failed to send password reset email");
+      return { sent: false, error: err instanceof Error ? err.message : "Unknown error" };
+    }
   },
 };
