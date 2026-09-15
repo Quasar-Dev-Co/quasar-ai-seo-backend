@@ -9,6 +9,7 @@ import { ZodError } from "zod";
 
 import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
+import { AuthError } from "./modules/auth/auth.service.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { agentRouter } from "./modules/agent/agent.routes.js";
 import { googleRouter } from "./modules/google/google.routes.js";
@@ -98,9 +99,16 @@ export function createApp() {
   app.use("/api/cron", cronRouter);
 
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
+    if (error instanceof AuthError) {
+      response.status(error.statusCode).json({ message: error.message });
+      return;
+    }
+
     if (error instanceof ZodError) {
+      const firstIssue = error.issues[0];
+      const message = firstIssue?.message ?? "Validation failed.";
       response.status(400).json({
-        message: "Validation failed.",
+        message,
         issues: error.flatten(),
       });
       return;

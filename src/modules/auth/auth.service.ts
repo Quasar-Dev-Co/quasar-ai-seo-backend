@@ -24,11 +24,52 @@ function signToken(user: UserRecord): string {
   });
 }
 
+// --- Simple in-memory rate limiter for login attempts ---
+// Tracks failed attempts per email. Locks for LOCKOUT_WINDOW_MS after MAX_ATTEMPTS.
+const MAX_ATTEMPTS = 5;
+const LOCKOUT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const attemptStore = new Map<string, { count: number; firstAt: number; lockedUntil?: number }>();
+
+function checkRateLimit(email: string) {
+  const key = email.toLowerCase();
+  const entry = attemptStore.get(key);
+
+  if (entry?.lockedUntil && entry.lockedUntil > Date.now()) {
+    const waitSec = Math.ceil((entry.lockedUntil - Date.now()) / 1000);
+    const waitMin = Math.max(1, Math.ceil(waitSec / 60));
+    throw new AuthError(
+      `Too many login attempts. Please try again in ${waitMin} minute${waitMin > 1 ? "s" : ""}.`,
+      429,
+    );
+  }
+}
+
+function recordFailedAttempt(email: string) {
+  const key = email.toLowerCase();
+  const now = Date.now();
+  const entry = attemptStore.get(key);
+
+  if (!entry || (entry.lockedUntil && entry.lockedUntil <= now)) {
+    attemptStore.set(key, { count: 1, firstAt: now });
+    return;
+  }
+
+  entry.count += 1;
+  if (entry.count >= MAX_ATTEMPTS) {
+    entry.lockedUntil = now + LOCKOUT_WINDOW_MS;
+    logger.warn({ email }, "Login locked due to too many failed attempts");
+  }
+}
+
+function clearAttempts(email: string) {
+  attemptStore.delete(email.toLowerCase());
+}
+
 export const authService = {
   async signup(payload: SignupPayload): Promise<AuthResponse> {
     const existing = await authRepository.findByEmail(payload.email);
     if (existing) {
-      throw new AuthError("An account with this email already exists.", 409);
+      throw new AuthError("An account with this email already exists. Sign in instead?", 409);
     }
 
     const passwordHash = await bcrypt.hash(payload.password, env.BCRYPT_ROUNDS);
@@ -49,15 +90,21 @@ export const authService = {
   },
 
   async login(payload: LoginPayload): Promise<AuthResponse> {
+    checkRateLimit(payload.email);
+
     const user = await authRepository.findByEmail(payload.email);
     if (!user) {
-      throw new AuthError("Invalid email or password.", 401);
+      recordFailedAttempt(payload.email);
+      throw new AuthError("No account found with this email address. Create one for free?", 404);
     }
 
     const valid = await bcrypt.compare(payload.password, user.passwordHash);
     if (!valid) {
-      throw new AuthError("Invalid email or password.", 401);
+      recordFailedAttempt(payload.email);
+      throw new AuthError("Incorrect password. Try again or reset it.", 401);
     }
+
+    clearAttempts(payload.email);
 
     const userRecord: UserRecord = {
       id: user.id,

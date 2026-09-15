@@ -1,15 +1,30 @@
 import { z } from "zod";
 
 export const signupSchema = z.object({
-  name: z.string().min(1).max(120),
-  email: z.string().email().max(255),
-  password: z.string().min(8).max(128),
-  company: z.string().max(120).optional(),
+  name: z
+    .string()
+    .min(1, "Please enter your name.")
+    .max(120, "Name is too long (max 120 characters)."),
+  email: z
+    .string()
+    .min(1, "Email is required.")
+    .email("Please enter a valid email address.")
+    .max(255, "Email is too long."),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters.")
+    .max(128, "Password is too long (max 128 characters)."),
+  company: z.string().max(120, "Company name is too long.").optional(),
 });
 
 export const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
+  email: z
+    .string()
+    .min(1, "Email is required.")
+    .email("Please enter a valid email address."),
+  password: z
+    .string()
+    .min(1, "Password is required."),
 });
 
 export type SignupPayload = z.infer<typeof signupSchema>;
