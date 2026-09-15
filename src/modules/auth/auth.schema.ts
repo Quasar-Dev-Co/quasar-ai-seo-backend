@@ -27,5 +27,22 @@ export const loginSchema = z.object({
     .min(1, "Password is required."),
 });
 
+export const forgotPasswordSchema = z.object({
+  email: z
+    .string()
+    .min(1, "Email is required.")
+    .email("Please enter a valid email address."),
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(1, "Reset token is required."),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters.")
+    .max(128, "Password is too long (max 128 characters)."),
+});
+
 export type SignupPayload = z.infer<typeof signupSchema>;
 export type LoginPayload = z.infer<typeof loginSchema>;
+export type ForgotPasswordPayload = z.infer<typeof forgotPasswordSchema>;
+export type ResetPasswordPayload = z.infer<typeof resetPasswordSchema>;

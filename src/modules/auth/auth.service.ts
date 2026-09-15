@@ -1,10 +1,12 @@
 import bcrypt from "bcryptjs";
+import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
+import { emailService } from "../email/email.service.js";
 import { authRepository } from "./auth.repository.js";
-import type { LoginPayload, SignupPayload } from "./auth.schema.js";
+import type { LoginPayload, SignupPayload, ForgotPasswordPayload, ResetPasswordPayload } from "./auth.schema.js";
 import type { AuthResponse, JwtPayload, UserRecord } from "../../types/auth.js";
 
 export class AuthError extends Error {
@@ -144,5 +146,57 @@ export const authService = {
     } catch {
       throw new AuthError("Invalid or expired token.", 401);
     }
+  },
+
+  async forgotPassword(payload: ForgotPasswordPayload): Promise<{ sent: boolean; devResetLink?: string }> {
+    const user = await authRepository.findByEmail(payload.email);
+
+    // Always return success — don't reveal whether the email exists
+    if (!user) {
+      logger.info({ email: payload.email }, "Password reset requested for unknown email");
+      return { sent: false };
+    }
+
+    // Generate a secure random token (32 bytes = 64 hex chars)
+    const rawToken = crypto.randomBytes(32).toString("hex");
+    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000); // 30 minutes
+
+    await authRepository.setResetToken(user.id, tokenHash, expiresAt);
+
+    const resetLink = `${env.FRONTEND_URL}/reset-password?token=${rawToken}`;
+
+    await emailService.sendPasswordResetEmail(user.email, resetLink);
+
+    logger.info({ userId: user.id, email: user.email }, "Password reset requested");
+
+    // In dev mode (no SMTP), return the link so it can be tested
+    if (!emailService.isConfigured()) {
+      return { sent: false, devResetLink: resetLink };
+    }
+
+    return { sent: true };
+  },
+
+  async resetPassword(payload: ResetPasswordPayload): Promise<{ success: boolean }> {
+    const tokenHash = crypto.createHash("sha256").update(payload.token).digest("hex");
+
+    const user = await authRepository.findByResetToken(tokenHash);
+    if (!user) {
+      throw new AuthError("Invalid or expired reset token. Please request a new one.", 400);
+    }
+
+    if (user.resetTokenExpires && user.resetTokenExpires < new Date()) {
+      // Clear expired token
+      await authRepository.clearResetToken(user.id);
+      throw new AuthError("This reset link has expired. Please request a new one.", 400);
+    }
+
+    const passwordHash = await bcrypt.hash(payload.password, env.BCRYPT_ROUNDS);
+    await authRepository.updatePasswordAndClearToken(user.id, passwordHash);
+
+    logger.info({ userId: user.id, email: user.email }, "Password reset completed");
+
+    return { success: true };
   },
 };

@@ -29,6 +29,35 @@ export const authRepository = {
     return prisma.user.findUnique({ where: { id } });
   },
 
+  async findByResetToken(resetToken: string) {
+    return prisma.user.findFirst({ where: { resetToken } });
+  },
+
+  async setResetToken(userId: string, resetToken: string, resetTokenExpires: Date) {
+    await prisma.user.update({
+      where: { id: userId },
+      data: { resetToken, resetTokenExpires },
+    });
+  },
+
+  async clearResetToken(userId: string) {
+    await prisma.user.update({
+      where: { id: userId },
+      data: { resetToken: null, resetTokenExpires: null },
+    });
+  },
+
+  async updatePasswordAndClearToken(userId: string, passwordHash: string) {
+    await prisma.user.update({
+      where: { id: userId },
+      data: {
+        passwordHash,
+        resetToken: null,
+        resetTokenExpires: null,
+      },
+    });
+  },
+
   async create(data: {
     email: string;
     name: string;

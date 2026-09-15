@@ -42,6 +42,13 @@ const envSchema = z.object({
   AWS_S3_LOGOS_PREFIX: z.string().default("branding-logos/"),
   SERPAPI_KEY: z.string().optional(),
   CRON_SECRET: z.string().optional(),
+  // Email (SMTP) for password reset and transactional emails
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().positive().default(587),
+  SMTP_SECURE: z.coerce.boolean().default(false),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().default("Quasar AI SEO <noreply@quasarasoft.com>"),
 });
 
 export const env = envSchema.parse(process.env);
