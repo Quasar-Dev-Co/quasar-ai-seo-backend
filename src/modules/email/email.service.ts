@@ -1,8 +1,11 @@
-import nodemailer from "nodemailer";
-import type { Transporter } from "nodemailer";
+import { createRequire } from "node:module";
 
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
+
+const require = createRequire(import.meta.url);
+const nodemailer = require("nodemailer") as typeof import("nodemailer");
+import type { Transporter } from "nodemailer";
 
 let transporter: Transporter | null = null;
 
