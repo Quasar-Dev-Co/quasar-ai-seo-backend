@@ -583,10 +583,10 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID from the connected sites list" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
           postId: { type: "number", description: "The WordPress post ID to fix" },
         },
-        required: ["siteId", "postId"],
+        required: ["postId"],
       },
     },
   },
@@ -631,10 +631,10 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
           search: { type: "string", description: "Search term to find images by name (e.g. 'logo', 'hero', 'team')" },
         },
-        required: ["siteId", "search"],
+        required: ["search"],
       },
     },
   },
@@ -647,14 +647,14 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
           title: { type: "string", description: "Post title" },
           content: { type: "string", description: "Post content (HTML)" },
           postType: { type: "string", enum: ["post", "page"], description: "Post type — 'post' or 'page'. Default: post." },
           status: { type: "string", enum: ["draft", "publish", "pending", "private"], description: "Post status. Default: draft." },
           excerpt: { type: "string", description: "Post excerpt" },
         },
-        required: ["siteId", "title", "content"],
+        required: ["title", "content"],
       },
     },
   },
@@ -666,7 +666,7 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
           postId: { type: "number", description: "The WordPress post ID to update" },
           title: { type: "string", description: "New title (optional)" },
           content: { type: "string", description: "New content in HTML (optional)" },
@@ -674,7 +674,7 @@ const TOOLS = [
           status: { type: "string", enum: ["draft", "publish", "pending", "private"], description: "New status (optional)" },
           slug: { type: "string", description: "New slug (optional)" },
         },
-        required: ["siteId", "postId"],
+        required: ["postId"],
       },
     },
   },
@@ -686,11 +686,11 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
           postId: { type: "number", description: "The WordPress post ID to delete" },
           force: { type: "boolean", description: "If true, permanently delete. If false, move to trash. Default: false." },
         },
-        required: ["siteId", "postId"],
+        required: ["postId"],
       },
     },
   },
@@ -703,14 +703,14 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
           postId: { type: "number", description: "The WordPress post/page ID" },
           html: { type: "string", description: "Custom HTML body content" },
           css: { type: "string", description: "Custom CSS styles" },
           js: { type: "string", description: "Custom JavaScript" },
           enabled: { type: "boolean", description: "Enable or disable custom render. Default: true." },
         },
-        required: ["siteId", "postId"],
+        required: ["postId"],
       },
     },
   },
@@ -723,9 +723,8 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
         },
-        required: ["siteId"],
       },
     },
   },
@@ -737,11 +736,11 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
           postId: { type: "number", description: "The post ID (optional if slug is provided)" },
           slug: { type: "string", description: "The post slug (optional if postId is provided)" },
         },
-        required: ["siteId"],
+        required: [],
       },
     },
   },
@@ -753,10 +752,10 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
           postId: { type: "number", description: "The post ID to publish" },
         },
-        required: ["siteId", "postId"],
+        required: ["postId"],
       },
     },
   },
@@ -768,11 +767,11 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
           postId: { type: "number", description: "The post ID to schedule" },
           scheduledAt: { type: "string", description: "ISO 8601 datetime for when to publish (e.g. 2026-12-25T10:00:00)" },
         },
-        required: ["siteId", "postId", "scheduledAt"],
+        required: ["postId", "scheduledAt"],
       },
     },
   },
@@ -785,9 +784,8 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
         },
-        required: ["siteId"],
       },
     },
   },
@@ -799,12 +797,11 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
           header: { type: "string", description: "Global header HTML code" },
           footer: { type: "string", description: "Global footer HTML code" },
           head: { type: "string", description: "Global head-injection code (meta tags, scripts, styles)" },
         },
-        required: ["siteId"],
       },
     },
   },
@@ -817,9 +814,8 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
         },
-        required: ["siteId"],
       },
     },
   },
@@ -831,9 +827,8 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
         },
-        required: ["siteId"],
       },
     },
   },
@@ -846,10 +841,10 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
           postId: { type: "number", description: "The post ID to get revisions for" },
         },
-        required: ["siteId", "postId"],
+        required: ["postId"],
       },
     },
   },
@@ -862,10 +857,10 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          siteId: { type: "string", description: "The WordPress site ID" },
+          siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
           mediaId: { type: "number", description: "The media item ID" },
         },
-        required: ["siteId", "mediaId"],
+        required: ["mediaId"],
       },
     },
   },
@@ -2791,15 +2786,23 @@ async function executeAnalyzeSeo(args: Record<string, unknown>, userId: string):
 async function executeFixSeo(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteId = String(args.siteId || "");
   const postId = Number(args.postId || 0);
-  if (!siteId || !postId) return "Error: siteId and postId are required";
+  if (!postId) return "Error: postId is required";
 
   try {
-    // Get the post content and meta from WordPress
-    const posts = await wordpressService.listWpPosts(userId, siteId, "any");
-    const post = posts.find((p: any) => Number(p.id) === postId);
-    if (!post) return `Post ${postId} not found on site ${siteId}`;
+    let site;
+    if (siteId) {
+      site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId, connected: true } });
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
 
-    const meta = await wordpressService.getPostMeta(userId, siteId, postId);
+    // Get the post content and meta from WordPress
+    const posts = await wordpressService.listWpPosts(userId, site.id, "any");
+    const post = posts.find((p: any) => Number(p.id) === postId);
+    if (!post) return `Post ${postId} not found on ${site.siteUrl}`;
+
+    const meta = await wordpressService.getPostMeta(userId, site.id, postId);
 
     // Build audit data
     const postTitle = String(post.title || "");
@@ -3157,15 +3160,19 @@ async function executeExtractDesign(args: Record<string, unknown>): Promise<stri
 async function executeSearchMedia(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteId = String(args.siteId || "");
   const search = String(args.search || "");
-  if (!siteId || !search) return "Error: siteId and search are required";
+  if (!search) return "Error: search is required";
 
   try {
-    // Get the WordPress site
-    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
-    const site = sites.find((s) => s.id === siteId);
-    if (!site) return "WordPress site not found or not connected";
+    let site;
+    if (siteId) {
+      const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+      site = sites.find((s) => s.id === siteId);
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
 
-    // Search media via standard WP REST API
+    // Search media via plugin endpoint
     const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/media?search=${encodeURIComponent(search)}&per_page=20`, {
       headers: { "X-Quasar-Token": site.token },
     });
@@ -3193,12 +3200,17 @@ async function executeCreatePost(args: Record<string, unknown>, userId: string):
   const postType = String(args.postType || "post");
   const status = String(args.status || "draft");
   const excerpt = String(args.excerpt || "");
-  if (!siteId || !title || !content) return "Error: siteId, title, and content are required";
+  if (!title || !content) return "Error: title and content are required";
 
   try {
-    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
-    const site = sites.find((s) => s.id === siteId);
-    if (!site) return "WordPress site not found or not connected";
+    let site;
+    if (siteId) {
+      const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+      site = sites.find((s) => s.id === siteId);
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found. Please connect a WordPress site first.";
 
     const body: Record<string, unknown> = {
       title,
@@ -3233,12 +3245,17 @@ async function executeCreatePost(args: Record<string, unknown>, userId: string):
 async function executeUpdatePost(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteId = String(args.siteId || "");
   const postId = Number(args.postId || 0);
-  if (!siteId || !postId) return "Error: siteId and postId are required";
+  if (!postId) return "Error: postId is required";
 
   try {
-    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
-    const site = sites.find((s) => s.id === siteId);
-    if (!site) return "WordPress site not found or not connected";
+    let site;
+    if (siteId) {
+      const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+      site = sites.find((s) => s.id === siteId);
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
 
     const body: Record<string, unknown> = {};
     if (args.title) body.title = String(args.title);
@@ -3269,10 +3286,19 @@ async function executeDeletePost(args: Record<string, unknown>, userId: string):
   const siteId = String(args.siteId || "");
   const postId = Number(args.postId || 0);
   const force = args.force === true;
-  if (!siteId || !postId) return "Error: siteId and postId are required";
+  if (!postId) return "Error: postId is required";
 
   try {
-    await wordpressService.deletePost(userId, siteId, String(postId));
+    let site;
+    if (siteId) {
+      const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+      site = sites.find((s) => s.id === siteId);
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
+
+    await wordpressService.deletePost(userId, site.id, String(postId));
     return `Post ${postId} ${force ? "permanently deleted" : "moved to trash"} successfully.`;
   } catch (err) {
     return `Delete post error: ${err instanceof Error ? err.message : "Unknown error"}`;
@@ -3288,12 +3314,17 @@ async function executeUpdateCustomRender(args: Record<string, unknown>, userId: 
   const css = String(args.css || "");
   const js = String(args.js || "");
   const enabled = args.enabled !== false;
-  if (!siteId || !postId) return "Error: siteId and postId are required";
+  if (!postId) return "Error: postId is required";
 
   try {
-    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
-    const site = sites.find((s) => s.id === siteId);
-    if (!site) return "WordPress site not found or not connected";
+    let site;
+    if (siteId) {
+      const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+      site = sites.find((s) => s.id === siteId);
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
 
     // Try the plugin's custom render endpoint
     const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}/custom-render`, {
@@ -3318,11 +3349,15 @@ async function executeUpdateCustomRender(args: Record<string, unknown>, userId: 
 
 async function executeGetSiteInfo(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteId = String(args.siteId || "");
-  if (!siteId) return "Error: siteId is required";
 
   try {
-    const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
-    if (!site) return "WordPress site not found";
+    let site;
+    if (siteId) {
+      site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
     if (!site.connected) return "WordPress site is not connected";
 
     // Fetch site info via WP REST API
@@ -3332,7 +3367,7 @@ async function executeGetSiteInfo(args: Record<string, unknown>, userId: string)
     if (!res.ok) return `Failed to fetch site info (HTTP ${res.status})`;
 
     const data = await res.json() as any;
-    const settings = await wordpressService.getSiteSettings(userId, siteId).catch(() => ({}));
+    const settings = await wordpressService.getSiteSettings(userId, site.id).catch(() => ({}));
 
     return `WordPress Site Info:
 Name: ${data.name || "Unknown"}
@@ -3354,11 +3389,18 @@ async function executeGetContent(args: Record<string, unknown>, userId: string):
   const siteId = String(args.siteId || "");
   const postId = Number(args.postId || 0);
   const slug = String(args.slug || "");
-  if (!siteId) return "Error: siteId is required";
   if (!postId && !slug) return "Error: postId or slug is required";
 
   try {
-    const posts = await wordpressService.listWpPosts(userId, siteId, "any");
+    let site;
+    if (siteId) {
+      site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId, connected: true } });
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
+
+    const posts = await wordpressService.listWpPosts(userId, site.id, "any");
     let post: any;
     if (postId) {
       post = posts.find((p: any) => Number(p.id) === postId);
@@ -3390,12 +3432,17 @@ ${String(post.content || "").slice(0, 5000)}`;
 async function executePublishContent(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteId = String(args.siteId || "");
   const postId = Number(args.postId || 0);
-  if (!siteId || !postId) return "Error: siteId and postId are required";
+  if (!postId) return "Error: postId is required";
 
   try {
-    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
-    const site = sites.find((s) => s.id === siteId);
-    if (!site) return "WordPress site not found or not connected";
+    let site;
+    if (siteId) {
+      const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+      site = sites.find((s) => s.id === siteId);
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
 
     const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}/publish`, {
       method: "POST",
@@ -3420,12 +3467,17 @@ async function executeScheduleContent(args: Record<string, unknown>, userId: str
   const siteId = String(args.siteId || "");
   const postId = Number(args.postId || 0);
   const scheduledAt = String(args.scheduledAt || "");
-  if (!siteId || !postId || !scheduledAt) return "Error: siteId, postId, and scheduledAt are required";
+  if (!postId || !scheduledAt) return "Error: postId and scheduledAt are required";
 
   try {
-    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
-    const site = sites.find((s) => s.id === siteId);
-    if (!site) return "WordPress site not found or not connected";
+    let site;
+    if (siteId) {
+      const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+      site = sites.find((s) => s.id === siteId);
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
 
     const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}/schedule`, {
       method: "POST",
@@ -3449,12 +3501,16 @@ async function executeScheduleContent(args: Record<string, unknown>, userId: str
 
 async function executeGetGlobalRender(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteId = String(args.siteId || "");
-  if (!siteId) return "Error: siteId is required";
 
   try {
-    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
-    const site = sites.find((s) => s.id === siteId);
-    if (!site) return "WordPress site not found or not connected";
+    let site;
+    if (siteId) {
+      const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+      site = sites.find((s) => s.id === siteId);
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
 
     const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/global-render`, {
       headers: { "X-Quasar-Token": site.token },
@@ -3477,12 +3533,16 @@ async function executeUpdateGlobalRender(args: Record<string, unknown>, userId: 
   const header = String(args.header || "");
   const footer = String(args.footer || "");
   const head = String(args.head || "");
-  if (!siteId) return "Error: siteId is required";
 
   try {
-    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
-    const site = sites.find((s) => s.id === siteId);
-    if (!site) return "WordPress site not found or not connected";
+    let site;
+    if (siteId) {
+      const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+      site = sites.find((s) => s.id === siteId);
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
 
     const body: Record<string, string> = {};
     if (header) body.header = header;
@@ -3511,12 +3571,16 @@ async function executeUpdateGlobalRender(args: Record<string, unknown>, userId: 
 
 async function executeListCategories(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteId = String(args.siteId || "");
-  if (!siteId) return "Error: siteId is required";
 
   try {
-    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
-    const site = sites.find((s) => s.id === siteId);
-    if (!site) return "WordPress site not found or not connected";
+    let site;
+    if (siteId) {
+      const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+      site = sites.find((s) => s.id === siteId);
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
 
     const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/categories?per_page=100`, {
       headers: { "X-Quasar-Token": site.token },
@@ -3539,12 +3603,16 @@ async function executeListCategories(args: Record<string, unknown>, userId: stri
 
 async function executeListTags(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteId = String(args.siteId || "");
-  if (!siteId) return "Error: siteId is required";
 
   try {
-    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
-    const site = sites.find((s) => s.id === siteId);
-    if (!site) return "WordPress site not found or not connected";
+    let site;
+    if (siteId) {
+      const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+      site = sites.find((s) => s.id === siteId);
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
 
     const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/tags?per_page=100`, {
       headers: { "X-Quasar-Token": site.token },
@@ -3570,12 +3638,17 @@ async function executeListTags(args: Record<string, unknown>, userId: string): P
 async function executeGetRevisions(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteId = String(args.siteId || "");
   const postId = Number(args.postId || 0);
-  if (!siteId || !postId) return "Error: siteId and postId are required";
+  if (!postId) return "Error: postId is required";
 
   try {
-    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
-    const site = sites.find((s) => s.id === siteId);
-    if (!site) return "WordPress site not found or not connected";
+    let site;
+    if (siteId) {
+      const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+      site = sites.find((s) => s.id === siteId);
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
 
     const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}/revisions?per_page=20`, {
       headers: { "X-Quasar-Token": site.token },
@@ -3601,12 +3674,17 @@ async function executeGetRevisions(args: Record<string, unknown>, userId: string
 async function executeGetMedia(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteId = String(args.siteId || "");
   const mediaId = Number(args.mediaId || 0);
-  if (!siteId || !mediaId) return "Error: siteId and mediaId are required";
+  if (!mediaId) return "Error: mediaId is required";
 
   try {
-    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
-    const site = sites.find((s) => s.id === siteId);
-    if (!site) return "WordPress site not found or not connected";
+    let site;
+    if (siteId) {
+      const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+      site = sites.find((s) => s.id === siteId);
+    } else {
+      site = await findConnectedSite(userId);
+    }
+    if (!site) return "No connected WordPress site found.";
 
     const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/media/${mediaId}`, {
       headers: { "X-Quasar-Token": site.token },
@@ -3883,6 +3961,21 @@ When the user wants to manage content on their connected WordPress site:
 5. Call search_media to find images in the WordPress media library
 6. Call update_custom_render to enable custom HTML/CSS/JS rendering on a post/page
 7. Call get_post_meta and update_post_meta to manage SEO metadata
+
+## IMPORTANT: siteId IS OPTIONAL — DO NOT ASK THE USER FOR IT
+
+For ALL WordPress tools (create_post, update_post, delete_post, get_content, publish_content,
+schedule_content, get_site_info, list_categories, list_tags, get_revisions, get_media,
+search_media, update_custom_render, get_global_render, update_global_render, fix_seo):
+- The \`siteId\` parameter is OPTIONAL.
+- The backend AUTOMATICALLY uses the user's connected WordPress site if siteId is omitted.
+- NEVER ask the user for a siteId, NEVER tell the user to "connect a site" or "select a site"
+  unless the tool explicitly returns "No connected WordPress site found".
+- NEVER say things like "I need a valid site ID" or "the WordPress connection requires a
+  valid site ID" — just call the tool WITHOUT siteId and it will work.
+- If the user has multiple connected sites, only then should you ask which one to use.
+- If a tool returns "No connected WordPress site found", THEN tell the user to connect a
+  WordPress site in Settings. Otherwise, just proceed without siteId.
 
 ## SAVING KEYWORDS — BATCHED WORKFLOW (CRITICAL)
 
