@@ -3196,13 +3196,37 @@ async function executeCreatePost(args: Record<string, unknown>, userId: string):
   if (!siteId || !title || !content) return "Error: siteId, title, and content are required";
 
   try {
-    const job = await wordpressService.generateAiContent(userId, {
-      prompt: `Create a ${postType} titled "${title}" with this content:\n\n${content}`,
-      siteId,
+    const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
+    const site = sites.find((s) => s.id === siteId);
+    if (!site) return "WordPress site not found or not connected";
+
+    const body: Record<string, unknown> = {
+      title,
+      content,
+      status,
+      post_type: postType === "page" ? "page" : "post",
+    };
+    if (excerpt) body.excerpt = excerpt;
+
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Quasar-Token": site.token,
+      },
+      body: JSON.stringify(body),
     });
-    return `Post creation queued. Job ID: ${job.id}. Check the post-create page for status.`;
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      return `Failed to create ${postType} (HTTP ${res.status}): ${errText}`;
+    }
+
+    const data = await res.json() as any;
+    const post = data.post || data;
+    return `Successfully created ${postType} "${title}" (ID: ${post.id}). Status: ${post.status}. URL: ${post.permalink || "N/A"}`;
   } catch (err) {
-    return `Create post error: ${err instanceof Error ? err.message : "Unknown error"}`;
+    return `Create ${postType} error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
 }
 
