@@ -896,7 +896,7 @@ const TOOLS = [
         type: "function",
         function: {
             name: "get_global_render",
-            description: "Get the site-wide global header, footer, and head-injection code from the WordPress site. These are reusable across all custom-rendered pages. Use this when the user wants to see the global render settings.",
+            description: "Get the site-wide global header, footer, and head-injection settings from the WordPress site. Also returns available_sources — which header/footer sources exist (custom code set, extracted landing-page template, Elementor templates with IDs, theme). Call this BEFORE creating a landing page or enabling custom render so you can tell the user which header/footer options their site has.",
             parameters: {
                 type: "object",
                 properties: {
@@ -3941,6 +3941,25 @@ When the user wants to manage content on their connected WordPress site:
 5. Call search_media to find images in the WordPress media library
 6. Call update_custom_render to enable custom HTML/CSS/JS rendering on a post/page
 7. Call get_post_meta and update_post_meta to manage SEO metadata
+
+## LANDING PAGES & CUSTOM RENDER — CHECK HEADER/FOOTER FIRST (CRITICAL)
+
+Before creating a landing page or enabling custom render on ANY page, you MUST:
+1. Call \`get_global_render\` FIRST — it returns \`available_sources\` showing which header/footer
+   sources actually exist on the site:
+   - \`custom_header_set\` / \`custom_footer_set\` — site-wide custom code exists
+   - \`extracted_header_available\` / \`extracted_footer_available\` — a live landing-page template was extracted
+   - \`elementor_header_templates\` / \`elementor_footer_templates\` — list of Elementor templates with ids+names
+   - \`theme_header_available\` — the theme's own header/footer
+   - \`head_injection_set\` — global head code exists
+2. TELL the user what's available in plain words, e.g. "Your site has: an extracted landing-page
+   header + footer, a custom global footer, and 2 Elementor header templates (Main Nav #12, Promo Bar #45)."
+3. ASK which header/footer they want (or recommend one) BEFORE building — never silently guess.
+4. When you call \`update_custom_render\`, pass their choice as \`headerType\`/\`footerType\`
+   ('extracted', 'elementor' + elementorId, 'theme', 'custom', 'global', or 'none').
+   If a page-level type is omitted the global setting applies — always mention what will render.
+5. For pages the user asks to "match the site", 'extracted' is usually the right choice
+   (it reuses the live homepage header/footer). Say so when recommending it.
 
 ## IMPORTANT: siteId IS OPTIONAL — DO NOT ASK THE USER FOR IT
 
