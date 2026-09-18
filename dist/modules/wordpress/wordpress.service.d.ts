@@ -14,6 +14,39 @@ interface GeneratedContent {
 }
 export declare const wordpressService: {
     /**
+     * List saved content files (MD) from the Quasar MCP / keyword-research module.
+     * These are pillar/cluster pages saved via the MCP that can be used as
+     * reference context for post generation.
+     */
+    listContentFiles(userId: string): Promise<{
+        id: string;
+        fileName: string;
+        fileSize: number;
+        createdAt: Date;
+        jobPrompt: string;
+        pageType: string;
+    }[]>;
+    /**
+     * Read a saved content file's markdown content.
+     */
+    readContentFile(userId: string, fileId: string): Promise<string | null>;
+    /**
+     * Delete a saved content file (MD) and its database record.
+     */
+    deleteContentFile(userId: string, fileId: string): Promise<void>;
+    /**
+     * Suggest cluster post topics from a saved pillar page.
+     * Reads the pillar MD, extracts H2 headings, and asks the AI to suggest
+     * cluster post topics based on those sections.
+     */
+    suggestTopicsFromPillar(userId: string, fileId: string): Promise<{
+        topics: {
+            title: string;
+            keyword: string;
+            description: string;
+        }[];
+    }>;
+    /**
      * Generate SEO-optimized content from a prompt using the user's configured AI provider.
      */
     generateContent(userId: string, params: {
@@ -222,6 +255,34 @@ export declare const wordpressService: {
         totalDrafts: number;
         syncedAt: Date;
     } | null>;
+    getSiteSettings(userId: string, siteId: string): Promise<Record<string, unknown>>;
+    updateSiteSettings(userId: string, siteId: string, settings: {
+        blogName?: string;
+        blogDescription?: string;
+        yoastHomepageTitle?: string;
+        yoastHomepageDescription?: string;
+        rankmathHomepageTitle?: string;
+        rankmathHomepageDescription?: string;
+    }): Promise<Record<string, {
+        old: string;
+        new: string;
+    }>>;
+    listWpPosts(userId: string, siteId: string, status?: string): Promise<Array<Record<string, unknown>>>;
+    getPostMeta(userId: string, siteId: string, postId: number): Promise<Record<string, unknown>>;
+    updatePostMeta(userId: string, siteId: string, postId: number, meta: {
+        title?: string;
+        excerpt?: string;
+        slug?: string;
+        yoastTitle?: string;
+        yoastDescription?: string;
+        yoastFocusKeyword?: string;
+        rankmathTitle?: string;
+        rankmathDescription?: string;
+        rankmathFocusKeyword?: string;
+    }): Promise<Record<string, {
+        old: string;
+        new: string;
+    }>>;
     generateAiContent(userId: string, params: {
         prompt: string;
         companyName?: string;
@@ -231,6 +292,7 @@ export declare const wordpressService: {
         siteId?: string;
         images?: string[];
         brandingId?: string;
+        contentFileId?: string;
     }): Promise<{
         model: string;
         result: import("@prisma/client/runtime/library").JsonValue | null;
@@ -246,7 +308,7 @@ export declare const wordpressService: {
         completedAt: Date | null;
         siteId: string | null;
     }>;
-    runGenerationLoop(jobId: string, userId: string, prompt: string, companyName?: string, skillId?: string, model?: string, siteId?: string, images?: string[], sourceUrl?: string, brandingId?: string): Promise<void>;
+    runGenerationLoop(jobId: string, userId: string, prompt: string, companyName?: string, skillId?: string, model?: string, siteId?: string, images?: string[], sourceUrl?: string, brandingId?: string, contentFileId?: string): Promise<void>;
     getGenerationJob(jobId: string): Promise<({
         skill: {
             name: string;
@@ -329,7 +391,7 @@ export declare const wordpressService: {
     generateImages(userId: string, imagePrompts: Array<{
         placement: string;
         prompt: string;
-    }>, brandingId?: string): Promise<{
+    }>, brandingId?: string, title?: string, headings?: string[]): Promise<{
         images: {
             placement: string;
             prompt: string;

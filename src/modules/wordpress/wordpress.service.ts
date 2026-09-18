@@ -1404,13 +1404,43 @@ ${refTruncated}
         }
       }
 
+      // Load full branding context from the selected branding (if any)
+      let brandingContext = "";
+      if (brandingId) {
+        try {
+          const brand = await prisma.branding.findUnique({ where: { id: brandingId } });
+          if (brand) {
+            const parts: string[] = [];
+            if (brand.companyName) parts.push(`- Company: ${brand.companyName}`);
+            if (brand.website) parts.push(`- Website: ${brand.website}`);
+            if (brand.industry) parts.push(`- Industry: ${brand.industry}`);
+            if (brand.tagline) parts.push(`- Tagline: ${brand.tagline}`);
+            if (brand.description) parts.push(`- Description: ${brand.description}`);
+            if (brand.email) parts.push(`- Email: ${brand.email}`);
+            if (brand.phone) parts.push(`- Phone: ${brand.phone}`);
+            if (brand.address) parts.push(`- Address: ${brand.address}`);
+            if (brand.defaultColor) parts.push(`- Brand color: ${brand.defaultColor}`);
+            const social = brand.socialLinks as Record<string, string> | null;
+            if (social) {
+              const socialEntries = Object.entries(social).filter(([, v]) => v);
+              if (socialEntries.length > 0) parts.push(`- Social: ${socialEntries.map(([k, v]) => `${k}: ${v}`).join(", ")}`);
+            }
+            if (parts.length > 0) {
+              brandingContext = `\n\n## Brand Identity Context:\nUse this brand identity to match the tone, voice, and details in the content:\n${parts.join("\n")}`;
+            }
+          }
+        } catch (e) {
+          logger.warn({ brandingId, error: e }, "Failed to fetch branding for content generation");
+        }
+      }
+
       const imageContext = images && images.length > 0
         ? `\n\n## Reference Images:\nThe user uploaded ${images.length} reference image(s). Analyze them to infer the business type, visual style, brand colors, and image preferences. Use this to generate content and image prompts that match the brand. If the user prompt is vague, infer the post type and topic from both the images and the site data.`
         : "";
 
       const systemPrompt = `You are an expert SEO content writer generating ready-to-publish WordPress content. Generate high-quality, SEO-optimized content based on the user\'s prompt.
 
-${skillContent ? `## Skill Instructions:\nFollow these skill instructions precisely:\n${skillContent}\n\n` : ""}${siteDataContext ? `${siteDataContext}\n\n` : ""}${urlContext ? `${urlContext}\n\n` : ""}${referenceContentContext ? `${referenceContentContext}\n\n` : ""}${imageContext}
+${skillContent ? `## Skill Instructions:\nFollow these skill instructions precisely:\n${skillContent}\n\n` : ""}${siteDataContext ? `${siteDataContext}\n\n` : ""}${brandingContext ? `${brandingContext}\n\n` : ""}${urlContext ? `${urlContext}\n\n` : ""}${referenceContentContext ? `${referenceContentContext}\n\n` : ""}${imageContext}
 
 ## Output Format:
 Return ONLY valid JSON with this exact structure (no markdown fences, no extra text):

@@ -98,7 +98,190 @@ export class WordPressServiceError extends Error {
 // illustration rather than text-heavy marketing posters (gpt-image models otherwise happily
 // render whatever headline/label text a prompt implies).
 export const IMAGE_STYLE_SUFFIX = " Style: professional photographic or editorial illustration, realistic, high detail, natural lighting. Do NOT render any text, words, letters, numbers, captions, headlines, labels, or typography anywhere in the image — pure visual imagery only, not a poster or infographic design.";
+// When we know exactly which heading an image belongs to (featured -> main title,
+// after-section-N -> that section's H2), ask the model to render ONLY that single
+// heading as a clean overlay, and nothing else — no extra labels, captions, or text.
+function buildTextOverlaySuffix(headingText) {
+    if (!headingText)
+        return IMAGE_STYLE_SUFFIX;
+    const safeText = headingText.replace(/["\n\r]/g, " ").trim();
+    return ` Style: professional photographic or editorial illustration, realistic, high detail, natural lighting, with clean negative space for a headline. Render EXACTLY one short text overlay on the image — the headline "${safeText}" — in a bold, modern, legible font, placed naturally in the negative space. Do NOT render any other text, words, letters, numbers, captions, labels, or typography anywhere else in the image — only that single headline, nothing more.`;
+}
+function getHeadingTextForPlacement(placement, title, headings) {
+    if (placement === "featured")
+        return title || null;
+    const sectionMatch = placement.match(/after-section-(\d+)/);
+    if (sectionMatch) {
+        const idx = parseInt(sectionMatch[1], 10) - 1;
+        return headings?.[idx] || null;
+    }
+    return null;
+}
 export const wordpressService = {
+    /**
+     * List saved content files (MD) from the Quasar MCP / keyword-research module.
+     * These are pillar/cluster pages saved via the MCP that can be used as
+     * reference context for post generation.
+     */
+    async listContentFiles(userId) {
+        const files = await prisma.generatedFile.findMany({
+            where: {
+                fileType: "other",
+                mimeType: "text/markdown",
+                agentJob: { userId },
+            },
+            include: {
+                agentJob: { select: { prompt: true, createdAt: true } },
+            },
+            orderBy: { createdAt: "desc" },
+        });
+        return files.map((f) => {
+            const name = f.fileName.toLowerCase();
+            const pageType = name.includes("cluster") ? "cluster" : name.includes("pillar") ? "pillar" : "page";
+            return {
+                id: f.id,
+                fileName: f.fileName,
+                fileSize: f.fileSize,
+                createdAt: f.createdAt,
+                jobPrompt: f.agentJob?.prompt || "",
+                pageType,
+            };
+        });
+    },
+    /**
+     * Read a saved content file's markdown content.
+     */
+    async readContentFile(userId, fileId) {
+        const file = await prisma.generatedFile.findUnique({
+            where: { id: fileId },
+            include: { agentJob: { select: { userId: true } } },
+        });
+        if (!file || file.agentJob?.userId !== userId)
+            return null;
+        if (!fs.existsSync(file.filePath))
+            return null;
+        return fs.readFileSync(file.filePath, "utf-8");
+    },
+    /**
+     * Delete a saved content file (MD) and its database record.
+     */
+    async deleteContentFile(userId, fileId) {
+        const file = await prisma.generatedFile.findUnique({
+            where: { id: fileId },
+            include: { agentJob: { select: { userId: true } } },
+        });
+        if (!file || file.agentJob?.userId !== userId) {
+            throw new WordPressServiceError("File not found or not accessible.", 404);
+        }
+        // Delete the file from disk
+        if (fs.existsSync(file.filePath)) {
+            try {
+                fs.unlinkSync(file.filePath);
+            }
+            catch { }
+        }
+        // Delete the database record
+        await prisma.generatedFile.delete({ where: { id: fileId } });
+    },
+    /**
+     * Suggest cluster post topics from a saved pillar page.
+     * Reads the pillar MD, extracts H2 headings, and asks the AI to suggest
+     * cluster post topics based on those sections.
+     */
+    async suggestTopicsFromPillar(userId, fileId) {
+        const content = await this.readContentFile(userId, fileId);
+        if (!content)
+            throw new WordPressServiceError("File not found or not accessible.", 404);
+        // Extract H2 headings from the pillar page
+        const h2Matches = content.match(/^## (.+)$/gm) || [];
+        const h2s = h2Matches.map((h) => h.replace(/^## /, "").trim()).filter((h) => !h.toLowerCase().startsWith("image prompt") &&
+            !h.toLowerCase().startsWith("schema") &&
+            !h.toLowerCase().startsWith("placeholder") &&
+            !h.toLowerCase().includes("frequently asked"));
+        // Extract H1
+        const h1Match = content.match(/^# (.+)$/m);
+        const h1 = h1Match ? h1Match[1].trim() : "Pillar Page";
+        const providerConfig = await aiProviderService.getUserProvider(userId);
+        if (!providerConfig) {
+            throw new WordPressServiceError("No AI provider configured. Go to Settings → AI Provider to add your API key.", 400);
+        }
+        const apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
+        const apiKey = providerConfig.apiKey;
+        const defaultModel = providerConfig.defaultModel;
+        const systemPrompt = `You are an SEO content strategist. The user has a pillar page and wants to create cluster posts that link up to it.
+
+Pillar page title: ${h1}
+
+Pillar page H2 sections:
+${h2s.map((h, i) => `${i + 1}. ${h}`).join("\n")}
+
+Based on the pillar page structure, suggest 8-10 cluster post topics. Each cluster post should:
+- Cover ONE specific sub-topic from the pillar in depth
+- Target a long-tail or question-based keyword that is NOT the same as the pillar's main keyword
+- Be a narrower angle — do NOT just restate the pillar topic or H2 title
+- Link UP to the pillar page
+- Be narrow enough for a 1,000-2,000 word blog post
+
+IMPORTANT: Do NOT suggest the same topic as the pillar page title "${h1}". Do NOT suggest topics that are just the H2 titles. Suggest distinct, deeper sub-topics.
+
+Return ONLY valid JSON (no markdown fences):
+{
+  "topics": [
+    {
+      "title": "Catchy SEO title for the cluster post (max 60 chars)",
+      "keyword": "primary keyword the post targets",
+      "description": "1-2 sentence description of what the post covers"
+    }
+  ]
+}`;
+        const url = `${apiUrl}/chat/completions`;
+        const body = buildChatRequestBody({
+            model: defaultModel,
+            messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: `Suggest cluster post topics for this pillar page. Return JSON only.` },
+            ],
+            maxTokens: 2000,
+            stream: false,
+        });
+        const headers = {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+        };
+        if (apiUrl.includes("openrouter.ai")) {
+            headers["HTTP-Referer"] = env.APP_URL;
+            headers["X-Title"] = env.APP_NAME;
+        }
+        const resp = await fetch(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+        });
+        if (!resp.ok) {
+            const text = await resp.text();
+            throw new WordPressServiceError(`AI API error: ${resp.status} - ${text.slice(0, 200)}`, 500);
+        }
+        const data = await resp.json();
+        const rawContent = data.choices?.[0]?.message?.content || "";
+        // Parse JSON from response (strip markdown fences if present)
+        const jsonStr = rawContent.replace(/```json?\n?/g, "").replace(/```/g, "").trim();
+        try {
+            const parsed = JSON.parse(jsonStr);
+            return { topics: parsed.topics || [] };
+        }
+        catch {
+            // Fallback: try to extract with regex
+            const match = jsonStr.match(/\{[\s\S]*\}/);
+            if (match) {
+                try {
+                    const parsed = JSON.parse(match[0]);
+                    return { topics: parsed.topics || [] };
+                }
+                catch { }
+            }
+            return { topics: [] };
+        }
+    },
     /**
      * Generate SEO-optimized content from a prompt using the user's configured AI provider.
      */
@@ -359,15 +542,95 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         // substring) is never re-prefixed.
         const absolutizeContentImageUrls = (html) => html.replace(/(["'])\/api\/wordpress\/images\//g, `$1${env.APP_URL}/api/wordpress/images/`);
         const absolutizeImageUrl = (url) => url.startsWith("/api/wordpress/images/") ? `${env.APP_URL}${url}` : url;
+        // Extract JSON-LD schema from the body and send it as a separate field.
+        // The WordPress plugin will insert it as a proper <script type="application/ld+json">
+        // tag. This prevents wp_kses_post() from stripping the script tag and leaving
+        // raw JSON text visible on the published post.
+        const extractSchema = (html) => {
+            let schemaJson = null;
+            let cleaned = html;
+            // 1. Extract from <script type="application/ld+json">...</script>
+            cleaned = cleaned.replace(/<script\s+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi, (_match, json) => {
+                const trimmed = String(json).trim();
+                try {
+                    const parsed = JSON.parse(trimmed);
+                    if (parsed && (parsed["@context"] || (parsed["@graph"] && Array.isArray(parsed["@graph"])))) {
+                        schemaJson = trimmed;
+                    }
+                }
+                catch { /* not valid JSON-LD, keep it */ }
+                return "";
+            });
+            // 2. Extract raw JSON blocks using brace-counting (regex can't handle nested JSON)
+            //    Find {"@context" or {"@graph" and count braces to find the matching close
+            const findJsonBlock = (text, startIndex) => {
+                let depth = 0;
+                let inString = false;
+                let escaped = false;
+                for (let i = startIndex; i < text.length; i++) {
+                    const ch = text[i];
+                    if (escaped) {
+                        escaped = false;
+                        continue;
+                    }
+                    if (ch === "\\") {
+                        escaped = true;
+                        continue;
+                    }
+                    if (ch === '"') {
+                        inString = !inString;
+                        continue;
+                    }
+                    if (inString)
+                        continue;
+                    if (ch === "{")
+                        depth++;
+                    else if (ch === "}") {
+                        depth--;
+                        if (depth === 0) {
+                            return text.substring(startIndex, i + 1);
+                        }
+                    }
+                }
+                return null;
+            };
+            // Search for schema markers and extract the full JSON block
+            const markers = ['{"@context"', '{"@graph"', '{ "@context"', '{ "@graph"', '{\n"@context"', '{\n"@graph"', '{\r\n"@context"', '{\r\n"@graph"'];
+            for (const marker of markers) {
+                let pos = cleaned.indexOf(marker);
+                while (pos !== -1) {
+                    const block = findJsonBlock(cleaned, pos);
+                    if (block) {
+                        const trimmed = block.trim();
+                        try {
+                            const parsed = JSON.parse(trimmed);
+                            if (parsed && (parsed["@context"] || (parsed["@graph"] && Array.isArray(parsed["@graph"])))) {
+                                schemaJson = trimmed;
+                                cleaned = cleaned.substring(0, pos) + cleaned.substring(pos + block.length);
+                                break;
+                            }
+                        }
+                        catch { /* not valid JSON, skip */ }
+                    }
+                    pos = cleaned.indexOf(marker, pos + 1);
+                }
+                if (schemaJson)
+                    break;
+            }
+            return { cleanBody: cleaned.trim(), schemaJson };
+        };
+        const { cleanBody, schemaJson } = extractSchema(postData.content);
+        logger.info({ hasSchema: !!schemaJson, schemaLength: schemaJson?.length ?? 0, bodyLength: cleanBody.length }, "Schema extraction result");
         const wpPostData = {
             title: postData.title,
-            content: absolutizeContentImageUrls(postData.content),
+            content: absolutizeContentImageUrls(cleanBody),
             excerpt: postData.excerpt ?? "",
             status: postData.status ?? "draft",
             categories: postData.categories ?? [],
             tags: postData.tags ?? [],
             featured_image: postData.featuredImage ? absolutizeImageUrl(postData.featuredImage) : "",
             scheduled_date: postData.scheduledDate ?? "",
+            schema_json: schemaJson ?? "",
         };
         const wpRes = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts`, {
             method: "POST",
@@ -724,7 +987,134 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         const siteData = await prisma.wordPressSiteData.findUnique({ where: { siteId } });
         return siteData;
     },
+    // ─── Site Settings (meta title, description, SEO plugin settings) ───
+    async getSiteSettings(userId, siteId) {
+        const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+        if (!site)
+            throw new WordPressServiceError("WordPress site not found.", 404);
+        if (!site.connected)
+            throw new WordPressServiceError("Site is not connected.", 400);
+        const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/site-settings?_t=${Date.now()}`, {
+            headers: { "X-Quasar-Token": site.token, "Cache-Control": "no-cache" },
+        });
+        if (!res.ok) {
+            const errText = await res.text();
+            logger.error({ errText, status: res.status }, "Failed to fetch site settings from WordPress");
+            throw new WordPressServiceError("Failed to fetch site settings from WordPress.", 502);
+        }
+        const data = await res.json();
+        return data.settings;
+    },
+    async updateSiteSettings(userId, siteId, settings) {
+        const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+        if (!site)
+            throw new WordPressServiceError("WordPress site not found.", 404);
+        if (!site.connected)
+            throw new WordPressServiceError("Site is not connected.", 400);
+        const body = {};
+        if (settings.blogName !== undefined)
+            body.blog_name = settings.blogName;
+        if (settings.blogDescription !== undefined)
+            body.blog_description = settings.blogDescription;
+        if (settings.yoastHomepageTitle !== undefined)
+            body.yoast_homepage_title = settings.yoastHomepageTitle;
+        if (settings.yoastHomepageDescription !== undefined)
+            body.yoast_homepage_description = settings.yoastHomepageDescription;
+        if (settings.rankmathHomepageTitle !== undefined)
+            body.rankmath_homepage_title = settings.rankmathHomepageTitle;
+        if (settings.rankmathHomepageDescription !== undefined)
+            body.rankmath_homepage_description = settings.rankmathHomepageDescription;
+        const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/site-settings`, {
+            method: "POST",
+            headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+            const errText = await res.text();
+            logger.error({ errText, status: res.status }, "Failed to update site settings in WordPress");
+            throw new WordPressServiceError("Failed to update site settings in WordPress.", 502);
+        }
+        const data = await res.json();
+        return data.updated;
+    },
     // ─── AI Generation via user's configured provider (OpenAI/OpenRouter) ───
+    // ─── Per-Post SEO Metadata ───
+    async listWpPosts(userId, siteId, status) {
+        const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+        if (!site)
+            throw new WordPressServiceError("WordPress site not found.", 404);
+        if (!site.connected)
+            throw new WordPressServiceError("Site is not connected.", 400);
+        const statusParam = status && status !== "any" ? `&status=${encodeURIComponent(status)}` : "";
+        const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts?per_page=100${statusParam}`, {
+            headers: { "X-Quasar-Token": site.token },
+        });
+        if (!res.ok) {
+            const bodyText = await res.text();
+            const isNotWordPress = bodyText.includes("__next") || bodyText.includes("_next/static") || res.status === 404;
+            logger.error({ status: res.status, isNotWordPress, bodyPreview: bodyText.substring(0, 200) }, "Failed to list WP posts");
+            if (isNotWordPress) {
+                throw new WordPressServiceError(`The connected site "${site.siteUrl}" does not appear to be a WordPress site. The Quasar AI SEO plugin is not installed there. Please disconnect this site and connect your actual WordPress site URL (where the plugin is installed).`, 502);
+            }
+            throw new WordPressServiceError(`Failed to list posts from WordPress (HTTP ${res.status}). Make sure the Quasar AI SEO plugin is installed and active on "${site.siteUrl}".`, 502);
+        }
+        const data = await res.json();
+        return data.posts;
+    },
+    async getPostMeta(userId, siteId, postId) {
+        const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+        if (!site)
+            throw new WordPressServiceError("WordPress site not found.", 404);
+        if (!site.connected)
+            throw new WordPressServiceError("Site is not connected.", 400);
+        const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}/meta`, {
+            headers: { "X-Quasar-Token": site.token },
+        });
+        if (!res.ok) {
+            logger.error({ status: res.status }, "Failed to get WP post meta");
+            throw new WordPressServiceError("Failed to get post metadata from WordPress.", 502);
+        }
+        const data = await res.json();
+        return data.meta;
+    },
+    async updatePostMeta(userId, siteId, postId, meta) {
+        const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+        if (!site)
+            throw new WordPressServiceError("WordPress site not found.", 404);
+        if (!site.connected)
+            throw new WordPressServiceError("Site is not connected.", 400);
+        const body = {};
+        if (meta.title !== undefined)
+            body.title = meta.title;
+        if (meta.excerpt !== undefined)
+            body.excerpt = meta.excerpt;
+        if (meta.slug !== undefined)
+            body.slug = meta.slug;
+        if (meta.yoastTitle !== undefined)
+            body.yoast_title = meta.yoastTitle;
+        if (meta.yoastDescription !== undefined)
+            body.yoast_description = meta.yoastDescription;
+        if (meta.yoastFocusKeyword !== undefined)
+            body.yoast_focus_keyword = meta.yoastFocusKeyword;
+        if (meta.rankmathTitle !== undefined)
+            body.rankmath_title = meta.rankmathTitle;
+        if (meta.rankmathDescription !== undefined)
+            body.rankmath_description = meta.rankmathDescription;
+        if (meta.rankmathFocusKeyword !== undefined)
+            body.rankmath_focus_keyword = meta.rankmathFocusKeyword;
+        const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}/meta`, {
+            method: "PATCH",
+            headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+            const errText = await res.text();
+            logger.error({ errText, status: res.status }, "Failed to update WP post meta");
+            throw new WordPressServiceError("Failed to update post metadata in WordPress.", 502);
+        }
+        const data = await res.json();
+        return data.updated;
+    },
     async generateAiContent(userId, params) {
         const job = await prisma.generationJob.create({
             data: {
@@ -737,12 +1127,12 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                 startedAt: new Date(),
             },
         });
-        this.runGenerationLoop(job.id, userId, params.prompt, params.companyName, params.skillId, params.model, params.siteId, params.images, params.url, params.brandingId).catch((error) => {
+        this.runGenerationLoop(job.id, userId, params.prompt, params.companyName, params.skillId, params.model, params.siteId, params.images, params.url, params.brandingId, params.contentFileId).catch((error) => {
             logger.error({ error }, `Generation job ${job.id} failed`);
         });
         return job;
     },
-    async runGenerationLoop(jobId, userId, prompt, companyName, skillId, model, siteId, images, sourceUrl, brandingId) {
+    async runGenerationLoop(jobId, userId, prompt, companyName, skillId, model, siteId, images, sourceUrl, brandingId, contentFileId) {
         try {
             // Load skill content if provided
             let skillContent = "";
@@ -760,6 +1150,36 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                     if (allFiles.length > 1) {
                         skillContent += `\n\n## Additional skill files:\n${allFiles.map((f) => `- ${f}`).join("\n")}`;
                     }
+                }
+            }
+            // Load reference content file (pillar/cluster page from Quasar MCP) if provided
+            let referenceContentContext = "";
+            if (contentFileId) {
+                const refContent = await this.readContentFile(userId, contentFileId);
+                if (refContent) {
+                    // Extract key info from the reference file
+                    const refH1 = refContent.match(/^# (.+)$/m)?.[1]?.trim() || "Reference page";
+                    const refH2s = (refContent.match(/^## (.+)$/gm) || []).map((h) => h.replace(/^## /, "").trim());
+                    const refTruncated = refContent.length > 8000
+                        ? refContent.slice(0, 8000) + "\n\n... (truncated)"
+                        : refContent;
+                    referenceContentContext = `\n\n## Reference Pillar/Cluster Page Context:
+You are generating a post that connects to this existing page:
+
+**Reference page title:** ${refH1}
+**Reference page sections:** ${refH2s.join(", ")}
+
+**Full reference page content:**
+${refTruncated}
+
+### How to use this reference:
+- Match the tone, style, and brand voice of the reference page
+- Use the same company/brand name mentioned in the reference
+- Link UP to this pillar page using <a href="#pillar"> format (the user will replace with real URL)
+- Use the same keywords and terminology from the reference page
+- Do NOT duplicate content from the reference — write a NEW, narrower cluster post
+- If the reference has [Expert Name] or other placeholders, use the same placeholders in your post
+- Follow the same structural quality: answer-first intro, question-based H2s, FAQ, CTA, schema`;
                 }
             }
             // Load site data if provided, sync if missing
@@ -794,12 +1214,52 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                     urlContext = `\n\n## Website URL Provided: ${sourceUrl}\n- Company: ${companyName ?? "Unknown"}\nThe crawler could not fetch the page. Use the URL and company name as context for the post.`;
                 }
             }
+            // Load full branding context from the selected branding (if any)
+            let brandingContext = "";
+            if (brandingId) {
+                try {
+                    const brand = await prisma.branding.findUnique({ where: { id: brandingId } });
+                    if (brand) {
+                        const parts = [];
+                        if (brand.companyName)
+                            parts.push(`- Company: ${brand.companyName}`);
+                        if (brand.website)
+                            parts.push(`- Website: ${brand.website}`);
+                        if (brand.industry)
+                            parts.push(`- Industry: ${brand.industry}`);
+                        if (brand.tagline)
+                            parts.push(`- Tagline: ${brand.tagline}`);
+                        if (brand.description)
+                            parts.push(`- Description: ${brand.description}`);
+                        if (brand.email)
+                            parts.push(`- Email: ${brand.email}`);
+                        if (brand.phone)
+                            parts.push(`- Phone: ${brand.phone}`);
+                        if (brand.address)
+                            parts.push(`- Address: ${brand.address}`);
+                        if (brand.defaultColor)
+                            parts.push(`- Brand color: ${brand.defaultColor}`);
+                        const social = brand.socialLinks;
+                        if (social) {
+                            const socialEntries = Object.entries(social).filter(([, v]) => v);
+                            if (socialEntries.length > 0)
+                                parts.push(`- Social: ${socialEntries.map(([k, v]) => `${k}: ${v}`).join(", ")}`);
+                        }
+                        if (parts.length > 0) {
+                            brandingContext = `\n\n## Brand Identity Context:\nUse this brand identity to match the tone, voice, and details in the content:\n${parts.join("\n")}`;
+                        }
+                    }
+                }
+                catch (e) {
+                    logger.warn({ brandingId, error: e }, "Failed to fetch branding for content generation");
+                }
+            }
             const imageContext = images && images.length > 0
                 ? `\n\n## Reference Images:\nThe user uploaded ${images.length} reference image(s). Analyze them to infer the business type, visual style, brand colors, and image preferences. Use this to generate content and image prompts that match the brand. If the user prompt is vague, infer the post type and topic from both the images and the site data.`
                 : "";
             const systemPrompt = `You are an expert SEO content writer generating ready-to-publish WordPress content. Generate high-quality, SEO-optimized content based on the user\'s prompt.
 
-${skillContent ? `## Skill Instructions:\nFollow these skill instructions precisely:\n${skillContent}\n\n` : ""}${siteDataContext ? `${siteDataContext}\n\n` : ""}${urlContext ? `${urlContext}\n\n` : ""}${imageContext}
+${skillContent ? `## Skill Instructions:\nFollow these skill instructions precisely:\n${skillContent}\n\n` : ""}${siteDataContext ? `${siteDataContext}\n\n` : ""}${brandingContext ? `${brandingContext}\n\n` : ""}${urlContext ? `${urlContext}\n\n` : ""}${referenceContentContext ? `${referenceContentContext}\n\n` : ""}${imageContext}
 
 ## Output Format:
 Return ONLY valid JSON with this exact structure (no markdown fences, no extra text):
@@ -1021,6 +1481,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                     jobId,
                     imagePrompts: result.imagePrompts,
                     brandingId,
+                    userId,
                 });
                 logger.info({ jobId, promptCount: result.imagePrompts.length }, "Image generation job enqueued");
             }
@@ -1097,7 +1558,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
      * Image generation is OpenAI-only (OpenRouter has no image API).
      * Uses the user's OpenAI key if configured, otherwise server key.
      */
-    async generateImages(userId, imagePrompts, brandingId) {
+    async generateImages(userId, imagePrompts, brandingId, title, headings) {
         // Try user's OpenAI key first, fall back to server key
         let imageApiKey = env.OPENAI_API_KEY;
         try {
@@ -1179,7 +1640,8 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         for (const imgPrompt of imagePrompts) {
             const isFeatured = imgPrompt.placement === "featured";
             const size = isFeatured ? "1536x1024" : "1024x1024";
-            const fullPrompt = imgPrompt.prompt + brandContext + IMAGE_STYLE_SUFFIX;
+            const headingText = getHeadingTextForPlacement(imgPrompt.placement, title || "", headings || []);
+            const fullPrompt = imgPrompt.prompt + brandContext + buildTextOverlaySuffix(headingText);
             try {
                 const controller = new AbortController();
                 const timeout = setTimeout(() => controller.abort(), 120000);

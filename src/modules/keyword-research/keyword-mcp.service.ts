@@ -112,7 +112,7 @@ const TOOLS = [
     type: "function",
     function: {
       name: "get_branding",
-      description: "Get the user's branding/company information from their settings. Returns company name, website, industry, description, tagline, etc. Use this to understand whose website you're researching.",
+      description: "Get ALL of the user's branding/company identities from their settings. Returns the total count, the default branding, and a list of every branding with its id, companyName, website, industry, description, tagline, contact info, and brand color. Use this to understand whose website you're researching, to answer questions like 'how many brandings do I have', and to let the user choose which branding to use for a task.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -1574,7 +1574,6 @@ async function executeGetBranding(userId: string): Promise<string> {
     if (!brandings || brandings.length === 0) {
       return "No branding information found in settings. Ask the user for their company name and website.";
     }
-    const b = brandings[0];
 
     // Translate common Norwegian branding fields to English so the AI
     // doesn't switch to Norwegian when presenting them to the user.
@@ -1601,7 +1600,11 @@ async function executeGetBranding(userId: string): Promise<string> {
       return result;
     };
 
-    const data: Record<string, string> = {
+    // Return ALL brandings so the AI can list them, count them, and let the
+    // user pick which one to use. The default branding is flagged.
+    const allBrandings = brandings.map((b, i) => ({
+      id: b.id,
+      label: `Branding ${i + 1}`,
       companyName: b.companyName || "",
       website: b.website || "",
       industry: translateNo(b.industry),
@@ -1611,9 +1614,19 @@ async function executeGetBranding(userId: string): Promise<string> {
       phone: b.phone || "",
       address: b.address || "",
       defaultColor: b.defaultColor || "",
+      isDefault: b.isDefault,
+    }));
+
+    const defaultBranding = brandings.find((b) => b.isDefault) ?? brandings[0];
+
+    const payload = {
+      totalBrandings: brandings.length,
+      defaultBrandingId: defaultBranding.id,
+      defaultBrandingName: defaultBranding.companyName,
+      brandings: allBrandings,
     };
 
-    return JSON.stringify(data) + "\n\nIMPORTANT: Present this data to the user in ENGLISH (or whatever language the user is speaking). Do NOT respond in Norwegian.";
+    return JSON.stringify(payload, null, 2) + "\n\nIMPORTANT: Present this data to the user in ENGLISH (or whatever language the user is speaking). Do NOT respond in Norwegian. If the user asks how many brandings they have, report the totalBrandings count. If the user wants to use a specific branding, confirm which one by companyName and use its details for the task.";
   } catch (err) {
     return `Error getting branding: ${err instanceof Error ? err.message : "Unknown"}`;
   }
