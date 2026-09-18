@@ -114,6 +114,33 @@ function mapArgsForMcp(toolName, args) {
             out.render_enabled = out.enabled;
             delete out.enabled;
         }
+        if (out.useGlobalHeader !== undefined) {
+            out.use_global_header = out.useGlobalHeader;
+            delete out.useGlobalHeader;
+        }
+        if (out.useGlobalFooter !== undefined) {
+            out.use_global_footer = out.useGlobalFooter;
+            delete out.useGlobalFooter;
+        }
+    }
+    if (toolName === "update_custom_render" || toolName === "update_global_render") {
+        // Header/footer source options — same names on both tools.
+        if (out.headerType !== undefined) {
+            out.header_type = out.headerType;
+            delete out.headerType;
+        }
+        if (out.headerElementorId !== undefined) {
+            out.header_elementor_id = out.headerElementorId;
+            delete out.headerElementorId;
+        }
+        if (out.footerType !== undefined) {
+            out.footer_type = out.footerType;
+            delete out.footerType;
+        }
+        if (out.footerElementorId !== undefined) {
+            out.footer_elementor_id = out.footerElementorId;
+            delete out.footerElementorId;
+        }
     }
     if (toolName === "update_global_render") {
         // Plugin expects *_html option names.
@@ -782,7 +809,7 @@ const TOOLS = [
         type: "function",
         function: {
             name: "update_custom_render",
-            description: "Enable or update custom HTML/CSS/JS rendering on a WordPress post or page. This replaces the theme's template with your custom code. Pass HTML for the body, CSS for styling, and JS for interactivity. Use this when the user wants full custom page rendering on WordPress.",
+            description: "Enable or update custom HTML/CSS/JS rendering on a WordPress post or page. This replaces the theme's template with your custom code. Pass HTML for the body, CSS for styling, and JS for interactivity. Use this when the user wants full custom page rendering on WordPress. Header and footer sources can be chosen independently: 'global' (site-wide code), 'custom' (per-page code), 'elementor' (an Elementor template), 'theme' (the existing theme template), 'extracted' (the extracted live landing-page template), or 'none'.",
             parameters: {
                 type: "object",
                 properties: {
@@ -792,6 +819,12 @@ const TOOLS = [
                     css: { type: "string", description: "Custom CSS styles" },
                     js: { type: "string", description: "Custom JavaScript" },
                     enabled: { type: "boolean", description: "Enable or disable custom render. Default: true." },
+                    headerType: { type: "string", enum: ["global", "custom", "elementor", "theme", "extracted", "none"], description: "Header source for this page: global (site-wide), custom, elementor (Elementor template), theme (existing theme template), extracted (live landing-page template), or none. Requires the MCP connection." },
+                    headerElementorId: { type: "number", description: "Elementor template ID to use as the header (only when headerType is 'elementor')" },
+                    footerType: { type: "string", enum: ["global", "custom", "elementor", "theme", "extracted", "none"], description: "Footer source for this page — same options as headerType. Requires the MCP connection." },
+                    footerElementorId: { type: "number", description: "Elementor template ID to use as the footer (only when footerType is 'elementor')" },
+                    useGlobalHeader: { type: "boolean", description: "Include the site-wide global header code on this page" },
+                    useGlobalFooter: { type: "boolean", description: "Include the site-wide global footer code on this page" },
                 },
                 required: ["postId"],
             },
@@ -876,14 +909,18 @@ const TOOLS = [
         type: "function",
         function: {
             name: "update_global_render",
-            description: "Update the site-wide global header, footer, or head-injection code on the WordPress site. These apply to all custom-rendered pages. Use this when the user wants to set or change global header/footer code.",
+            description: "Update the site-wide global header, footer, or head-injection code on the WordPress site. These apply to all custom-rendered pages. Use this when the user wants to set or change global header/footer code. Header and footer can each use: custom code, an Elementor template, the existing theme template, or the extracted live landing-page template.",
             parameters: {
                 type: "object",
                 properties: {
                     siteId: { type: "string", description: "The WordPress site ID (optional — uses the user's connected site automatically if omitted)" },
-                    header: { type: "string", description: "Global header HTML code" },
-                    footer: { type: "string", description: "Global footer HTML code" },
+                    header: { type: "string", description: "Global header HTML code (used when headerType is 'custom')" },
+                    footer: { type: "string", description: "Global footer HTML code (used when footerType is 'custom')" },
                     head: { type: "string", description: "Global head-injection code (meta tags, scripts, styles)" },
+                    headerType: { type: "string", enum: ["custom", "elementor", "theme", "extracted"], description: "Global header source: custom code, elementor template, existing theme template, or extracted live landing-page template. Requires the MCP connection." },
+                    headerElementorId: { type: "number", description: "Elementor template ID for the global header (only when headerType is 'elementor')" },
+                    footerType: { type: "string", enum: ["custom", "elementor", "theme", "extracted"], description: "Global footer source — same options as headerType. Requires the MCP connection." },
+                    footerElementorId: { type: "number", description: "Elementor template ID for the global footer (only when footerType is 'elementor')" },
                 },
             },
         },
