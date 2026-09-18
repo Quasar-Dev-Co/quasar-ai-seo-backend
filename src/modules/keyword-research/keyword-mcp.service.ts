@@ -101,8 +101,18 @@ function mapArgsForMcp(toolName: string, args: Record<string, unknown>): Record<
     out.new_slug = out.slug;
     delete out.slug;
   }
-  if (toolName === "get_content" && typeof out.slug === "string") {
-    // keep slug — plugin accepts slug directly on get_content
+  if (toolName === "update_custom_render") {
+    // Plugin expects render_* field names.
+    if (out.html !== undefined) { out.render_html = out.html; delete out.html; }
+    if (out.css !== undefined) { out.render_css = out.css; delete out.css; }
+    if (out.js !== undefined) { out.render_javascript = out.js; delete out.js; }
+    if (out.enabled !== undefined) { out.render_enabled = out.enabled; delete out.enabled; }
+  }
+  if (toolName === "update_global_render") {
+    // Plugin expects *_html option names.
+    if (out.header !== undefined) { out.header_html = out.header; delete out.header; }
+    if (out.footer !== undefined) { out.footer_html = out.footer; delete out.footer; }
+    if (out.head !== undefined) { out.head_html = out.head; delete out.head; }
   }
   return out;
 }

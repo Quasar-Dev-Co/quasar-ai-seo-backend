@@ -2,6 +2,7 @@ import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
+import { mcpCallTool } from "../mcp-connections/mcp-client.js";
 // ─── Multi-Agent Code Generation System ───
 /**
  * The Web Builder Agent uses a multi-agent loop:
@@ -311,18 +312,6 @@ export const webBuilderService = {
      * Publish the generated HTML to WordPress as a page
      */
     async publishToWordPress(userId, html, pageTitle, status = "draft") {
-        // Find the user's connected WordPress site
-        const site = await prisma.wordPressSite.findFirst({
-            where: { userId, connected: true },
-            orderBy: { updatedAt: "desc" },
-        });
-        if (!site) {
-            return { success: false, error: "No connected WordPress site found. Connect your WordPress site first." };
-        }
-        const pluginHeaders = {
-            "X-Quasar-Token": site.token,
-            "Content-Type": "application/json",
-        };
         // Extract schema from the HTML (same logic as wordpress.service.ts)
         let schemaJson = null;
         let cleanHtml = html;
@@ -337,6 +326,76 @@ export const webBuilderService = {
             catch { /* not valid JSON-LD */ }
             return "";
         });
+        // Additional MCP: if the user has an enabled MCP connection, publish the
+        // landing page through it — create_content accepts render_* fields so the
+        // page gets full custom HTML rendering in a single call.
+        const mcpConn = await prisma.mcpConnection.findFirst({
+            where: { userId, enabled: true },
+            orderBy: { createdAt: "asc" },
+        });
+        if (mcpConn) {
+            try {
+                const mcpArgs = {
+                    post_type: "page",
+                    title: pageTitle,
+                    content: cleanHtml,
+                    status,
+                    render_enabled: true,
+                    render_html: cleanHtml,
+                };
+                if (schemaJson) {
+                    mcpArgs.schema_json = schemaJson;
+                }
+                const mcpResult = await mcpCallTool(mcpConn.url, mcpConn.token, "create_content", mcpArgs);
+                if (!mcpResult.ok) {
+                    return { success: false, error: `MCP publish failed: ${mcpResult.text.slice(0, 300)}` };
+                }
+                // The plugin returns the formatted post as JSON text.
+                let postId;
+                let permalink;
+                try {
+                    const data = JSON.parse(mcpResult.text);
+                    postId = typeof data.id === "number" ? data.id : (typeof data.post_id === "number" ? data.post_id : undefined);
+                    permalink = typeof data.url === "string" ? data.url : (typeof data.permalink === "string" ? data.permalink : undefined);
+                }
+                catch { /* result was not JSON — still a success */ }
+                // Record the post locally when a WordPress site record exists.
+                const site = await prisma.wordPressSite.findFirst({
+                    where: { userId, connected: true },
+                    orderBy: { updatedAt: "desc" },
+                });
+                if (site && postId) {
+                    await prisma.wordPressPost.create({
+                        data: {
+                            siteId: site.id,
+                            wpPostId: postId,
+                            title: pageTitle,
+                            content: cleanHtml,
+                            status: status === "publish" ? "publish" : "draft",
+                            permalink: permalink || "",
+                        },
+                    });
+                }
+                logger.info({ userId, postId, permalink, mcpServer: mcpConn.name }, "Web Builder: landing page published via Additional MCP");
+                return { success: true, postId, permalink };
+            }
+            catch (err) {
+                logger.error({ err, mcpServer: mcpConn.name }, "Web Builder: MCP publish failed");
+                return { success: false, error: `MCP publish error: ${err instanceof Error ? err.message : "Unknown"}` };
+            }
+        }
+        // Fall back to the direct WordPress REST integration (legacy plugin).
+        const site = await prisma.wordPressSite.findFirst({
+            where: { userId, connected: true },
+            orderBy: { updatedAt: "desc" },
+        });
+        if (!site) {
+            return { success: false, error: "No connected WordPress site or MCP connection found. Connect your WordPress site first." };
+        }
+        const pluginHeaders = {
+            "X-Quasar-Token": site.token,
+            "Content-Type": "application/json",
+        };
         const pageData = {
             title: pageTitle,
             content: cleanHtml,
