@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__dataforseo__dataforseo_labs_google_keyword_suggestions",
+      "mcp__dataforseo__dataforseo_labs_google_keyword_ideas",
+      "mcp__dataforseo__dataforseo_labs_google_competitors_domain",
+      "mcp__dataforseo__dataforseo_labs_google_related_keywords",
+      "mcp__dataforseo__dataforseo_labs_google_ranked_keywords",
+      "Bash(python3 -c \"import json; data=json.load\\(open\\('68d4db54-cb28-4c72-a055-48612d83e757/tool-results/call_2925117bc8e24b12a6c2964f.json'\\)\\); d=json.loads\\(data[0]['text']\\); print\\(len\\(d.get\\('items',[]\\)\\)\\); [print\\(f'{i[\\\\\"keyword\\\\\"]} | vol:{i[\\\\\"keyword_info\\\\\"][\\\\\"search_volume\\\\\"]} | kd:{i[\\\\\"keyword_properties\\\\\"][\\\\\"keyword_difficulty\\\\\"]} | cpc:{i[\\\\\"keyword_info\\\\\"].get\\(\\\\\"cpc\\\\\",\\\\\"N/A\\\\\"\\)} | intent:{i.get\\(\\\\\"search_intent_info\\\\\",{}\\).get\\(\\\\\"main_intent\\\\\",\\\\\"?\\\\\"\\)}'\\) for i in d['items'][:50]]\")"
+    ]
+  }
+}

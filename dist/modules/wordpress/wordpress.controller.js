@@ -307,8 +307,59 @@ export async function generateAiContentController(request, response) {
             images: body.images,
             url,
             brandingId: body.brandingId,
+            contentFileId: body.contentFileId,
         });
         response.json({ job });
+    }
+    catch (error) {
+        if (error instanceof WordPressServiceError) {
+            response.status(error.statusCode).json({ message: error.message });
+            return;
+        }
+        response.status(500).json({ message: "Internal server error." });
+    }
+}
+// ─── Content Files (saved pillar/cluster pages from Quasar MCP) ───
+export async function listContentFilesController(request, response) {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    try {
+        const files = await wordpressService.listContentFiles(request.user.sub);
+        response.json({ files });
+    }
+    catch (error) {
+        response.status(500).json({ message: "Internal server error." });
+    }
+}
+export async function suggestTopicsController(request, response) {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    const { fileId } = request.params;
+    try {
+        const result = await wordpressService.suggestTopicsFromPillar(request.user.sub, fileId);
+        response.json(result);
+    }
+    catch (error) {
+        if (error instanceof WordPressServiceError) {
+            response.status(error.statusCode).json({ message: error.message });
+            return;
+        }
+        response.status(500).json({ message: "Internal server error." });
+    }
+}
+export async function deleteContentFileController(request, response) {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    const { fileId } = request.params;
+    try {
+        await wordpressService.deleteContentFile(request.user.sub, fileId);
+        response.json({ success: true });
     }
     catch (error) {
         if (error instanceof WordPressServiceError) {
@@ -444,7 +495,7 @@ export async function generateImagesController(request, response) {
         return;
     }
     try {
-        const result = await wordpressService.generateImages(request.user.sub, body.imagePrompts, body.brandingId);
+        const result = await wordpressService.generateImages(request.user.sub, body.imagePrompts, body.brandingId, body.title, body.headings);
         response.json(result);
     }
     catch (error) {

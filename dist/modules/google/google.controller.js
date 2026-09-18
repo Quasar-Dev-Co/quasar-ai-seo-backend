@@ -320,4 +320,186 @@ export async function sheetsImportTasksController(request, response) {
         response.status(500).json({ message: "Internal server error." });
     }
 }
+/* ──────────────────────────────────────────────────────────────────────────
+ *  Search Console — advanced endpoints (multi-dimension, URL inspection, sitemaps)
+ * ────────────────────────────────────────────────────────────────────────── */
+export async function searchConsoleDimensionController(request, response) {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    const { siteUrl, startDate, endDate, dimensions, searchType, filters, rowLimit } = request.query;
+    if (!siteUrl || !startDate || !endDate || !dimensions) {
+        response.status(400).json({ message: "siteUrl, startDate, endDate, and dimensions are required." });
+        return;
+    }
+    try {
+        const parsedFilters = filters ? JSON.parse(filters) : undefined;
+        const rows = await googleService.getSearchConsoleByDimension(request.user.sub, siteUrl, startDate, endDate, {
+            dimensions: dimensions.split(","),
+            searchType,
+            filters: parsedFilters,
+            rowLimit: rowLimit ? parseInt(rowLimit, 10) : 1000,
+        });
+        response.json({ rows });
+    }
+    catch (error) {
+        if (error instanceof GoogleServiceError) {
+            response.status(error.statusCode).json({ message: error.message });
+            return;
+        }
+        response.status(500).json({ message: "Internal server error." });
+    }
+}
+export async function urlInspectionController(request, response) {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    const { siteUrl, inspectionUrl } = request.query;
+    if (!siteUrl || !inspectionUrl) {
+        response.status(400).json({ message: "siteUrl and inspectionUrl are required." });
+        return;
+    }
+    try {
+        const result = await googleService.inspectUrl(request.user.sub, siteUrl, inspectionUrl);
+        response.json({ inspectionResult: result });
+    }
+    catch (error) {
+        if (error instanceof GoogleServiceError) {
+            response.status(error.statusCode).json({ message: error.message });
+            return;
+        }
+        response.status(500).json({ message: "Internal server error." });
+    }
+}
+export async function sitemapsListController(request, response) {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    const { siteUrl } = request.query;
+    if (!siteUrl) {
+        response.status(400).json({ message: "siteUrl is required." });
+        return;
+    }
+    try {
+        const sitemaps = await googleService.getSitemaps(request.user.sub, siteUrl);
+        response.json({ sitemaps });
+    }
+    catch (error) {
+        if (error instanceof GoogleServiceError) {
+            response.status(error.statusCode).json({ message: error.message });
+            return;
+        }
+        response.status(500).json({ message: "Internal server error." });
+    }
+}
+export async function sitemapSubmitController(request, response) {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    const { siteUrl, feedpath } = request.body;
+    if (!siteUrl || !feedpath) {
+        response.status(400).json({ message: "siteUrl and feedpath are required." });
+        return;
+    }
+    try {
+        const result = await googleService.submitSitemap(request.user.sub, siteUrl, feedpath);
+        response.json(result);
+    }
+    catch (error) {
+        if (error instanceof GoogleServiceError) {
+            response.status(error.statusCode).json({ message: error.message });
+            return;
+        }
+        response.status(500).json({ message: "Internal server error." });
+    }
+}
+export async function sitemapDeleteController(request, response) {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    const { siteUrl, feedpath } = request.body;
+    if (!siteUrl || !feedpath) {
+        response.status(400).json({ message: "siteUrl and feedpath are required." });
+        return;
+    }
+    try {
+        const result = await googleService.deleteSitemap(request.user.sub, siteUrl, feedpath);
+        response.json(result);
+    }
+    catch (error) {
+        if (error instanceof GoogleServiceError) {
+            response.status(error.statusCode).json({ message: error.message });
+            return;
+        }
+        response.status(500).json({ message: "Internal server error." });
+    }
+}
+/* ──────────────────────────────────────────────────────────────────────────
+ *  Google Analytics — advanced endpoints (multi-dimension report, realtime)
+ * ────────────────────────────────────────────────────────────────────────── */
+export async function analyticsReportController(request, response) {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    const { propertyId, startDate, endDate, prevStartDate, prevEndDate, dimensions, metrics, filterField, filterValue, filterMatchType, orderBy, orderDesc, limit, } = request.query;
+    if (!propertyId || !startDate || !endDate || !dimensions || !metrics) {
+        response.status(400).json({ message: "propertyId, startDate, endDate, dimensions, and metrics are required." });
+        return;
+    }
+    try {
+        const dimensionFilter = filterField && filterValue
+            ? { fieldName: filterField, stringFilter: { value: filterValue, matchType: filterMatchType ?? "EXACT" } }
+            : undefined;
+        const orderBys = orderBy
+            ? [{ metric: { metricName: orderBy }, desc: orderDesc !== "false" }]
+            : undefined;
+        const result = await googleService.getAnalyticsReport(request.user.sub, propertyId, {
+            startDate,
+            endDate,
+            prevStartDate,
+            prevEndDate,
+            dimensions: dimensions.split(","),
+            metrics: metrics.split(","),
+            dimensionFilter,
+            orderBys,
+            limit: limit ? parseInt(limit, 10) : 50,
+        });
+        response.json(result);
+    }
+    catch (error) {
+        if (error instanceof GoogleServiceError) {
+            response.status(error.statusCode).json({ message: error.message });
+            return;
+        }
+        response.status(500).json({ message: "Internal server error." });
+    }
+}
+export async function analyticsRealtimeController(request, response) {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    const { propertyId } = request.query;
+    if (!propertyId) {
+        response.status(400).json({ message: "propertyId is required." });
+        return;
+    }
+    try {
+        const result = await googleService.getRealtimeReport(request.user.sub, propertyId);
+        response.json(result);
+    }
+    catch (error) {
+        if (error instanceof GoogleServiceError) {
+            response.status(error.statusCode).json({ message: error.message });
+            return;
+        }
+        response.status(500).json({ message: "Internal server error." });
+    }
+}
 //# sourceMappingURL=google.controller.js.map

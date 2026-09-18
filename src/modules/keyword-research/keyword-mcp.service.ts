@@ -13,6 +13,7 @@ import { wordpressService } from "../wordpress/wordpress.service.js";
 import { googleService } from "../google/google.service.js";
 import { buildKeywordPdfHtml } from "./build-pdf-html.js";
 import { webBuilderService } from "../web-builder/web-builder.service.js";
+import { mcpCallTool } from "../mcp-connections/mcp-client.js";
 import * as cheerio from "cheerio";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -44,6 +45,100 @@ const execFileAsync = promisify(execFile);
 
 const OUTPUTS_DIR = path.resolve(env.STORAGE_DIR, "outputs");
 if (!fs.existsSync(OUTPUTS_DIR)) fs.mkdirSync(OUTPUTS_DIR, { recursive: true });
+
+// ─── Additional MCP bridge (Custom Web Render / QuasarAISEO Addons Pack) ───
+//
+// When a user has an enabled MCP connection (added via the Additional MCP
+// page), WordPress tool calls are forwarded to that remote MCP server —
+// the same way Cursor / Claude Desktop / Windsurf / Codex connect to it.
+
+const MCP_TOOL_MAP: Record<string, string> = {
+  create_post: "create_content",
+  update_post: "update_content",
+  delete_post: "delete_content",
+  get_site_info: "get_site_info",
+  get_content: "get_content",
+  publish_content: "publish_content",
+  schedule_content: "schedule_content",
+  search_media: "list_media",
+  get_media: "get_media",
+  update_custom_render: "update_custom_render",
+  get_global_render: "get_global_render",
+  update_global_render: "update_global_render",
+  list_categories: "list_categories",
+  list_tags: "list_tags",
+  get_revisions: "get_revisions",
+};
+
+/** Convert our camelCase tool args to the remote MCP server's snake_case args. */
+function mapArgsForMcp(toolName: string, args: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (key === "siteId") continue; // local-only routing hint, not a plugin arg
+    out[key] = value;
+  }
+  if (typeof out.postId === "number" || typeof out.postId === "string") {
+    out.id = out.postId;
+    delete out.postId;
+  }
+  if (out.postType !== undefined) {
+    out.post_type = out.postType;
+    delete out.postType;
+  }
+  if (out.scheduledAt !== undefined) {
+    out.scheduled_at = out.scheduledAt;
+    delete out.scheduledAt;
+  }
+  if (out.mediaId !== undefined) {
+    out.id = out.mediaId;
+    delete out.mediaId;
+  }
+  if (out.useAI !== undefined) {
+    out.use_ai = out.useAI;
+    delete out.useAI;
+  }
+  if (toolName === "update_post" && typeof out.slug === "string") {
+    out.new_slug = out.slug;
+    delete out.slug;
+  }
+  if (toolName === "get_content" && typeof out.slug === "string") {
+    // keep slug — plugin accepts slug directly on get_content
+  }
+  return out;
+}
+
+/** Fetch the user's enabled MCP connection (memoized per chat request). */
+async function getEnabledMcpConnection(userId: string): Promise<{ url: string; token: string; name: string } | null> {
+  const conn = await prisma.mcpConnection.findFirst({
+    where: { userId, enabled: true },
+    orderBy: { createdAt: "asc" },
+  });
+  if (!conn) return null;
+  return { url: conn.url, token: conn.token, name: conn.name };
+}
+
+/**
+ * Try to run a tool through the user's Additional MCP connection.
+ * Returns the MCP result text, or null when the tool is not routable
+ * (no connection enabled, or tool not in the WordPress set).
+ */
+async function tryRouteThroughMcp(
+  userId: string,
+  toolName: string,
+  args: Record<string, unknown>,
+): Promise<string | null> {
+  const remoteTool = MCP_TOOL_MAP[toolName];
+  if (!remoteTool) return null;
+
+  const connection = await getEnabledMcpConnection(userId);
+  if (!connection) return null;
+
+  const mappedArgs = mapArgsForMcp(toolName, args);
+  logger.info({ toolName, remoteTool, connection: connection.name }, "Routing tool through Additional MCP");
+  const result = await mcpCallTool(connection.url, connection.token, remoteTool, mappedArgs);
+  const prefix = result.ok ? "" : `[MCP ${connection.name}] `;
+  return `${prefix}${result.text}`;
+}
 
 // ─── Types ───
 
@@ -4856,7 +4951,21 @@ export const keywordMcpService = {
     }
 
     // Use web builder system prompt if in web-builder mode
-    const systemPrompt = mode === "web-builder" ? buildWebBuilderSystemPrompt() : buildSystemPrompt();
+    let systemPrompt = mode === "web-builder" ? buildWebBuilderSystemPrompt() : buildSystemPrompt();
+
+    // Additional MCP: if the user has an enabled remote MCP connection, tell the
+    // AI which server WordPress tools will route through.
+    try {
+      const mcpConn = await prisma.mcpConnection.findFirst({
+        where: { userId, enabled: true },
+        orderBy: { createdAt: "asc" },
+      });
+      if (mcpConn) {
+        systemPrompt += `\n\n## ADDITIONAL MCP ACTIVE\n\nThe user's WordPress tool calls are routed through the remote MCP server "${mcpConn.name}" (${mcpConn.url}${mcpConn.serverTitle ? ` — ${mcpConn.serverTitle}` : ""}${mcpConn.toolCount ? `, ${mcpConn.toolCount} tools` : ""}). WordPress content tools (create_post, update_post, delete_post, get_content, publish_content, schedule_content, update_custom_render, get_global_render, update_global_render, list_categories, list_tags, get_revisions, search_media, get_media, get_site_info) are executed by that remote server. When a WordPress tool returns an error mentioning the MCP server, tell the user to check their Additional MCP connection settings.`;
+      }
+    } catch {
+      // Non-fatal — proceed without MCP context.
+    }
 
     // Build messages for AI — must include tool responses after tool_calls
     const aiMessages: Array<Record<string, unknown>> = [
@@ -4958,7 +5067,12 @@ export const keywordMcpService = {
         let file: FileResult | undefined;
 
         try {
-          if (toolName === "web_search") {
+          // Additional MCP bridge: route WordPress tools through the user's
+          // enabled remote MCP connection when one exists.
+          const mcpResult = await tryRouteThroughMcp(userId, toolName, args);
+          if (mcpResult !== null) {
+            result = mcpResult;
+          } else if (toolName === "web_search") {
             result = await executeWebSearch(args);
           } else if (toolName === "fetch_url") {
             result = await executeFetchUrl(args);

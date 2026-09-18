@@ -104,6 +104,114 @@ const PROVIDER_DEFAULTS = {
         label: "OpenRouter",
     },
 };
+/**
+ * Extracts a numeric version score from a model ID for sorting.
+ * Higher score = newer/better model. Used to sort discovered models
+ * so the latest releases appear at the top of the dropdown.
+ *
+ * Examples:
+ *   gpt-6-astra     → 60000
+ *   gpt-5.6-luna    → 50600
+ *   gpt-5.5-pro     → 50500
+ *   gpt-4o          → 40000
+ *   o4-mini         → 40000
+ *   o3              → 30000
+ *   claude-sonnet-5 → 20500
+ *   claude-opus-4.8 → 20480
+ *   deepseek-v4     → 10400
+ */
+function getModelVersionScore(modelId) {
+    const m = modelId.toLowerCase();
+    // Extract version numbers: "gpt-5.6" → 5.6, "o4" → 4, "claude-sonnet-5" → 5
+    const versionMatch = m.match(/(\d+(?:\.\d+)*)/);
+    const version = versionMatch ? parseFloat(versionMatch[1]) : 0;
+    // Brand family scores (higher = more important)
+    if (/^gpt-6/.test(m))
+        return 60000 + version * 100;
+    if (/^gpt-5\.6/.test(m))
+        return 50600 + version * 100;
+    if (/^gpt-5\.5/.test(m))
+        return 50500 + version * 100;
+    if (/^gpt-5\.4/.test(m))
+        return 50400 + version * 100;
+    if (/^gpt-5\.[23]/.test(m))
+        return 50300 + version * 100;
+    if (/^gpt-5/.test(m))
+        return 50200 + version * 100;
+    if (/^gpt-4\.1/.test(m))
+        return 40100 + version * 100;
+    if (/^gpt-4o/.test(m))
+        return 40000 + version * 100;
+    if (/^gpt-4/.test(m))
+        return 39000 + version * 100;
+    if (/^gpt-3\.5/.test(m))
+        return 30500 + version * 100;
+    if (/^o4/.test(m))
+        return 20400 + version * 100;
+    if (/^o3/.test(m))
+        return 20300 + version * 100;
+    if (/^o1/.test(m))
+        return 20100 + version * 100;
+    if (/^chatgpt/.test(m))
+        return 10000;
+    // OpenRouter models — extract provider prefix and version
+    if (m.includes("claude-sonnet-5") || m.includes("claude-5"))
+        return 10500 + version * 100;
+    if (m.includes("claude-opus-5") || m.includes("claude-5"))
+        return 10450 + version * 100;
+    if (m.includes("claude-sonnet-4") || m.includes("claude-4"))
+        return 10400 + version * 100;
+    if (m.includes("claude-opus-4"))
+        return 10350 + version * 100;
+    if (m.includes("claude"))
+        return 10200 + version * 100;
+    if (m.includes("gpt-5.6"))
+        return 9560 + version * 100;
+    if (m.includes("gpt-5.5"))
+        return 9550 + version * 100;
+    if (m.includes("gpt-5"))
+        return 9520 + version * 100;
+    if (m.includes("gpt-4.1"))
+        return 9410 + version * 100;
+    if (m.includes("gpt-4o"))
+        return 9400 + version * 100;
+    if (m.includes("gpt-4"))
+        return 9390 + version * 100;
+    if (m.includes("deepseek-v4") || m.includes("deepseek-v3"))
+        return 8400 + version * 100;
+    if (m.includes("deepseek"))
+        return 8200 + version * 100;
+    if (m.includes("grok-4"))
+        return 8400 + version * 100;
+    if (m.includes("grok"))
+        return 8300 + version * 100;
+    if (m.includes("glm-5"))
+        return 8500 + version * 100;
+    if (m.includes("glm"))
+        return 8100 + version * 100;
+    if (m.includes("gemini-3"))
+        return 9300 + version * 100;
+    if (m.includes("gemini"))
+        return 9200 + version * 100;
+    if (m.includes("llama-4") || m.includes("llama-3"))
+        return 9400 + version * 100;
+    if (m.includes("llama"))
+        return 9100 + version * 100;
+    if (m.includes("mistral"))
+        return 9000 + version * 100;
+    if (m.includes("qwen"))
+        return 8800 + version * 100;
+    if (m.includes("kimi") || m.includes("moonshot"))
+        return 8700 + version * 100;
+    if (m.includes("phi"))
+        return 8600 + version * 100;
+    if (m.includes("nova"))
+        return 8500 + version * 100;
+    if (m.includes("perplexity") || m.includes("sonar"))
+        return 8400 + version * 100;
+    // Default: use version * 100 as the score
+    return Math.round(version * 100);
+}
 // Curated OpenAI models — latest models with pricing (per 1M tokens)
 // Prices verified from OpenAI API pricing page on 2025-08-22
 const CURATED_OPENAI_MODELS = [
@@ -511,40 +619,69 @@ export const aiProviderService = {
     },
     /**
      * List available models from the user's configured provider.
-     * Returns a curated list of popular models for each provider.
+     * Merges the curated list with any new models discovered by the
+     * cron sync job — so newly released models appear in the dropdowns
+     * automatically without waiting for a curated list update.
      */
     async listModels(userId) {
         const config = await this.getUserProvider(userId);
         if (!config) {
             throw new Error("No AI provider configured. Go to Settings to add your API key.");
         }
-        if (config.provider === "openrouter") {
-            return CURATED_OPENROUTER_MODELS;
-        }
-        if (config.provider === "openai") {
-            return CURATED_OPENAI_MODELS;
-        }
-        // Fallback: fetch from provider API
-        const providerConfig = PROVIDER_DEFAULTS[config.provider];
-        const headers = {
-            Authorization: `Bearer ${config.apiKey}`,
-        };
-        if (config.provider === "openrouter") {
-            headers["HTTP-Referer"] = env.APP_URL;
-            headers["X-Title"] = env.APP_NAME;
-        }
-        const response = await fetch(`${providerConfig.url}/models`, {
-            headers,
-            signal: AbortSignal.timeout(15000),
+        const curated = config.provider === "openrouter"
+            ? CURATED_OPENROUTER_MODELS
+            : CURATED_OPENAI_MODELS;
+        // Get all discovered models for this provider from the database.
+        // Filter out non-chat models (audio, image, realtime, transcribe, etc.)
+        // — those can't be used for chat completions in the dropdowns.
+        const discovered = await prisma.aiModel.findMany({
+            where: {
+                provider: config.provider,
+                NOT: {
+                    OR: [
+                        { modelId: { contains: "realtime" } },
+                        { modelId: { contains: "audio" } },
+                        { modelId: { contains: "transcribe" } },
+                        { modelId: { contains: "whisper" } },
+                        { modelId: { contains: "tts" } },
+                        { modelId: { contains: "image" } },
+                        { modelId: { contains: "dall-e" } },
+                        { modelId: { contains: "embedding" } },
+                        { modelId: { contains: "search-preview" } },
+                        { modelId: { contains: "search-api" } },
+                        { modelId: { contains: "codex" } },
+                        { modelId: { contains: "instruct" } },
+                        { modelId: { contains: "diarize" } },
+                        { modelId: { contains: "translate" } },
+                        { modelId: { contains: "live" } },
+                        { modelId: { contains: "deep-research" } },
+                    ],
+                },
+            },
+            orderBy: { discoveredAt: "desc" },
         });
-        if (!response.ok) {
-            throw new Error(`Failed to fetch models: ${response.status}`);
-        }
-        const data = (await response.json());
-        return data.data.map((m) => ({
-            id: m.id,
-            label: m.name || m.id,
+        const curatedIds = new Set(curated.map(m => m.id));
+        // Split discovered into: already-in-curated (skip) vs truly new
+        const newDiscovered = discovered.filter(m => !curatedIds.has(m.modelId));
+        // Sort new discovered models so newest/highest version appears first
+        const discoveredWithScore = newDiscovered.map(m => ({
+            model: m,
+            score: getModelVersionScore(m.modelId),
         }));
+        discoveredWithScore.sort((a, b) => b.score - a.score);
+        const merged = [...curated];
+        for (const { model: m } of discoveredWithScore) {
+            const priceInfo = m.inputCostPer1M !== null && m.outputCostPer1M !== null
+                ? ` ($${m.inputCostPer1M.toFixed(2)}/$${m.outputCostPer1M.toFixed(2)} per 1M)`
+                : m.isFree ? " (FREE)" : "";
+            const ctxInfo = m.contextLength ? `, ${Math.round(m.contextLength / 1000)}K ctx` : "";
+            const name = m.modelName && m.modelName !== m.modelId ? `${m.modelName} — ` : "";
+            merged.push({
+                id: m.modelId,
+                label: `${name}${m.modelId}${priceInfo}${ctxInfo}`,
+            });
+        }
+        return merged;
     },
     /**
      * Get the API URL for a provider.
@@ -557,6 +694,218 @@ export const aiProviderService = {
      */
     getProviderDefaultModel(provider) {
         return PROVIDER_DEFAULTS[provider].model;
+    },
+    /* ════════════════════════════════════════════════════════════════════════
+     *  Model Sync — fetch models from OpenAI / OpenRouter APIs and save new
+     *  ones to the AiModel table. Called by the cron job every hour and by
+     *  the manual refresh button.
+     * ════════════════════════════════════════════════════════════════════════ */
+    /**
+     * Fetch all models from OpenAI's /v1/models endpoint.
+     * Uses the server-level OPENAI_API_KEY (cron runs without a user context).
+     */
+    async fetchOpenaiModels() {
+        if (!env.OPENAI_API_KEY)
+            return [];
+        const res = await fetch("https://api.openai.com/v1/models", {
+            headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}` },
+            signal: AbortSignal.timeout(15000),
+        });
+        if (!res.ok) {
+            logger.error({ status: res.status }, "OpenAI models fetch failed");
+            return [];
+        }
+        const data = (await res.json());
+        // OpenAI's /models endpoint doesn't return pricing, so we leave costs null.
+        // We only keep chat models (skip embedding, tts, whisper, dall-e, etc.)
+        const chatModelPatterns = /^(gpt-|o[134]-|chatgpt-)/i;
+        return (data.data ?? [])
+            .filter(m => chatModelPatterns.test(m.id))
+            .map(m => ({
+            modelId: m.id,
+            modelName: m.id,
+            contextLength: null,
+            inputCostPer1M: null,
+            outputCostPer1M: null,
+            isFree: false,
+        }));
+    },
+    /**
+     * Fetch all models from OpenRouter's /v1/models endpoint.
+     * OpenRouter returns pricing and context length in the response.
+     * No API key required for the models list endpoint.
+     */
+    async fetchOpenrouterModels() {
+        const res = await fetch("https://openrouter.ai/api/v1/models", {
+            headers: {
+                "HTTP-Referer": env.APP_URL,
+                "X-Title": env.APP_NAME,
+            },
+            signal: AbortSignal.timeout(15000),
+        });
+        if (!res.ok) {
+            logger.error({ status: res.status }, "OpenRouter models fetch failed");
+            return [];
+        }
+        const data = (await res.json());
+        return (data.data ?? []).map(m => {
+            const promptCost = m.pricing?.prompt ? parseFloat(m.pricing.prompt) : null;
+            const completionCost = m.pricing?.completion ? parseFloat(m.pricing.completion) : null;
+            // OpenRouter returns costs per token — convert to per 1M tokens
+            const inputPer1M = promptCost !== null ? promptCost * 1_000_000 : null;
+            const outputPer1M = completionCost !== null ? completionCost * 1_000_000 : null;
+            const isFree = (inputPer1M === 0 && outputPer1M === 0) || m.id.includes(":free");
+            return {
+                modelId: m.id,
+                modelName: m.name ?? m.id,
+                contextLength: m.context_length ?? null,
+                inputCostPer1M: inputPer1M,
+                outputCostPer1M: outputPer1M,
+                isFree,
+            };
+        });
+    },
+    /**
+     * Sync models from both providers into the AiModel table.
+     * Only inserts NEW models that don't already exist. Updates lastSeenAt
+     * for existing models. Returns a summary of what was inserted.
+     */
+    async syncModels() {
+        const [openaiModels, openrouterModels] = await Promise.all([
+            this.fetchOpenaiModels(),
+            this.fetchOpenrouterModels(),
+        ]);
+        const newModels = [];
+        // ─── Process OpenAI models ───
+        let openaiNew = 0;
+        for (const m of openaiModels) {
+            const existing = await prisma.aiModel.findUnique({
+                where: { provider_modelId: { provider: "openai", modelId: m.modelId } },
+            });
+            if (existing) {
+                // Update lastSeenAt
+                await prisma.aiModel.update({
+                    where: { id: existing.id },
+                    data: { lastSeenAt: new Date() },
+                });
+            }
+            else {
+                const created = await prisma.aiModel.create({
+                    data: {
+                        provider: "openai",
+                        modelId: m.modelId,
+                        modelName: m.modelName,
+                        contextLength: m.contextLength,
+                        inputCostPer1M: m.inputCostPer1M,
+                        outputCostPer1M: m.outputCostPer1M,
+                        isFree: m.isFree,
+                    },
+                });
+                openaiNew++;
+                newModels.push({
+                    provider: "openai",
+                    modelId: created.modelId,
+                    modelName: created.modelName,
+                    inputCostPer1M: created.inputCostPer1M,
+                    outputCostPer1M: created.outputCostPer1M,
+                    isFree: created.isFree,
+                    discoveredAt: created.discoveredAt,
+                });
+            }
+        }
+        // ─── Process OpenRouter models ───
+        let openrouterNew = 0;
+        for (const m of openrouterModels) {
+            const existing = await prisma.aiModel.findUnique({
+                where: { provider_modelId: { provider: "openrouter", modelId: m.modelId } },
+            });
+            if (existing) {
+                await prisma.aiModel.update({
+                    where: { id: existing.id },
+                    data: {
+                        lastSeenAt: new Date(),
+                        // Update pricing if it changed
+                        inputCostPer1M: m.inputCostPer1M,
+                        outputCostPer1M: m.outputCostPer1M,
+                        isFree: m.isFree,
+                    },
+                });
+            }
+            else {
+                const created = await prisma.aiModel.create({
+                    data: {
+                        provider: "openrouter",
+                        modelId: m.modelId,
+                        modelName: m.modelName,
+                        contextLength: m.contextLength,
+                        inputCostPer1M: m.inputCostPer1M,
+                        outputCostPer1M: m.outputCostPer1M,
+                        isFree: m.isFree,
+                    },
+                });
+                openrouterNew++;
+                newModels.push({
+                    provider: "openrouter",
+                    modelId: created.modelId,
+                    modelName: created.modelName,
+                    inputCostPer1M: created.inputCostPer1M,
+                    outputCostPer1M: created.outputCostPer1M,
+                    isFree: created.isFree,
+                    discoveredAt: created.discoveredAt,
+                });
+            }
+        }
+        logger.info({ openai: { total: openaiModels.length, new: openaiNew }, openrouter: { total: openrouterModels.length, new: openrouterNew } }, "Model sync completed");
+        return {
+            openai: { total: openaiModels.length, new: openaiNew },
+            openrouter: { total: openrouterModels.length, new: openrouterNew },
+            newModels,
+        };
+    },
+    /**
+     * List all discovered models from the database, newest first.
+     */
+    async listDiscoveredModels(filters) {
+        const where = {};
+        if (filters?.provider)
+            where.provider = filters.provider;
+        const models = await prisma.aiModel.findMany({
+            where,
+            orderBy: { discoveredAt: "desc" },
+            take: filters?.limit ?? 200,
+        });
+        return models;
+    },
+    /**
+     * Get models discovered in the last 7 days (for the "new models" view).
+     */
+    async getRecentModels(days = 7) {
+        const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+        return prisma.aiModel.findMany({
+            where: { discoveredAt: { gte: cutoff } },
+            orderBy: { discoveredAt: "desc" },
+            take: 100,
+        });
+    },
+    /**
+     * Get the user's OpenAI API key specifically (regardless of which provider is active).
+     * Used by features that only work with OpenAI (e.g. image generation).
+     * Falls back to the server-level OPENAI_API_KEY if the user has no OpenAI key saved.
+     * Returns null if neither is available.
+     */
+    async getOpenAiApiKey(userId) {
+        const setting = await prisma.userAiSetting.findUnique({
+            where: { userId },
+        });
+        if (setting?.openaiApiKey) {
+            try {
+                return decrypt(setting.openaiApiKey);
+            }
+            catch {
+                // fall through to server key
+            }
+        }
+        return env.OPENAI_API_KEY || null;
     },
 };
 //# sourceMappingURL=ai-provider.service.js.map

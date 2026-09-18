@@ -149,4 +149,48 @@ aiProviderRouter.get("/models", async (request, response) => {
         });
     }
 });
+// GET /api/ai-provider/discovered-models — list all models discovered by the sync job
+aiProviderRouter.get("/discovered-models", async (request, response) => {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    try {
+        const provider = request.query.provider;
+        const onlyNew = request.query.onlyNew === "true";
+        const days = request.query.days ? parseInt(request.query.days, 10) : undefined;
+        if (onlyNew && days) {
+            const models = await aiProviderService.getRecentModels(days);
+            response.json({ models });
+        }
+        else {
+            const models = await aiProviderService.listDiscoveredModels({
+                provider,
+                limit: 200,
+            });
+            response.json({ models });
+        }
+    }
+    catch (error) {
+        response.status(500).json({
+            message: error instanceof Error ? error.message : "Failed to fetch discovered models.",
+        });
+    }
+});
+// POST /api/ai-provider/sync-models — manually trigger a model sync (refresh button)
+aiProviderRouter.post("/sync-models", async (request, response) => {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    try {
+        const result = await aiProviderService.syncModels();
+        response.json(result);
+    }
+    catch (error) {
+        response.status(500).json({
+            message: error instanceof Error ? error.message : "Model sync failed.",
+        });
+    }
+});
 //# sourceMappingURL=ai-provider.routes.js.map

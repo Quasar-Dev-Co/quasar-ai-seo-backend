@@ -11,10 +11,10 @@ const SKILL_DIR = join(__dirname, "skill");
 function loadSkillFiles() {
     try {
         return {
-            skill: readFileSync(join(SKILL_DIR, "SKILL.md"), "utf-8"),
-            framework: readFileSync(join(SKILL_DIR, "keyword-research-framework.md"), "utf-8"),
-            metrics: readFileSync(join(SKILL_DIR, "keyword-metrics-guide.md"), "utf-8"),
-            templates: readFileSync(join(SKILL_DIR, "keyword-industry-templates.md"), "utf-8"),
+            skill: readFileSync(join(SKILL_DIR, "skills", "SKILL.md"), "utf-8"),
+            framework: readFileSync(join(SKILL_DIR, "references", "keyword-research-framework.md"), "utf-8"),
+            metrics: readFileSync(join(SKILL_DIR, "references", "keyword-metrics-guide.md"), "utf-8"),
+            templates: readFileSync(join(SKILL_DIR, "references", "keyword-industry-templates.md"), "utf-8"),
             schema: readFileSync(join(SKILL_DIR, "keyword_report_schema.json"), "utf-8"),
         };
     }

@@ -3,6 +3,7 @@ import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3
 import { prisma } from "../lib/prisma.js";
 import { logger } from "../config/logger.js";
 import { env } from "../config/env.js";
+import { aiProviderService } from "../modules/ai-provider/ai-provider.service.js";
 const connection = { url: env.REDIS_URL };
 export const imageGenerationQueue = new Queue("image-generation", {
     connection,
@@ -20,11 +21,30 @@ export const imageGenerationQueue = new Queue("image-generation", {
 // illustration rather than text-heavy marketing posters (gpt-image models otherwise happily
 // render whatever headline/label text a prompt implies).
 const IMAGE_STYLE_SUFFIX = " Style: professional photographic or editorial illustration, realistic, high detail, natural lighting. Do NOT render any text, words, letters, numbers, captions, headlines, labels, or typography anywhere in the image — pure visual imagery only, not a poster or infographic design.";
+// When we know exactly which heading an image belongs to (featured -> main title,
+// after-section-N -> that section's H2), we ask the model to render ONLY that single
+// heading as a clean overlay, and nothing else — no extra labels, captions, or text.
+function buildTextOverlaySuffix(headingText) {
+    if (!headingText)
+        return IMAGE_STYLE_SUFFIX;
+    const safeText = headingText.replace(/["\n\r]/g, " ").trim();
+    return ` Style: professional photographic or editorial illustration, realistic, high detail, natural lighting, with clean negative space for a headline. Render EXACTLY one short text overlay on the image — the headline "${safeText}" — in a bold, modern, legible font, placed naturally in the negative space. Do NOT render any other text, words, letters, numbers, captions, labels, or typography anywhere else in the image — only that single headline, nothing more.`;
+}
+function getHeadingTextForPlacement(placement, title, headings) {
+    if (placement === "featured")
+        return title || null;
+    const sectionMatch = placement.match(/after-section-(\d+)/);
+    if (sectionMatch) {
+        const idx = parseInt(sectionMatch[1], 10) - 1;
+        return headings?.[idx] || null;
+    }
+    return null;
+}
 function insertImagesIntoBody(body, images) {
     let updatedBody = body;
     for (const img of images) {
         const fullUrl = img.url;
-        const imgTag = `<figure class="wp-block-image"><img src="${fullUrl}" alt="${img.placement}" class="wp-image-generated" /><figcaption>${img.placement.replace(/-/g, " ")}</figcaption></figure>`;
+        const imgTag = `<figure class="wp-block-image"><img src="${fullUrl}" alt="" class="wp-image-generated" /></figure>`;
         if (img.placement === "featured") {
             const firstH1 = updatedBody.indexOf("</h1>");
             const firstH2 = updatedBody.indexOf("</h2>");
@@ -83,7 +103,7 @@ function insertImagesIntoBody(body, images) {
 }
 export function startImageGenerationWorker() {
     const worker = new Worker("image-generation", async (job) => {
-        const { jobId, imagePrompts, brandingId } = job.data;
+        const { jobId, imagePrompts, brandingId, userId } = job.data;
         logger.info({ jobId, promptCount: imagePrompts.length }, "Processing image generation job");
         const generationJob = await prisma.generationJob.findUnique({ where: { id: jobId } });
         if (!generationJob || !generationJob.result) {
@@ -91,8 +111,34 @@ export function startImageGenerationWorker() {
             return;
         }
         const result = generationJob.result;
-        if (!env.OPENAI_API_KEY) {
-            logger.error({ jobId }, "OpenAI API key not configured for image generation");
+        // ─── Resolve the OpenAI API key ───
+        // Priority: user's saved OpenAI key from Settings → server-level env key
+        let openaiApiKey = null;
+        if (userId) {
+            try {
+                openaiApiKey = await aiProviderService.getOpenAiApiKey(userId);
+                if (openaiApiKey) {
+                    logger.info({ jobId, userId }, "Using user's saved OpenAI key for image generation");
+                }
+            }
+            catch (err) {
+                logger.warn({ jobId, userId, error: err }, "Failed to fetch user's OpenAI key — falling back to server key");
+                openaiApiKey = env.OPENAI_API_KEY || null;
+            }
+        }
+        else {
+            openaiApiKey = env.OPENAI_API_KEY || null;
+        }
+        if (!openaiApiKey) {
+            logger.error({ jobId }, "No OpenAI API key available for image generation — neither user key nor server key configured");
+            await prisma.generationJob.update({
+                where: { id: jobId },
+                data: {
+                    status: "failed",
+                    errorMessage: "No OpenAI API key configured. Save your OpenAI key in Settings → AI Provider.",
+                    completedAt: new Date(),
+                },
+            });
             return;
         }
         if (!env.AWS_S3_BUCKET || !env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) {
@@ -161,7 +207,8 @@ export function startImageGenerationWorker() {
         const generatedImages = [];
         for (const imgPrompt of imagePrompts) {
             const size = "1536x1024";
-            const fullPrompt = `${imgPrompt.prompt}${brandContext} — 16:9 aspect ratio, wide landscape format.${IMAGE_STYLE_SUFFIX}`;
+            const headingText = getHeadingTextForPlacement(imgPrompt.placement, result.title, result.headings);
+            const fullPrompt = `${imgPrompt.prompt}${brandContext} — 16:9 aspect ratio, wide landscape format.${buildTextOverlaySuffix(headingText)}`;
             try {
                 const controller = new AbortController();
                 const timeout = setTimeout(() => controller.abort(), 120000);
@@ -179,7 +226,7 @@ export function startImageGenerationWorker() {
                     response = await fetch("https://api.openai.com/v1/images/edits", {
                         method: "POST",
                         headers: {
-                            Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+                            Authorization: `Bearer ${openaiApiKey}`,
                         },
                         body: formData,
                         signal: controller.signal,
@@ -190,7 +237,7 @@ export function startImageGenerationWorker() {
                     response = await fetch("https://api.openai.com/v1/images/generations", {
                         method: "POST",
                         headers: {
-                            Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+                            Authorization: `Bearer ${openaiApiKey}`,
                             "Content-Type": "application/json",
                         },
                         body: JSON.stringify({

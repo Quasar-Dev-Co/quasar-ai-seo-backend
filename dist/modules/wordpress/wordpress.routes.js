@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { generateContentController, connectSiteController, disconnectSiteController, getSitesController, getSiteController, publishPostController, getPostsController, syncPostsController, deletePostController, listPostSkillsController, uploadPostSkillController, deletePostSkillController, syncSiteDataController, getSiteDataController, generateAiContentController, getGenerationJobController, deleteGenerationJobController, deleteAllGenerationJobsController, listGenerationJobsController, updateJobResultController, listModelsController, generateImagesController, serveImageController, } from "./wordpress.controller.js";
+import { generateContentController, connectSiteController, disconnectSiteController, getSitesController, getSiteController, publishPostController, getPostsController, syncPostsController, deletePostController, listPostSkillsController, uploadPostSkillController, deletePostSkillController, syncSiteDataController, getSiteDataController, generateAiContentController, getGenerationJobController, deleteGenerationJobController, deleteAllGenerationJobsController, listGenerationJobsController, updateJobResultController, listModelsController, generateImagesController, serveImageController, listContentFilesController, suggestTopicsController, deleteContentFileController, } from "./wordpress.controller.js";
 import { requireAuth } from "../auth/auth.middleware.js";
 export const wordpressRouter = Router();
 // Legacy OpenAI generation
@@ -30,6 +30,10 @@ wordpressRouter.delete("/generation-jobs/:jobId", requireAuth, deleteGenerationJ
 wordpressRouter.patch("/generation-jobs/:jobId/result", requireAuth, updateJobResultController);
 // AI models
 wordpressRouter.get("/models", requireAuth, listModelsController);
+// Content files (saved pillar/cluster pages from Quasar MCP)
+wordpressRouter.get("/content-files", requireAuth, listContentFilesController);
+wordpressRouter.post("/content-files/:fileId/suggest-topics", requireAuth, suggestTopicsController);
+wordpressRouter.delete("/content-files/:fileId", requireAuth, deleteContentFileController);
 // Image generation via OpenAI gpt-image-2
 wordpressRouter.post("/generate-images", requireAuth, generateImagesController);
 // Serve S3 images (public, no auth — for img tags)

@@ -7,6 +7,7 @@ import helmet from "helmet";
 import { ZodError } from "zod";
 import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
+import { AuthError } from "./modules/auth/auth.service.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { agentRouter } from "./modules/agent/agent.routes.js";
 import { googleRouter } from "./modules/google/google.routes.js";
@@ -17,6 +18,10 @@ import { wordpressRouter } from "./modules/wordpress/wordpress.routes.js";
 import { brandingRouter } from "./modules/branding/branding.routes.js";
 import { aiProviderRouter } from "./modules/ai-provider/ai-provider.routes.js";
 import { keywordResearchRouter } from "./modules/keyword-research/keyword-research.routes.js";
+import { keywordMcpRouter } from "./modules/keyword-research/keyword-mcp.routes.js";
+import { mcpConnectionsRouter } from "./modules/mcp-connections/mcp-connections.routes.js";
+import { webBuilderRouter } from "./modules/web-builder/web-builder.routes.js";
+import { cronRouter } from "./modules/cron/cron.routes.js";
 const require = createRequire(import.meta.url);
 const pinoHttp = require("pino-http");
 const allowedOrigins = [
@@ -77,10 +82,20 @@ export function createApp() {
     app.use("/api/branding", brandingRouter);
     app.use("/api/ai-provider", aiProviderRouter);
     app.use("/api/keyword-research", keywordResearchRouter);
+    app.use("/api/keyword-mcp", keywordMcpRouter);
+    app.use("/api/mcp-connections", mcpConnectionsRouter);
+    app.use("/api/web-builder", webBuilderRouter);
+    app.use("/api/cron", cronRouter);
     app.use((error, _request, response, _next) => {
+        if (error instanceof AuthError) {
+            response.status(error.statusCode).json({ message: error.message });
+            return;
+        }
         if (error instanceof ZodError) {
+            const firstIssue = error.issues[0];
+            const message = firstIssue?.message ?? "Validation failed.";
             response.status(400).json({
-                message: "Validation failed.",
+                message,
                 issues: error.flatten(),
             });
             return;

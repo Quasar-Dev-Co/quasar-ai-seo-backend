@@ -1,7 +1,9 @@
 import bcrypt from "bcryptjs";
+import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
+import { emailService } from "../email/email.service.js";
 import { authRepository } from "./auth.repository.js";
 export class AuthError extends Error {
     statusCode;
@@ -17,11 +19,42 @@ function signToken(user) {
         expiresIn: env.JWT_EXPIRES_IN,
     });
 }
+// --- Simple in-memory rate limiter for login attempts ---
+// Tracks failed attempts per email. Locks for LOCKOUT_WINDOW_MS after MAX_ATTEMPTS.
+const MAX_ATTEMPTS = 5;
+const LOCKOUT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const attemptStore = new Map();
+function checkRateLimit(email) {
+    const key = email.toLowerCase();
+    const entry = attemptStore.get(key);
+    if (entry?.lockedUntil && entry.lockedUntil > Date.now()) {
+        const waitSec = Math.ceil((entry.lockedUntil - Date.now()) / 1000);
+        const waitMin = Math.max(1, Math.ceil(waitSec / 60));
+        throw new AuthError(`Too many login attempts. Please try again in ${waitMin} minute${waitMin > 1 ? "s" : ""}.`, 429);
+    }
+}
+function recordFailedAttempt(email) {
+    const key = email.toLowerCase();
+    const now = Date.now();
+    const entry = attemptStore.get(key);
+    if (!entry || (entry.lockedUntil && entry.lockedUntil <= now)) {
+        attemptStore.set(key, { count: 1, firstAt: now });
+        return;
+    }
+    entry.count += 1;
+    if (entry.count >= MAX_ATTEMPTS) {
+        entry.lockedUntil = now + LOCKOUT_WINDOW_MS;
+        logger.warn({ email }, "Login locked due to too many failed attempts");
+    }
+}
+function clearAttempts(email) {
+    attemptStore.delete(email.toLowerCase());
+}
 export const authService = {
     async signup(payload) {
         const existing = await authRepository.findByEmail(payload.email);
         if (existing) {
-            throw new AuthError("An account with this email already exists.", 409);
+            throw new AuthError("An account with this email already exists. Sign in instead?", 409);
         }
         const passwordHash = await bcrypt.hash(payload.password, env.BCRYPT_ROUNDS);
         const user = await authRepository.create({
@@ -38,14 +71,18 @@ export const authService = {
         };
     },
     async login(payload) {
+        checkRateLimit(payload.email);
         const user = await authRepository.findByEmail(payload.email);
         if (!user) {
-            throw new AuthError("Invalid email or password.", 401);
+            recordFailedAttempt(payload.email);
+            throw new AuthError("No account found with this email address. Create one for free?", 404);
         }
         const valid = await bcrypt.compare(payload.password, user.passwordHash);
         if (!valid) {
-            throw new AuthError("Invalid email or password.", 401);
+            recordFailedAttempt(payload.email);
+            throw new AuthError("Incorrect password. Try again or reset it.", 401);
         }
+        clearAttempts(payload.email);
         const userRecord = {
             id: user.id,
             email: user.email,
@@ -81,6 +118,41 @@ export const authService = {
         catch {
             throw new AuthError("Invalid or expired token.", 401);
         }
+    },
+    async forgotPassword(payload) {
+        const user = await authRepository.findByEmail(payload.email);
+        if (!user) {
+            throw new AuthError("No account found with this email address. Create one for free?", 404);
+        }
+        // Generate a secure random token (32 bytes = 64 hex chars)
+        const rawToken = crypto.randomBytes(32).toString("hex");
+        const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+        const expiresAt = new Date(Date.now() + 30 * 60 * 1000); // 30 minutes
+        await authRepository.setResetToken(user.id, tokenHash, expiresAt);
+        const resetLink = `${env.FRONTEND_URL}/reset-password?token=${rawToken}`;
+        const emailResult = await emailService.sendPasswordResetEmail(user.email, resetLink);
+        logger.info({ userId: user.id, email: user.email, sent: emailResult.sent }, "Password reset requested");
+        // In dev mode (no SMTP) or if email failed, return the link so it can be tested
+        if (!emailResult.sent) {
+            return { sent: false, devResetLink: resetLink };
+        }
+        return { sent: true };
+    },
+    async resetPassword(payload) {
+        const tokenHash = crypto.createHash("sha256").update(payload.token).digest("hex");
+        const user = await authRepository.findByResetToken(tokenHash);
+        if (!user) {
+            throw new AuthError("Invalid or expired reset token. Please request a new one.", 400);
+        }
+        if (user.resetTokenExpires && user.resetTokenExpires < new Date()) {
+            // Clear expired token
+            await authRepository.clearResetToken(user.id);
+            throw new AuthError("This reset link has expired. Please request a new one.", 400);
+        }
+        const passwordHash = await bcrypt.hash(payload.password, env.BCRYPT_ROUNDS);
+        await authRepository.updatePasswordAndClearToken(user.id, passwordHash);
+        logger.info({ userId: user.id, email: user.email }, "Password reset completed");
+        return { success: true };
     },
 };
 //# sourceMappingURL=auth.service.js.map

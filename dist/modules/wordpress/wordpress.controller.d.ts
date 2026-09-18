@@ -13,6 +13,9 @@ export declare function deletePostSkillController(request: Request, response: Re
 export declare function syncSiteDataController(request: Request, response: Response): Promise<void>;
 export declare function getSiteDataController(request: Request, response: Response): Promise<void>;
 export declare function generateAiContentController(request: Request, response: Response): Promise<void>;
+export declare function listContentFilesController(request: Request, response: Response): Promise<void>;
+export declare function suggestTopicsController(request: Request, response: Response): Promise<void>;
+export declare function deleteContentFileController(request: Request, response: Response): Promise<void>;
 export declare function getGenerationJobController(request: Request, response: Response): Promise<void>;
 export declare function deleteGenerationJobController(request: Request, response: Response): Promise<void>;
 export declare function deleteAllGenerationJobsController(request: Request, response: Response): Promise<void>;

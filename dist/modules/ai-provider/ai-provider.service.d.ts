@@ -88,7 +88,9 @@ export declare const aiProviderService: {
     }>;
     /**
      * List available models from the user's configured provider.
-     * Returns a curated list of popular models for each provider.
+     * Merges the curated list with any new models discovered by the
+     * cron sync job — so newly released models appear in the dropdowns
+     * automatically without waiting for a curated list update.
      */
     listModels(userId: string): Promise<Array<{
         id: string;
@@ -102,4 +104,94 @@ export declare const aiProviderService: {
      * Get the default model for a provider.
      */
     getProviderDefaultModel(provider: "openai" | "openrouter"): string;
+    /**
+     * Fetch all models from OpenAI's /v1/models endpoint.
+     * Uses the server-level OPENAI_API_KEY (cron runs without a user context).
+     */
+    fetchOpenaiModels(): Promise<Array<{
+        modelId: string;
+        modelName: string | null;
+        contextLength: number | null;
+        inputCostPer1M: number | null;
+        outputCostPer1M: number | null;
+        isFree: boolean;
+    }>>;
+    /**
+     * Fetch all models from OpenRouter's /v1/models endpoint.
+     * OpenRouter returns pricing and context length in the response.
+     * No API key required for the models list endpoint.
+     */
+    fetchOpenrouterModels(): Promise<Array<{
+        modelId: string;
+        modelName: string | null;
+        contextLength: number | null;
+        inputCostPer1M: number | null;
+        outputCostPer1M: number | null;
+        isFree: boolean;
+    }>>;
+    /**
+     * Sync models from both providers into the AiModel table.
+     * Only inserts NEW models that don't already exist. Updates lastSeenAt
+     * for existing models. Returns a summary of what was inserted.
+     */
+    syncModels(): Promise<{
+        openai: {
+            total: number;
+            new: number;
+        };
+        openrouter: {
+            total: number;
+            new: number;
+        };
+        newModels: Array<{
+            provider: string;
+            modelId: string;
+            modelName: string | null;
+            inputCostPer1M: number | null;
+            outputCostPer1M: number | null;
+            isFree: boolean;
+            discoveredAt: Date;
+        }>;
+    }>;
+    /**
+     * List all discovered models from the database, newest first.
+     */
+    listDiscoveredModels(filters?: {
+        provider?: string;
+        onlyNew?: boolean;
+        limit?: number;
+    }): Promise<Array<{
+        id: string;
+        provider: string;
+        modelId: string;
+        modelName: string | null;
+        contextLength: number | null;
+        inputCostPer1M: number | null;
+        outputCostPer1M: number | null;
+        isFree: boolean;
+        discoveredAt: Date;
+        lastSeenAt: Date;
+    }>>;
+    /**
+     * Get models discovered in the last 7 days (for the "new models" view).
+     */
+    getRecentModels(days?: number): Promise<Array<{
+        id: string;
+        provider: string;
+        modelId: string;
+        modelName: string | null;
+        contextLength: number | null;
+        inputCostPer1M: number | null;
+        outputCostPer1M: number | null;
+        isFree: boolean;
+        discoveredAt: Date;
+        lastSeenAt: Date;
+    }>>;
+    /**
+     * Get the user's OpenAI API key specifically (regardless of which provider is active).
+     * Used by features that only work with OpenAI (e.g. image generation).
+     * Falls back to the server-level OPENAI_API_KEY if the user has no OpenAI key saved.
+     * Returns null if neither is available.
+     */
+    getOpenAiApiKey(userId: string): Promise<string | null>;
 };

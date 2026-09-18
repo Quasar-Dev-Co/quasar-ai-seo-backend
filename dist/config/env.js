@@ -38,6 +38,17 @@ const envSchema = z.object({
     AWS_S3_BUCKET: z.string().optional(),
     AWS_S3_IMAGES_PREFIX: z.string().default("generated-images/"),
     AWS_S3_LOGOS_PREFIX: z.string().default("branding-logos/"),
+    SERPAPI_KEY: z.string().optional(),
+    CRON_SECRET: z.string().optional(),
+    // Email (SMTP) for password reset and transactional emails
+    SMTP_HOST: z.string().optional(),
+    SMTP_PORT: z.coerce.number().int().positive().default(587),
+    SMTP_SECURE: z.coerce.boolean().default(false),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASS: z.string().optional(),
+    SMTP_FROM: z.string().optional(),
+    SMTP_FROM_EMAIL: z.string().optional(),
+    SMTP_FROM_NAME: z.string().optional(),
 });
 export const env = envSchema.parse(process.env);
 //# sourceMappingURL=env.js.map

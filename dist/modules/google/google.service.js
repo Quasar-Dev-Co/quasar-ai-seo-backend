@@ -13,6 +13,143 @@ function mapSheetStatus(value) {
         return "in_progress";
     return "todo";
 }
+async function getSheetGridId(accessToken, spreadsheetId, sheetTabName) {
+    const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!res.ok)
+        return null;
+    const data = (await res.json());
+    const sheet = data.sheets?.find((s) => s.properties.title === sheetTabName) ?? data.sheets?.[0];
+    return sheet?.properties.sheetId ?? null;
+}
+async function runSheetBatchUpdate(accessToken, spreadsheetId, requests) {
+    const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ requests }),
+    });
+    if (!res.ok) {
+        const errText = await res.text();
+        // Formatting is cosmetic — don't fail the whole request if a batchUpdate call has issues
+        logger.warn({ errText }, "Google Sheets formatting request had issues (non-fatal)");
+    }
+}
+/**
+ * Applies clean, professional header/body formatting to a task sheet:
+ * bold white-on-navy header row, frozen header, sensible row height,
+ * readable body font, and auto-sized columns. Safe to call repeatedly
+ * (idempotent — does not add banding).
+ */
+async function formatTaskSheet(accessToken, spreadsheetId, sheetTabName, columnCount) {
+    const sheetId = await getSheetGridId(accessToken, spreadsheetId, sheetTabName);
+    if (sheetId === null)
+        return;
+    await runSheetBatchUpdate(accessToken, spreadsheetId, [
+        // Header row styling: navy background, white bold text
+        {
+            repeatCell: {
+                range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: columnCount },
+                cell: {
+                    userEnteredFormat: {
+                        backgroundColor: { red: 0.06, green: 0.11, blue: 0.24 },
+                        textFormat: {
+                            foregroundColor: { red: 1, green: 1, blue: 1 },
+                            bold: true,
+                            fontSize: 10,
+                        },
+                        verticalAlignment: "MIDDLE",
+                        horizontalAlignment: "LEFT",
+                        wrapStrategy: "WRAP",
+                    },
+                },
+                fields: "userEnteredFormat(backgroundColor,textFormat,verticalAlignment,horizontalAlignment,wrapStrategy)",
+            },
+        },
+        // Freeze the header row
+        {
+            updateSheetProperties: {
+                properties: { sheetId, gridProperties: { frozenRowCount: 1 } },
+                fields: "gridProperties.frozenRowCount",
+            },
+        },
+        // Row height for header
+        {
+            updateDimensionProperties: {
+                range: { sheetId, dimension: "ROWS", startIndex: 0, endIndex: 1 },
+                properties: { pixelSize: 36 },
+                fields: "pixelSize",
+            },
+        },
+        // Default font for the whole sheet body
+        {
+            repeatCell: {
+                range: { sheetId, startRowIndex: 1, startColumnIndex: 0, endColumnIndex: columnCount },
+                cell: {
+                    userEnteredFormat: {
+                        textFormat: { fontSize: 10 },
+                        verticalAlignment: "MIDDLE",
+                        wrapStrategy: "WRAP",
+                    },
+                },
+                fields: "userEnteredFormat(textFormat,verticalAlignment,wrapStrategy)",
+            },
+        },
+        // Fixed, readable column widths (wide enough that header text doesn't wrap/squish)
+        ...TASK_SHEET_COLUMN_WIDTHS.slice(0, columnCount).map((pixelSize, index) => ({
+            updateDimensionProperties: {
+                range: { sheetId, dimension: "COLUMNS", startIndex: index, endIndex: index + 1 },
+                properties: { pixelSize },
+                fields: "pixelSize",
+            },
+        })),
+    ]);
+}
+// Wide enough that header labels sit on a single line and body text stays readable
+const TASK_SHEET_COLUMN_WIDTHS = [110, 220, 140, 140, 260, 100, 130, 220, 160, 160];
+/**
+ * Adds alternating row banding for readability. Only call this ONCE
+ * (e.g. right after sheet creation) — calling it again on a range that
+ * already has banding will fail (harmlessly logged as a warning).
+ *
+ * IMPORTANT: no `headerColor` is set here — Sheets treats that as a
+ * special stripe on the FIRST ROW OF THE BANDED RANGE (i.e. the first
+ * data row, not the sheet's actual header row), which would incorrectly
+ * paint the first task row navy. Plain alternating bands only.
+ */
+async function addTaskSheetBanding(accessToken, spreadsheetId, sheetTabName, columnCount) {
+    const sheetId = await getSheetGridId(accessToken, spreadsheetId, sheetTabName);
+    if (sheetId === null)
+        return;
+    // Remove any existing (possibly mis-configured) banding on this sheet first,
+    // so we can safely re-apply a corrected version — Sheets rejects addBanding
+    // if a banded range already overlaps the target range.
+    const metaRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets(properties.sheetId,bandedRanges.bandedRangeId,bandedRanges.range.sheetId)`, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (metaRes.ok) {
+        const meta = (await metaRes.json());
+        const sheet = meta.sheets?.find((s) => s.properties.sheetId === sheetId);
+        const existingBandingIds = sheet?.bandedRanges?.map((b) => b.bandedRangeId) ?? [];
+        if (existingBandingIds.length > 0) {
+            await runSheetBatchUpdate(accessToken, spreadsheetId, existingBandingIds.map((bandedRangeId) => ({
+                deleteBanding: { bandedRangeId },
+            })));
+        }
+    }
+    await runSheetBatchUpdate(accessToken, spreadsheetId, [
+        {
+            addBanding: {
+                bandedRange: {
+                    range: { sheetId, startRowIndex: 1, startColumnIndex: 0, endColumnIndex: columnCount },
+                    rowProperties: {
+                        firstBandColor: { red: 1, green: 1, blue: 1 },
+                        secondBandColor: { red: 0.96, green: 0.97, blue: 0.99 },
+                    },
+                },
+            },
+        },
+    ]);
+}
 async function getValidAccessToken(userId) {
     const conn = await googleRepository.getConnection(userId);
     if (!conn) {
@@ -246,6 +383,144 @@ export const googleService = {
             position: r.position,
         }));
     },
+    /**
+     * Generic Search Console query by any dimension(s).
+     * Supports: query, page, country, device, searchAppearance
+     * Also supports searchType filter (web, image, video, news, discover, googleNews)
+     * and dimensionFilterGroups for advanced filtering.
+     */
+    async getSearchConsoleByDimension(userId, siteUrl, startDate, endDate, options) {
+        const accessToken = await getValidAccessToken(userId);
+        const body = {
+            startDate,
+            endDate,
+            dimensions: options.dimensions,
+            rowLimit: options.rowLimit ?? 1000,
+        };
+        if (options.searchType && options.searchType !== "web") {
+            body.type = options.searchType;
+        }
+        if (options.filters && options.filters.length > 0) {
+            body.dimensionFilterGroups = [
+                {
+                    groupType: "and",
+                    filters: options.filters.map((f) => ({
+                        dimension: f.dimension,
+                        operator: f.operator,
+                        expression: f.expression,
+                    })),
+                },
+            ];
+        }
+        const res = await fetch(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+            const errText = await res.text();
+            logger.error({ errText }, "Search Console dimension query failed");
+            throw new GoogleServiceError("Failed to fetch Search Console data.", 502);
+        }
+        const data = (await res.json());
+        return (data.rows ?? []).map((r) => ({
+            keys: r.keys,
+            clicks: r.clicks,
+            impressions: r.impressions,
+            ctr: r.ctr,
+            position: r.position,
+        }));
+    },
+    /**
+     * URL Inspection — check index status of a specific URL.
+     */
+    async inspectUrl(userId, siteUrl, inspectionUrl) {
+        const accessToken = await getValidAccessToken(userId);
+        const res = await fetch("https://searchconsole.googleapis.com/v1/urlInspection/index:inspect", {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+                inspectionUrl,
+                siteUrl,
+                languageCode: "en-US",
+            }),
+        });
+        if (!res.ok) {
+            const errText = await res.text();
+            logger.error({ errText }, "URL Inspection API failed");
+            throw new GoogleServiceError("Failed to inspect URL.", 502);
+        }
+        const data = (await res.json());
+        return data.inspectionResult ?? null;
+    },
+    /**
+     * List sitemaps for a Search Console property.
+     */
+    async getSitemaps(userId, siteUrl) {
+        const accessToken = await getValidAccessToken(userId);
+        const res = await fetch(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/sitemaps`, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (!res.ok) {
+            const errText = await res.text();
+            logger.error({ errText }, "Sitemaps API failed");
+            throw new GoogleServiceError("Failed to fetch sitemaps.", 502);
+        }
+        const data = (await res.json());
+        return (data.sitemap ?? []).map((s) => ({
+            path: s.path,
+            lastSubmitted: s.lastSubmitted ?? null,
+            lastDownloaded: s.lastDownloaded ?? null,
+            isPending: s.isPending ?? false,
+            isSitemapsIndex: s.isSitemapsIndex ?? false,
+            type: s.type ?? "unknown",
+            errors: s.errors ?? "0",
+            warnings: s.warnings ?? "0",
+            contents: s.contents ?? [],
+        }));
+    },
+    /**
+     * Submit a sitemap to Search Console.
+     */
+    async submitSitemap(userId, siteUrl, feedpath) {
+        const accessToken = await getValidAccessToken(userId);
+        const res = await fetch(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/sitemaps/${encodeURIComponent(feedpath)}`, {
+            method: "PUT",
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ path: feedpath }),
+        });
+        if (!res.ok) {
+            const errText = await res.text();
+            logger.error({ errText }, "Submit sitemap API failed");
+            throw new GoogleServiceError("Failed to submit sitemap.", 502);
+        }
+        return { success: true };
+    },
+    /**
+     * Delete a sitemap from Search Console.
+     */
+    async deleteSitemap(userId, siteUrl, feedpath) {
+        const accessToken = await getValidAccessToken(userId);
+        const res = await fetch(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/sitemaps/${encodeURIComponent(feedpath)}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (!res.ok) {
+            const errText = await res.text();
+            logger.error({ errText }, "Delete sitemap API failed");
+            throw new GoogleServiceError("Failed to delete sitemap.", 502);
+        }
+        return { success: true };
+    },
     async getAnalyticsProperties(userId) {
         const accessToken = await getValidAccessToken(userId);
         const res = await fetch("https://analyticsadmin.googleapis.com/v1beta/accountSummaries", {
@@ -317,6 +592,107 @@ export const googleService = {
         }
         return { rows, totals };
     },
+    /**
+     * GA4 multi-dimension report — query by any dimensions with any metrics.
+     * Supports comparison (two date ranges), filtering, and ordering.
+     */
+    async getAnalyticsReport(userId, propertyId, options) {
+        const accessToken = await getValidAccessToken(userId);
+        const dateRanges = [
+            { startDate: options.startDate, endDate: options.endDate },
+        ];
+        if (options.prevStartDate && options.prevEndDate) {
+            dateRanges.push({ startDate: options.prevStartDate, endDate: options.prevEndDate });
+        }
+        const body = {
+            dateRanges,
+            dimensions: options.dimensions.map(d => ({ name: d })),
+            metrics: options.metrics.map(m => ({ name: m })),
+            limit: String(options.limit ?? 50),
+        };
+        if (options.dimensionFilter) {
+            body.dimensionFilter = {
+                filter: {
+                    fieldName: options.dimensionFilter.fieldName,
+                    stringFilter: {
+                        value: options.dimensionFilter.stringFilter.value,
+                        matchType: options.dimensionFilter.stringFilter.matchType ?? "EXACT",
+                    },
+                },
+            };
+        }
+        if (options.orderBys && options.orderBys.length > 0) {
+            body.orderBys = options.orderBys.map(o => ({
+                metric: { metricName: o.metric.metricName },
+                desc: o.desc,
+            }));
+        }
+        else {
+            // Default: order by first metric descending
+            body.orderBys = [{ metric: { metricName: options.metrics[0] }, desc: true }];
+        }
+        const res = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runReport`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+            const errText = await res.text();
+            logger.error({ errText }, "Analytics report API failed");
+            throw new GoogleServiceError("Failed to fetch Analytics report.", 502);
+        }
+        const data = (await res.json());
+        const rows = (data.rows ?? []).map(r => ({
+            dimensionValues: r.dimensionValues.map(dv => dv.value ?? ""),
+            metricValues: r.metricValues.map(mv => Number(mv.value ?? 0)),
+        }));
+        const totals = data.totals?.[0]?.metricValues?.map((m, i) => ({
+            metric: options.metrics[i],
+            value: Number(m.value ?? 0),
+        })) ?? [];
+        return { rows, totals, metrics: options.metrics, dimensions: options.dimensions };
+    },
+    /**
+     * GA4 Realtime report — current active users.
+     */
+    async getRealtimeReport(userId, propertyId) {
+        const accessToken = await getValidAccessToken(userId);
+        const res = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runRealtimeReport`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+                dimensions: [{ name: "country" }],
+                metrics: [
+                    { name: "activeUsers" },
+                    { name: "screenPageViews" },
+                ],
+            }),
+        });
+        if (!res.ok) {
+            const errText = await res.text();
+            logger.error({ errText }, "Realtime report API failed");
+            throw new GoogleServiceError("Failed to fetch realtime report.", 502);
+        }
+        const data = (await res.json());
+        const totalActiveUsers = data.totals?.[0]?.metricValues?.[0]?.value
+            ? Number(data.totals[0].metricValues[0].value)
+            : 0;
+        const totalPageViews = data.totals?.[0]?.metricValues?.[1]?.value
+            ? Number(data.totals[0].metricValues[1].value)
+            : 0;
+        const byCountry = (data.rows ?? []).map(r => ({
+            country: r.dimensionValues[0]?.value ?? "Unknown",
+            activeUsers: Number(r.metricValues[0]?.value ?? 0),
+            pageViews: Number(r.metricValues[1]?.value ?? 0),
+        }));
+        return { totalActiveUsers, totalPageViews, byCountry };
+    },
     async getSheets(userId) {
         const records = await googleRepository.getSheetRecords(userId);
         return records.map((r) => ({
@@ -352,10 +728,6 @@ export const googleService = {
             "Feedback",
             "Feedback doc",
         ];
-        const sampleRows = [
-            ["", "Fix Page Console Errors", "example.com", "Technical SEO", "Resolve indexing, coverage, mobile usability, and enhancement errors", "Solved", "", "", "", ""],
-            ["", "Bulk delete all forum pages", "example.com", "Technical SEO", "Remove 404, redirected, duplicate, and noindex URLs from sitemap", "Solved", "", "", "", ""],
-        ];
         const taskRows = tasks.map((t) => [
             t.dueDate ?? "",
             t.title ?? "",
@@ -368,8 +740,13 @@ export const googleService = {
             t.assignee ?? "",
             t.tags ? String(t.tags) : "",
         ]);
-        const values = [headers, ...sampleRows, ...taskRows];
-        const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(sheetTabName)}!A1:J${values.length}?valueInputOption=USER_ENTERED`, {
+        const values = [headers, ...taskRows];
+        // Clear the sheet first so removed/reordered tasks don't leave stale rows behind
+        // The range (e.g. "Tasks!A1:J5000") must be fully URL-encoded, with :clear appended after
+        const clearRange = encodeURIComponent(`${sheetTabName}!A1:J5000`);
+        await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${clearRange}:clear`, { method: "POST", headers: { Authorization: `Bearer ${accessToken}` } });
+        const writeRange = encodeURIComponent(`${sheetTabName}!A1:J${values.length}`);
+        const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${writeRange}?valueInputOption=USER_ENTERED`, {
             method: "PUT",
             headers: {
                 Authorization: `Bearer ${accessToken}`,
@@ -382,6 +759,9 @@ export const googleService = {
             logger.error({ errText }, "Google Sheets write audit template failed");
             throw new GoogleServiceError("Failed to write audit template to Google Sheet.", 502);
         }
+        await formatTaskSheet(accessToken, spreadsheetId, sheetTabName, headers.length);
+        // Best-effort — no-op / harmless warning if banding already exists on this sheet
+        await addTaskSheetBanding(accessToken, spreadsheetId, sheetTabName, headers.length);
         return { success: true };
     },
     async importTasksFromSheet(userId, spreadsheetId, range = "A1:Z1000") {
@@ -433,6 +813,10 @@ export const googleService = {
     },
     async writeTasksToSheet(userId, spreadsheetId, tasks) {
         const accessToken = await getValidAccessToken(userId);
+        // Look up the correct tab name from the stored sheet record — the sheet was
+        // created with a user-specified tab name (default "Tasks"), NOT "Sheet1".
+        const record = await googleRepository.getSheetRecords(userId).then((rows) => rows.find((r) => r.spreadsheetId === spreadsheetId));
+        const sheetTabName = record?.sheetTabName ?? "Tasks";
         const headers = ["ID", "Title", "Description", "Assignee", "Priority", "Status", "Work Type", "Website", "Due Date", "Progress", "Tags"];
         const values = [
             headers,
@@ -450,7 +834,11 @@ export const googleService = {
                 t.tags ?? "",
             ]),
         ];
-        const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Sheet1!A1:K${values.length}?valueInputOption=RAW`, {
+        // Clear first to remove stale rows, then write
+        const clearRange = encodeURIComponent(`${sheetTabName}!A1:K5000`);
+        await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${clearRange}:clear`, { method: "POST", headers: { Authorization: `Bearer ${accessToken}` } });
+        const writeRange = encodeURIComponent(`${sheetTabName}!A1:K${values.length}`);
+        const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${writeRange}?valueInputOption=RAW`, {
             method: "PUT",
             headers: {
                 Authorization: `Bearer ${accessToken}`,
@@ -463,6 +851,8 @@ export const googleService = {
             logger.error({ errText }, "Google Sheets API write failed");
             throw new GoogleServiceError("Failed to write to Google Sheet.", 502);
         }
+        // Apply the same clean formatting as writeAuditTemplate
+        await formatTaskSheet(accessToken, spreadsheetId, sheetTabName, headers.length);
         const data = (await res.json());
         return { updatedCells: data.updatedCells ?? 0, rowsWritten: values.length };
     },
@@ -489,15 +879,29 @@ export const googleService = {
             throw new GoogleServiceError("Failed to create Google Sheet.", 502);
         }
         const data = (await res.json());
+        const sheetTabName = options?.sheetTabName ?? "Tasks";
         await googleRepository.createSheetRecord({
             userId,
             spreadsheetId: data.spreadsheetId,
             title,
             spreadsheetUrl: data.spreadsheetUrl,
-            sheetTabName: options?.sheetTabName ?? "Tasks",
+            sheetTabName,
             locale: options?.locale ?? "en_US",
             timeZone: options?.timeZone ?? "UTC",
         });
+        // Write the header row immediately and apply clean formatting so the
+        // sheet looks designed from the moment it's created, before any tasks sync
+        const headers = [
+            "Date", "Task / Page", "For", "Type", "Outline",
+            "Status", "Completed Date", "What has been done", "Feedback", "Feedback doc",
+        ];
+        await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${data.spreadsheetId}/values/${encodeURIComponent(sheetTabName)}!A1:J1?valueInputOption=USER_ENTERED`, {
+            method: "PUT",
+            headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ values: [headers] }),
+        });
+        await formatTaskSheet(accessToken, data.spreadsheetId, sheetTabName, headers.length);
+        await addTaskSheetBanding(accessToken, data.spreadsheetId, sheetTabName, headers.length);
         return {
             spreadsheetId: data.spreadsheetId,
             spreadsheetUrl: data.spreadsheetUrl,

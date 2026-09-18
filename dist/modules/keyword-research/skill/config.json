@@ -1,0 +1,12 @@
+{
+  "email": {
+    "recipient": "helloatjh@gmail.com",
+    "gmail_credentials_path": "./credentials.json",
+    "gmail_token_path": "./token.json"
+  },
+  "branding": {
+    "company_name": "QuasarAISEO",
+    "team_name": "Team Quasara",
+    "footer_text": "The Future of Search & AI Visibility"
+  }
+}

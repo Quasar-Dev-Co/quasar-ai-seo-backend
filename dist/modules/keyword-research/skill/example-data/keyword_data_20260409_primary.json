@@ -1,0 +1,2513 @@
+{
+  "meta": {
+    "niche": "CRM Software",
+    "location": "London",
+    "industry_type": "saas",
+    "generated_at": "2026-04-09T01:28:34+00:00",
+    "data_source": "dataforseo",
+    "total_keywords": 545,
+    "total_monthly_volume": 892670,
+    "avg_cpc": 18.45,
+    "top_opportunity": {
+      "keyword": "crm software uk",
+      "volume": 1300
+    },
+    "highest_cpc": {
+      "keyword": "best crm software for small business",
+      "cpc": 58.2
+    },
+    "competitor_count": 8,
+    "has_location_data": false,
+    "market_population": 8982000,
+    "market_description": "UK CRM market driven by London-based SMEs, agencies, and enterprise companies",
+    "location_count": 20
+  },
+  "primary_keywords": [
+    {
+      "keyword": "crm software",
+      "volume": 9900,
+      "kd": 72,
+      "cpc": 42.5,
+      "intent": "Commercial",
+      "priority": "Critical",
+      "serp_features": [
+        "Featured Snippet",
+        "People Also Ask",
+        "AI Overview"
+      ],
+      "recommended_page": "/crm-solutions"
+    },
+    {
+      "keyword": "crm system",
+      "volume": 8100,
+      "kd": 70,
+      "cpc": 38.9,
+      "intent": "Commercial",
+      "priority": "Critical",
+      "serp_features": [
+        "Featured Snippet",
+        "People Also Ask"
+      ],
+      "recommended_page": "/crm-platform"
+    },
+    {
+      "keyword": "customer relationship management crm",
+      "volume": 40500,
+      "kd": 41,
+      "cpc": 35.2,
+      "intent": "Informational",
+      "priority": "Critical",
+      "serp_features": [
+        "Featured Snippet",
+        "AI Overview",
+        "Knowledge Panel"
+      ],
+      "recommended_page": "/what-is-crm"
+    },
+    {
+      "keyword": "crm solutions",
+      "volume": 3600,
+      "kd": 65,
+      "cpc": 40.1,
+      "intent": "Transactional",
+      "priority": "Critical",
+      "serp_features": [
+        "People Also Ask"
+      ],
+      "recommended_page": "/crm-solutions"
+    },
+    {
+      "keyword": "crm platform",
+      "volume": 4400,
+      "kd": 68,
+      "cpc": 36.8,
+      "intent": "Commercial",
+      "priority": "High",
+      "serp_features": [
+        "Featured Snippet",
+        "People Also Ask"
+      ],
+      "recommended_page": "/crm-platform"
+    },
+    {
+      "keyword": "crm tools",
+      "volume": 2900,
+      "kd": 60,
+      "cpc": 34.2,
+      "intent": "Commercial",
+      "priority": "High",
+      "serp_features": [
+        "People Also Ask",
+        "AI Overview"
+      ],
+      "recommended_page": "/crm-tools"
+    },
+    {
+      "keyword": "what is crm",
+      "volume": 18100,
+      "kd": 45,
+      "cpc": 6.64,
+      "intent": "Informational",
+      "priority": "Critical",
+      "serp_features": [
+        "Featured Snippet",
+        "AI Overview",
+        "Knowledge Panel"
+      ],
+      "recommended_page": "/what-is-crm"
+    },
+    {
+      "keyword": "crm uk",
+      "volume": 720,
+      "kd": 42,
+      "cpc": 37.45,
+      "intent": "Commercial",
+      "priority": "High",
+      "serp_features": [
+        "People Also Ask"
+      ],
+      "recommended_page": "/crm-uk"
+    },
+    {
+      "keyword": "crm software uk",
+      "volume": 1300,
+      "kd": 37,
+      "cpc": 37.45,
+      "intent": "Commercial",
+      "priority": "Critical",
+      "serp_features": [
+        "People Also Ask",
+        "Local Pack"
+      ],
+      "recommended_page": "/crm-uk"
+    },
+    {
+      "keyword": "uk crm system",
+      "volume": 390,
+      "kd": 37,
+      "cpc": 37.45,
+      "intent": "Commercial",
+      "priority": "High",
+      "serp_features": [
+        "People Also Ask"
+      ],
+      "recommended_page": "/crm-uk"
+    },
+    {
+      "keyword": "sales crm software",
+      "volume": 2400,
+      "kd": 62,
+      "cpc": 41.5,
+      "intent": "Transactional",
+      "priority": "Critical",
+      "serp_features": [
+        "Featured Snippet",
+        "People Also Ask"
+      ],
+      "recommended_page": "/sales-crm"
+    },
+    {
+      "keyword": "crm for small business",
+      "volume": 5400,
+      "kd": 58,
+      "cpc": 43.2,
+      "intent": "Transactional",
+      "priority": "Critical",
+      "serp_features": [
+        "Featured Snippet",
+        "People Also Ask",
+        "AI Overview"
+      ],
+      "recommended_page": "/small-business-crm"
+    },
+    {
+      "keyword": "best crm software",
+      "volume": 3600,
+      "kd": 75,
+      "cpc": 52.8,
+      "intent": "Commercial",
+      "priority": "Critical",
+      "serp_features": [
+        "Featured Snippet",
+        "People Also Ask",
+        "AI Overview"
+      ],
+      "recommended_page": "/best-crm-comparison"
+    },
+    {
+      "keyword": "cloud crm",
+      "volume": 1900,
+      "kd": 55,
+      "cpc": 32.1,
+      "intent": "Commercial",
+      "priority": "High",
+      "serp_features": [
+        "Featured Snippet"
+      ],
+      "recommended_page": "/cloud-crm"
+    },
+    {
+      "keyword": "crm for sales teams",
+      "volume": 1600,
+      "kd": 48,
+      "cpc": 45.3,
+      "intent": "Transactional",
+      "priority": "High",
+      "serp_features": [
+        "People Also Ask",
+        "AI Overview"
+      ],
+      "recommended_page": "/sales-crm"
+    },
+    {
+      "keyword": "crm system for small business",
+      "volume": 1300,
+      "kd": 52,
+      "cpc": 45.97,
+      "intent": "Transactional",
+      "priority": "Critical",
+      "serp_features": [
+        "Featured Snippet",
+        "People Also Ask"
+      ],
+      "recommended_page": "/small-business-crm"
+    },
+    {
+      "keyword": "crm tool for small business",
+      "volume": 1300,
+      "kd": 82,
+      "cpc": 45.97,
+      "intent": "Transactional",
+      "priority": "High",
+      "serp_features": [
+        "Featured Snippet",
+        "People Also Ask"
+      ],
+      "recommended_page": "/small-business-crm"
+    },
+    {
+      "keyword": "ai crm",
+      "volume": 880,
+      "kd": 35,
+      "cpc": 28.5,
+      "intent": "Commercial",
+      "priority": "High",
+      "serp_features": [
+        "Featured Snippet",
+        "AI Overview"
+      ],
+      "recommended_page": "/ai-crm"
+    },
+    {
+      "keyword": "crm for london",
+      "volume": 320,
+      "kd": 25,
+      "cpc": 22.8,
+      "intent": "Transactional",
+      "priority": "High",
+      "serp_features": [
+        "Local Pack",
+        "People Also Ask"
+      ],
+      "recommended_page": "/crm-london"
+    },
+    {
+      "keyword": "crm management",
+      "volume": 2200,
+      "kd": 50,
+      "cpc": 31.4,
+      "intent": "Commercial",
+      "priority": "High",
+      "serp_features": [
+        "Featured Snippet",
+        "AI Overview"
+      ],
+      "recommended_page": "/crm-management"
+    },
+    {
+      "keyword": "crm pricing",
+      "volume": 1600,
+      "kd": 45,
+      "cpc": 48.2,
+      "intent": "Transactional",
+      "priority": "High",
+      "serp_features": [
+        "People Also Ask"
+      ],
+      "recommended_page": "/pricing"
+    },
+    {
+      "keyword": "crm comparison",
+      "volume": 1000,
+      "kd": 55,
+      "cpc": 46.7,
+      "intent": "Commercial",
+      "priority": "High",
+      "serp_features": [
+        "Featured Snippet",
+        "AI Overview"
+      ],
+      "recommended_page": "/best-crm-comparison"
+    },
+    {
+      "keyword": "free crm software",
+      "volume": 4400,
+      "kd": 52,
+      "cpc": 49.73,
+      "intent": "Transactional",
+      "priority": "Critical",
+      "serp_features": [
+        "Featured Snippet",
+        "People Also Ask",
+        "AI Overview"
+      ],
+      "recommended_page": "/free-crm"
+    },
+    {
+      "keyword": "salesforce crm",
+      "volume": 22200,
+      "kd": 48,
+      "cpc": 28.9,
+      "intent": "Navigational",
+      "priority": "High",
+      "serp_features": [
+        "Knowledge Panel",
+        "AI Overview"
+      ],
+      "recommended_page": "/alternatives/salesforce"
+    },
+    {
+      "keyword": "hubspot crm",
+      "volume": 12100,
+      "kd": 42,
+      "cpc": 22.4,
+      "intent": "Navigational",
+      "priority": "High",
+      "serp_features": [
+        "Knowledge Panel"
+      ],
+      "recommended_page": "/alternatives/hubspot"
+    }
+  ],
+  "service_keywords": [
+    {
+      "category": "Core CRM Features",
+      "keyword": "contact management software",
+      "volume": 3600,
+      "kd": 58,
+      "cpc": 28.5,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/features/contact-management"
+    },
+    {
+      "category": "Core CRM Features",
+      "keyword": "pipeline management crm",
+      "volume": 1900,
+      "kd": 52,
+      "cpc": 38.2,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/features/pipeline-management"
+    },
+    {
+      "category": "Core CRM Features",
+      "keyword": "deal tracking software",
+      "volume": 880,
+      "kd": 45,
+      "cpc": 32.1,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/features/deal-tracking"
+    },
+    {
+      "category": "Core CRM Features",
+      "keyword": "lead management system",
+      "volume": 2400,
+      "kd": 60,
+      "cpc": 35.8,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/features/lead-management"
+    },
+    {
+      "category": "Core CRM Features",
+      "keyword": "customer database crm",
+      "volume": 720,
+      "kd": 40,
+      "cpc": 25.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/features/customer-database"
+    },
+    {
+      "category": "Core CRM Features",
+      "keyword": "crm dashboard",
+      "volume": 1000,
+      "kd": 38,
+      "cpc": 18.2,
+      "intent": "Informational",
+      "priority": "Medium",
+      "page_url_suggestion": "/features/dashboard"
+    },
+    {
+      "category": "Core CRM Features",
+      "keyword": "crm automation",
+      "volume": 4400,
+      "kd": 62,
+      "cpc": 42.3,
+      "intent": "Commercial",
+      "priority": "Critical",
+      "page_url_suggestion": "/features/automation"
+    },
+    {
+      "category": "Core CRM Features",
+      "keyword": "crm workflow management",
+      "volume": 880,
+      "kd": 42,
+      "cpc": 30.5,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/features/workflow"
+    },
+    {
+      "category": "Core CRM Features",
+      "keyword": "email integration crm",
+      "volume": 1300,
+      "kd": 48,
+      "cpc": 26.8,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/features/email-integration"
+    },
+    {
+      "category": "Core CRM Features",
+      "keyword": "crm calendar integration",
+      "volume": 480,
+      "kd": 35,
+      "cpc": 20.1,
+      "intent": "Commercial",
+      "priority": "Low",
+      "page_url_suggestion": "/features/calendar"
+    },
+    {
+      "category": "Core CRM Features",
+      "keyword": "crm reporting tools",
+      "volume": 1000,
+      "kd": 50,
+      "cpc": 32.4,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/features/reporting"
+    },
+    {
+      "category": "Core CRM Features",
+      "keyword": "crm analytics",
+      "volume": 1600,
+      "kd": 55,
+      "cpc": 35.9,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/features/analytics"
+    },
+    {
+      "category": "Sales Enablement",
+      "keyword": "sales pipeline software",
+      "volume": 1600,
+      "kd": 55,
+      "cpc": 44.2,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/sales/pipeline"
+    },
+    {
+      "category": "Sales Enablement",
+      "keyword": "sales tracking software",
+      "volume": 2200,
+      "kd": 52,
+      "cpc": 39.8,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/sales/tracking"
+    },
+    {
+      "category": "Sales Enablement",
+      "keyword": "sales management software",
+      "volume": 3600,
+      "kd": 58,
+      "cpc": 41.5,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/sales/management"
+    },
+    {
+      "category": "Sales Enablement",
+      "keyword": "crm for sales pipeline",
+      "volume": 720,
+      "kd": 42,
+      "cpc": 36.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/sales/pipeline"
+    },
+    {
+      "category": "Sales Enablement",
+      "keyword": "sales forecast tool",
+      "volume": 1900,
+      "kd": 50,
+      "cpc": 38.9,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/sales/forecasting"
+    },
+    {
+      "category": "Sales Enablement",
+      "keyword": "lead scoring software",
+      "volume": 880,
+      "kd": 48,
+      "cpc": 42.8,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/sales/lead-scoring"
+    },
+    {
+      "category": "Sales Enablement",
+      "keyword": "sales crm for small teams",
+      "volume": 390,
+      "kd": 35,
+      "cpc": 38.2,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "page_url_suggestion": "/sales/small-team-crm"
+    },
+    {
+      "category": "Sales Enablement",
+      "keyword": "quote and invoice crm",
+      "volume": 480,
+      "kd": 30,
+      "cpc": 25.6,
+      "intent": "Commercial",
+      "priority": "Low",
+      "page_url_suggestion": "/features/quoting"
+    },
+    {
+      "category": "Sales Enablement",
+      "keyword": "email tracking crm",
+      "volume": 1000,
+      "kd": 45,
+      "cpc": 33.2,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/features/email-tracking"
+    },
+    {
+      "category": "Marketing Automation",
+      "keyword": "crm marketing automation",
+      "volume": 2400,
+      "kd": 58,
+      "cpc": 45.3,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/marketing/automation"
+    },
+    {
+      "category": "Marketing Automation",
+      "keyword": "email marketing crm",
+      "volume": 3600,
+      "kd": 55,
+      "cpc": 38.7,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/marketing/email"
+    },
+    {
+      "category": "Marketing Automation",
+      "keyword": "crm with email marketing",
+      "volume": 1300,
+      "kd": 50,
+      "cpc": 40.2,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/marketing/email"
+    },
+    {
+      "category": "Marketing Automation",
+      "keyword": "lead nurturing software",
+      "volume": 720,
+      "kd": 52,
+      "cpc": 44.8,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/marketing/nurturing"
+    },
+    {
+      "category": "Marketing Automation",
+      "keyword": "campaign management crm",
+      "volume": 880,
+      "kd": 48,
+      "cpc": 42.1,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/marketing/campaigns"
+    },
+    {
+      "category": "Marketing Automation",
+      "keyword": "seo crm tool",
+      "volume": 260,
+      "kd": 28,
+      "cpc": 18.5,
+      "intent": "Commercial",
+      "priority": "Low",
+      "page_url_suggestion": "/marketing/seo"
+    },
+    {
+      "category": "Marketing Automation",
+      "keyword": "landing page crm",
+      "volume": 390,
+      "kd": 40,
+      "cpc": 22.3,
+      "intent": "Commercial",
+      "priority": "Low",
+      "page_url_suggestion": "/marketing/landing-pages"
+    },
+    {
+      "category": "Marketing Automation",
+      "keyword": "crm for lead generation",
+      "volume": 1300,
+      "kd": 55,
+      "cpc": 48.5,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/marketing/lead-gen"
+    },
+    {
+      "category": "Customer Service",
+      "keyword": "customer service crm",
+      "volume": 1900,
+      "kd": 52,
+      "cpc": 36.8,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/support/crm"
+    },
+    {
+      "category": "Customer Service",
+      "keyword": "help desk crm",
+      "volume": 1300,
+      "kd": 48,
+      "cpc": 34.2,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/support/helpdesk"
+    },
+    {
+      "category": "Customer Service",
+      "keyword": "ticket management crm",
+      "volume": 720,
+      "kd": 45,
+      "cpc": 30.1,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/support/ticketing"
+    },
+    {
+      "category": "Customer Service",
+      "keyword": "customer support software",
+      "volume": 2900,
+      "kd": 62,
+      "cpc": 40.5,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/support/software"
+    },
+    {
+      "category": "Customer Service",
+      "keyword": "live chat crm integration",
+      "volume": 480,
+      "kd": 40,
+      "cpc": 28.4,
+      "intent": "Commercial",
+      "priority": "Low",
+      "page_url_suggestion": "/support/live-chat"
+    },
+    {
+      "category": "Customer Service",
+      "keyword": "customer feedback tool",
+      "volume": 1000,
+      "kd": 42,
+      "cpc": 22.8,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/support/feedback"
+    },
+    {
+      "category": "AI & Advanced Features",
+      "keyword": "ai powered crm",
+      "volume": 1000,
+      "kd": 50,
+      "cpc": 38.9,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/features/ai-crm"
+    },
+    {
+      "category": "AI & Advanced Features",
+      "keyword": "crm chatbot",
+      "volume": 590,
+      "kd": 38,
+      "cpc": 24.5,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/features/chatbot"
+    },
+    {
+      "category": "AI & Advanced Features",
+      "keyword": "predictive analytics crm",
+      "volume": 720,
+      "kd": 45,
+      "cpc": 42.1,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/features/predictive-analytics"
+    },
+    {
+      "category": "AI & Advanced Features",
+      "keyword": "ai sales assistant",
+      "volume": 480,
+      "kd": 32,
+      "cpc": 28.6,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/features/ai-assistant"
+    },
+    {
+      "category": "AI & Advanced Features",
+      "keyword": "machine learning crm",
+      "volume": 390,
+      "kd": 35,
+      "cpc": 30.2,
+      "intent": "Commercial",
+      "priority": "Low",
+      "page_url_suggestion": "/features/ml-crm"
+    },
+    {
+      "category": "AI & Advanced Features",
+      "keyword": "automated crm follow up",
+      "volume": 590,
+      "kd": 38,
+      "cpc": 26.8,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/features/auto-followup"
+    },
+    {
+      "category": "Integration & API",
+      "keyword": "crm integrations",
+      "volume": 1600,
+      "kd": 52,
+      "cpc": 30.2,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/integrations"
+    },
+    {
+      "category": "Integration & API",
+      "keyword": "crm api",
+      "volume": 1900,
+      "kd": 40,
+      "cpc": 18.4,
+      "intent": "Navigational",
+      "priority": "Medium",
+      "page_url_suggestion": "/developers/api"
+    },
+    {
+      "category": "Integration & API",
+      "keyword": "crm zapier integration",
+      "volume": 720,
+      "kd": 35,
+      "cpc": 22.1,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/integrations/zapier"
+    },
+    {
+      "category": "Integration & API",
+      "keyword": "crm slack integration",
+      "volume": 480,
+      "kd": 30,
+      "cpc": 15.2,
+      "intent": "Commercial",
+      "priority": "Low",
+      "page_url_suggestion": "/integrations/slack"
+    },
+    {
+      "category": "Integration & API",
+      "keyword": "crm salesforce integration",
+      "volume": 590,
+      "kd": 42,
+      "cpc": 38.4,
+      "intent": "Commercial",
+      "priority": "Low",
+      "page_url_suggestion": "/integrations/salesforce"
+    },
+    {
+      "category": "Integration & API",
+      "keyword": "crm outlook integration",
+      "volume": 720,
+      "kd": 38,
+      "cpc": 24.1,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/integrations/outlook"
+    },
+    {
+      "category": "Integration & API",
+      "keyword": "crm gmail integration",
+      "volume": 880,
+      "kd": 42,
+      "cpc": 26.3,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/integrations/gmail"
+    },
+    {
+      "category": "Integration & API",
+      "keyword": "crm quickbooks integration",
+      "volume": 480,
+      "kd": 35,
+      "cpc": 32.8,
+      "intent": "Commercial",
+      "priority": "Low",
+      "page_url_suggestion": "/integrations/quickbooks"
+    },
+    {
+      "category": "Integration & API",
+      "keyword": "crm woocommerce integration",
+      "volume": 390,
+      "kd": 28,
+      "cpc": 18.2,
+      "intent": "Commercial",
+      "priority": "Low",
+      "page_url_suggestion": "/integrations/woocommerce"
+    },
+    {
+      "category": "Integration & API",
+      "keyword": "crm shopify integration",
+      "volume": 590,
+      "kd": 32,
+      "cpc": 25.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/integrations/shopify"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for real estate",
+      "volume": 5400,
+      "kd": 55,
+      "cpc": 38.2,
+      "intent": "Transactional",
+      "priority": "Critical",
+      "page_url_suggestion": "/industries/real-estate"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for estate agents",
+      "volume": 1300,
+      "kd": 42,
+      "cpc": 28.8,
+      "intent": "Transactional",
+      "priority": "High",
+      "page_url_suggestion": "/industries/estate-agents"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for recruitment agency",
+      "volume": 1600,
+      "kd": 48,
+      "cpc": 45.2,
+      "intent": "Transactional",
+      "priority": "High",
+      "page_url_suggestion": "/industries/recruitment"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for financial advisors",
+      "volume": 1000,
+      "kd": 45,
+      "cpc": 48.6,
+      "intent": "Transactional",
+      "priority": "High",
+      "page_url_suggestion": "/industries/financial-services"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for construction",
+      "volume": 720,
+      "kd": 35,
+      "cpc": 28.4,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "page_url_suggestion": "/industries/construction"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for recruitment",
+      "volume": 1300,
+      "kd": 50,
+      "cpc": 42.1,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/industries/recruitment"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for insurance",
+      "volume": 880,
+      "kd": 42,
+      "cpc": 38.9,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "page_url_suggestion": "/industries/insurance"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for healthcare",
+      "volume": 1600,
+      "kd": 52,
+      "cpc": 35.2,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/industries/healthcare"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for agencies",
+      "volume": 1300,
+      "kd": 48,
+      "cpc": 34.5,
+      "intent": "Transactional",
+      "priority": "High",
+      "page_url_suggestion": "/industries/agencies"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for marketing agency",
+      "volume": 720,
+      "kd": 42,
+      "cpc": 38.4,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "page_url_suggestion": "/industries/marketing-agencies"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for ecommerce",
+      "volume": 1900,
+      "kd": 50,
+      "cpc": 32.8,
+      "intent": "Transactional",
+      "priority": "High",
+      "page_url_suggestion": "/industries/ecommerce"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for startups",
+      "volume": 720,
+      "kd": 38,
+      "cpc": 24.2,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/industries/startups"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for consultants",
+      "volume": 880,
+      "kd": 40,
+      "cpc": 32.1,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "page_url_suggestion": "/industries/consultants"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for solicitors",
+      "volume": 480,
+      "kd": 30,
+      "cpc": 42.8,
+      "intent": "Transactional",
+      "priority": "Low",
+      "page_url_suggestion": "/industries/solicitors"
+    },
+    {
+      "category": "Industry-Specific CRM",
+      "keyword": "crm for accountants",
+      "volume": 590,
+      "kd": 32,
+      "cpc": 36.2,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "page_url_suggestion": "/industries/accountants"
+    },
+    {
+      "category": "Comparisons & Alternatives",
+      "keyword": "hubspot vs salesforce",
+      "volume": 8100,
+      "kd": 70,
+      "cpc": 58.2,
+      "intent": "Commercial",
+      "priority": "Critical",
+      "page_url_suggestion": "/compare/hubspot-vs-salesforce"
+    },
+    {
+      "category": "Comparisons & Alternatives",
+      "keyword": "zoho vs hubspot",
+      "volume": 3600,
+      "kd": 55,
+      "cpc": 42.1,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/compare/zoho-vs-hubspot"
+    },
+    {
+      "category": "Comparisons & Alternatives",
+      "keyword": "zoho crm vs salesforce",
+      "volume": 2400,
+      "kd": 60,
+      "cpc": 45.3,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/compare/zoho-vs-salesforce"
+    },
+    {
+      "category": "Comparisons & Alternatives",
+      "keyword": "pipedrive vs hubspot",
+      "volume": 1900,
+      "kd": 50,
+      "cpc": 38.2,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/compare/pipedrive-vs-hubspot"
+    },
+    {
+      "category": "Comparisons & Alternatives",
+      "keyword": "best crm alternative to salesforce",
+      "volume": 720,
+      "kd": 48,
+      "cpc": 52.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/alternatives/salesforce"
+    },
+    {
+      "category": "Comparisons & Alternatives",
+      "keyword": "hubspot alternative",
+      "volume": 1600,
+      "kd": 52,
+      "cpc": 44.8,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/alternatives/hubspot"
+    },
+    {
+      "category": "Comparisons & Alternatives",
+      "keyword": "cheap crm alternative",
+      "volume": 480,
+      "kd": 35,
+      "cpc": 38.9,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "page_url_suggestion": "/affordable-crm"
+    },
+    {
+      "category": "Comparisons & Alternatives",
+      "keyword": "crm software reviews",
+      "volume": 1000,
+      "kd": 62,
+      "cpc": 28.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/reviews"
+    },
+    {
+      "category": "Pricing & Plans",
+      "keyword": "crm software pricing",
+      "volume": 720,
+      "kd": 42,
+      "cpc": 46.2,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "page_url_suggestion": "/pricing"
+    },
+    {
+      "category": "Pricing & Plans",
+      "keyword": "affordable crm uk",
+      "volume": 390,
+      "kd": 32,
+      "cpc": 38.2,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "page_url_suggestion": "/pricing/affordable"
+    },
+    {
+      "category": "Pricing & Plans",
+      "keyword": "cheap crm software",
+      "volume": 880,
+      "kd": 45,
+      "cpc": 42.8,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "page_url_suggestion": "/pricing/affordable"
+    },
+    {
+      "category": "Pricing & Plans",
+      "keyword": "crm subscription cost",
+      "volume": 480,
+      "kd": 35,
+      "cpc": 44.1,
+      "intent": "Commercial",
+      "priority": "Low",
+      "page_url_suggestion": "/pricing"
+    },
+    {
+      "category": "Pricing & Plans",
+      "keyword": "crm software free trial",
+      "volume": 1000,
+      "kd": 48,
+      "cpc": 48.2,
+      "intent": "Transactional",
+      "priority": "High",
+      "page_url_suggestion": "/free-trial"
+    },
+    {
+      "category": "Pricing & Plans",
+      "keyword": "open source crm",
+      "volume": 2900,
+      "kd": 55,
+      "cpc": 12.4,
+      "intent": "Informational",
+      "priority": "Medium",
+      "page_url_suggestion": "/open-source-alternative"
+    },
+    {
+      "category": "Pricing & Plans",
+      "keyword": "crm monthly cost",
+      "volume": 590,
+      "kd": 40,
+      "cpc": 42.8,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/pricing"
+    },
+    {
+      "category": "Deployment & Technology",
+      "keyword": "cloud based crm",
+      "volume": 2900,
+      "kd": 58,
+      "cpc": 34.2,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/cloud-crm"
+    },
+    {
+      "category": "Deployment & Technology",
+      "keyword": "online crm software",
+      "volume": 1300,
+      "kd": 50,
+      "cpc": 36.8,
+      "intent": "Commercial",
+      "priority": "High",
+      "page_url_suggestion": "/cloud-crm"
+    },
+    {
+      "category": "Deployment & Technology",
+      "keyword": "mobile crm app",
+      "volume": 1000,
+      "kd": 45,
+      "cpc": 22.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/mobile-app"
+    },
+    {
+      "category": "Deployment & Technology",
+      "keyword": "crm for desktop",
+      "volume": 480,
+      "kd": 35,
+      "cpc": 20.8,
+      "intent": "Commercial",
+      "priority": "Low",
+      "page_url_suggestion": "/desktop"
+    },
+    {
+      "category": "Deployment & Technology",
+      "keyword": "saas crm",
+      "volume": 720,
+      "kd": 42,
+      "cpc": 32.1,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/cloud-crm"
+    },
+    {
+      "category": "Deployment & Technology",
+      "keyword": "crm data security",
+      "volume": 390,
+      "kd": 30,
+      "cpc": 24.8,
+      "intent": "Informational",
+      "priority": "Low",
+      "page_url_suggestion": "/security"
+    },
+    {
+      "category": "Deployment & Technology",
+      "keyword": "gdpr compliant crm",
+      "volume": 590,
+      "kd": 32,
+      "cpc": 28.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "page_url_suggestion": "/gdpr-compliance"
+    },
+    {
+      "category": "Deployment & Technology",
+      "keyword": "crm uk data residency",
+      "volume": 170,
+      "kd": 18,
+      "cpc": 32.1,
+      "intent": "Commercial",
+      "priority": "Low",
+      "page_url_suggestion": "/data-residency"
+    }
+  ],
+  "location_keywords": [
+    {
+      "location": "London",
+      "keyword": "crm software london",
+      "volume": 590,
+      "kd": 30,
+      "cpc": 32.4,
+      "intent": "Transactional",
+      "priority": "High",
+      "landing_page_url": "/crm-london"
+    },
+    {
+      "location": "London",
+      "keyword": "crm consultant london",
+      "volume": 260,
+      "kd": 22,
+      "cpc": 48.5,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "landing_page_url": "/crm-london"
+    },
+    {
+      "location": "London",
+      "keyword": "crm implementation london",
+      "volume": 170,
+      "kd": 18,
+      "cpc": 55.2,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "landing_page_url": "/crm-london"
+    },
+    {
+      "location": "London",
+      "keyword": "crm training london",
+      "volume": 390,
+      "kd": 25,
+      "cpc": 28.8,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "landing_page_url": "/crm-london"
+    },
+    {
+      "location": "London",
+      "keyword": "crm for london business",
+      "volume": 170,
+      "kd": 15,
+      "cpc": 34.2,
+      "intent": "Transactional",
+      "priority": "Low",
+      "landing_page_url": "/crm-london"
+    },
+    {
+      "location": "Westminster",
+      "keyword": "crm software westminster",
+      "volume": 70,
+      "kd": 12,
+      "cpc": 28.5,
+      "intent": "Transactional",
+      "priority": "Low",
+      "landing_page_url": "/crm-london"
+    },
+    {
+      "location": "Canary Wharf",
+      "keyword": "crm canary wharf",
+      "volume": 70,
+      "kd": 10,
+      "cpc": 32.8,
+      "intent": "Transactional",
+      "priority": "Low",
+      "landing_page_url": "/crm-london"
+    },
+    {
+      "location": "Manchester",
+      "keyword": "crm software manchester",
+      "volume": 320,
+      "kd": 25,
+      "cpc": 28.9,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "landing_page_url": "/crm-uk"
+    },
+    {
+      "location": "Birmingham",
+      "keyword": "crm software birmingham",
+      "volume": 260,
+      "kd": 22,
+      "cpc": 26.4,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "landing_page_url": "/crm-uk"
+    },
+    {
+      "location": "Leeds",
+      "keyword": "crm software leeds",
+      "volume": 170,
+      "kd": 18,
+      "cpc": 24.1,
+      "intent": "Transactional",
+      "priority": "Low",
+      "landing_page_url": "/crm-uk"
+    },
+    {
+      "location": "Edinburgh",
+      "keyword": "crm software edinburgh",
+      "volume": 210,
+      "kd": 20,
+      "cpc": 25.8,
+      "intent": "Transactional",
+      "priority": "Low",
+      "landing_page_url": "/crm-uk"
+    },
+    {
+      "location": "Bristol",
+      "keyword": "crm software bristol",
+      "volume": 170,
+      "kd": 18,
+      "cpc": 22.4,
+      "intent": "Transactional",
+      "priority": "Low",
+      "landing_page_url": "/crm-uk"
+    },
+    {
+      "location": "Camden",
+      "keyword": "crm camden",
+      "volume": 110,
+      "kd": 12,
+      "cpc": 20.5,
+      "intent": "Transactional",
+      "priority": "Low",
+      "landing_page_url": "/crm-london"
+    },
+    {
+      "location": "Shoreditch",
+      "keyword": "crm shoreditch",
+      "volume": 90,
+      "kd": 10,
+      "cpc": 24.8,
+      "intent": "Transactional",
+      "priority": "Low",
+      "landing_page_url": "/crm-london"
+    },
+    {
+      "location": "City of London",
+      "keyword": "crm city of london",
+      "volume": 140,
+      "kd": 15,
+      "cpc": 36.4,
+      "intent": "Transactional",
+      "priority": "Low",
+      "landing_page_url": "/crm-london"
+    },
+    {
+      "location": "Mayfair",
+      "keyword": "crm mayfair",
+      "volume": 70,
+      "kd": 8,
+      "cpc": 42.1,
+      "intent": "Transactional",
+      "priority": "Low",
+      "landing_page_url": "/crm-london"
+    },
+    {
+      "location": "UK",
+      "keyword": "crm uk",
+      "volume": 720,
+      "kd": 42,
+      "cpc": 37.45,
+      "intent": "Commercial",
+      "priority": "High",
+      "landing_page_url": "/crm-uk"
+    },
+    {
+      "location": "UK",
+      "keyword": "best crm uk",
+      "volume": 590,
+      "kd": 45,
+      "cpc": 42.8,
+      "intent": "Commercial",
+      "priority": "High",
+      "landing_page_url": "/crm-uk"
+    },
+    {
+      "location": "UK",
+      "keyword": "crm software uk",
+      "volume": 1300,
+      "kd": 37,
+      "cpc": 37.45,
+      "intent": "Commercial",
+      "priority": "Critical",
+      "landing_page_url": "/crm-uk"
+    },
+    {
+      "location": "UK",
+      "keyword": "uk crm providers",
+      "volume": 320,
+      "kd": 32,
+      "cpc": 34.2,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "landing_page_url": "/crm-uk"
+    }
+  ],
+  "longtail_keywords": [
+    {
+      "keyword": "what is crm and why is it important",
+      "volume": 1300,
+      "kd": 35,
+      "cpc": 4.2,
+      "intent": "Informational",
+      "priority": "High",
+      "content_type": "Blog Post",
+      "title_suggestion": "What Is CRM and Why Is It Important? The Complete 2026 Guide"
+    },
+    {
+      "keyword": "how does crm software work",
+      "volume": 1600,
+      "kd": 40,
+      "cpc": 5.8,
+      "intent": "Informational",
+      "priority": "High",
+      "content_type": "Guide",
+      "title_suggestion": "How Does CRM Software Work? A Visual Breakdown"
+    },
+    {
+      "keyword": "benefits of crm for small business",
+      "volume": 1000,
+      "kd": 38,
+      "cpc": 12.4,
+      "intent": "Informational",
+      "priority": "High",
+      "content_type": "Blog Post",
+      "title_suggestion": "10 Proven Benefits of CRM for Small Business in 2026"
+    },
+    {
+      "keyword": "how to implement crm system",
+      "volume": 880,
+      "kd": 42,
+      "cpc": 15.2,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "How to Implement a CRM System: Step-by-Step Guide"
+    },
+    {
+      "keyword": "crm vs spreadsheet for sales tracking",
+      "volume": 320,
+      "kd": 22,
+      "cpc": 8.4,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Blog Post",
+      "title_suggestion": "CRM vs Spreadsheet for Sales: Why It's Time to Level Up"
+    },
+    {
+      "keyword": "how to choose the right crm for your business",
+      "volume": 480,
+      "kd": 38,
+      "cpc": 18.2,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "How to Choose the Right CRM for Your Business in 2026"
+    },
+    {
+      "keyword": "crm data migration best practices",
+      "volume": 720,
+      "kd": 40,
+      "cpc": 22.8,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "CRM Data Migration: Best Practices to Avoid Costly Mistakes"
+    },
+    {
+      "keyword": "crm automation examples for sales teams",
+      "volume": 590,
+      "kd": 35,
+      "cpc": 16.4,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Blog Post",
+      "title_suggestion": "15 CRM Automation Examples That Transform Sales Teams"
+    },
+    {
+      "keyword": "crm integration with email marketing platforms",
+      "volume": 480,
+      "kd": 32,
+      "cpc": 18.2,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "CRM and Email Marketing Integration: The Complete Guide"
+    },
+    {
+      "keyword": "best crm for startups london",
+      "volume": 320,
+      "kd": 28,
+      "cpc": 32.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Blog Post",
+      "title_suggestion": "Best CRM Systems for Startups in London: 2026 Comparison"
+    },
+    {
+      "keyword": "how to measure crm roi",
+      "volume": 390,
+      "kd": 35,
+      "cpc": 14.8,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "How to Measure CRM ROI: A Data-Driven Framework"
+    },
+    {
+      "keyword": "crm customisation vs customisation",
+      "volume": 260,
+      "kd": 30,
+      "cpc": 10.2,
+      "intent": "Informational",
+      "priority": "Low",
+      "content_type": "FAQ",
+      "title_suggestion": "CRM Customisation: What You Can and Can't Change"
+    },
+    {
+      "keyword": "crm for sales pipeline management",
+      "volume": 720,
+      "kd": 42,
+      "cpc": 36.4,
+      "intent": "Commercial",
+      "priority": "High",
+      "content_type": "Landing Page",
+      "title_suggestion": "CRM for Sales Pipeline Management | CodeMyPixel"
+    },
+    {
+      "keyword": "crm reporting best practices",
+      "volume": 390,
+      "kd": 28,
+      "cpc": 12.8,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "CRM Reporting Best Practices: Dashboards That Drive Decisions"
+    },
+    {
+      "keyword": "how to train your team on new crm",
+      "volume": 480,
+      "kd": 25,
+      "cpc": 8.4,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "How to Train Your Team on a New CRM: The 30-Day Plan"
+    },
+    {
+      "keyword": "crm security features checklist",
+      "volume": 320,
+      "kd": 22,
+      "cpc": 6.8,
+      "intent": "Informational",
+      "priority": "Low",
+      "content_type": "Checklist",
+      "title_suggestion": "CRM Security Features Checklist for UK Businesses"
+    },
+    {
+      "keyword": "is crm worth it for small business",
+      "volume": 590,
+      "kd": 30,
+      "cpc": 8.2,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Blog Post",
+      "title_suggestion": "Is CRM Worth It for Small Business? The Honest Answer"
+    },
+    {
+      "keyword": "crm api documentation",
+      "volume": 590,
+      "kd": 25,
+      "cpc": 5.2,
+      "intent": "Navigational",
+      "priority": "Low",
+      "content_type": "Resource Page",
+      "title_suggestion": "CRM API Documentation | Developer Resources"
+    },
+    {
+      "keyword": "how to migrate data to new crm",
+      "volume": 480,
+      "kd": 35,
+      "cpc": 18.4,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "How to Migrate Data to a New CRM Without Losing a Single Record"
+    },
+    {
+      "keyword": "crm workflow automation ideas",
+      "volume": 390,
+      "kd": 28,
+      "cpc": 12.4,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Blog Post",
+      "title_suggestion": "20 CRM Workflow Automation Ideas to Save Hours Every Week"
+    },
+    {
+      "keyword": "crm for team collaboration",
+      "volume": 880,
+      "kd": 40,
+      "cpc": 28.2,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Landing Page",
+      "title_suggestion": "CRM for Team Collaboration | Shared Pipeline Management"
+    },
+    {
+      "keyword": "crm for b2b sales process",
+      "volume": 720,
+      "kd": 45,
+      "cpc": 38.4,
+      "intent": "Commercial",
+      "priority": "High",
+      "content_type": "Landing Page",
+      "title_suggestion": "CRM Built for B2B Sales: The Complete Guide"
+    },
+    {
+      "keyword": "gdpr and crm compliance in uk",
+      "volume": 480,
+      "kd": 28,
+      "cpc": 14.2,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "GDPR and CRM Compliance: What UK Businesses Need to Know"
+    },
+    {
+      "keyword": "crm sales forecasting accuracy",
+      "volume": 320,
+      "kd": 30,
+      "cpc": 16.8,
+      "intent": "Informational",
+      "priority": "Low",
+      "content_type": "Blog Post",
+      "title_suggestion": "Improving CRM Sales Forecasting Accuracy with AI"
+    },
+    {
+      "keyword": "crm lead capture from website",
+      "volume": 480,
+      "kd": 32,
+      "cpc": 22.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "CRM Lead Capture from Your Website: Forms, Chatbots & More"
+    },
+    {
+      "keyword": "what to look for in a crm platform",
+      "volume": 390,
+      "kd": 35,
+      "cpc": 15.8,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "What to Look for in a CRM Platform: 12 Essential Features"
+    },
+    {
+      "keyword": "crm vs help desk software",
+      "volume": 320,
+      "kd": 28,
+      "cpc": 8.2,
+      "intent": "Informational",
+      "priority": "Low",
+      "content_type": "Comparison",
+      "title_suggestion": "CRM vs Help Desk Software: Do You Need Both?"
+    },
+    {
+      "keyword": "how to use ai in crm",
+      "volume": 480,
+      "kd": 32,
+      "cpc": 18.4,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "How to Use AI in CRM: Practical Applications for 2026"
+    },
+    {
+      "keyword": "crm mobile app features",
+      "volume": 390,
+      "kd": 28,
+      "cpc": 12.4,
+      "intent": "Commercial",
+      "priority": "Low",
+      "content_type": "Blog Post",
+      "title_suggestion": "Top CRM Mobile App Features for Sales on the Go"
+    },
+    {
+      "keyword": "crm lead scoring model",
+      "volume": 480,
+      "kd": 38,
+      "cpc": 24.2,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "How to Build a CRM Lead Scoring Model That Actually Works"
+    },
+    {
+      "keyword": "crm for customer retention",
+      "volume": 720,
+      "kd": 42,
+      "cpc": 32.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Landing Page",
+      "title_suggestion": "CRM for Customer Retention: Reduce Churn with Smart Tracking"
+    },
+    {
+      "keyword": "how to audit your crm data hygiene",
+      "volume": 210,
+      "kd": 22,
+      "cpc": 8.4,
+      "intent": "Informational",
+      "priority": "Low",
+      "content_type": "Guide",
+      "title_suggestion": "How to Audit Your CRM Data Hygiene: The Complete Checklist"
+    },
+    {
+      "keyword": "crm data enrichment tools",
+      "volume": 390,
+      "kd": 35,
+      "cpc": 22.8,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Blog Post",
+      "title_suggestion": "Best CRM Data Enrichment Tools to Keep Your Data Fresh"
+    },
+    {
+      "keyword": "crm duplicate detection",
+      "volume": 260,
+      "kd": 25,
+      "cpc": 14.2,
+      "intent": "Commercial",
+      "priority": "Low",
+      "content_type": "Feature Page",
+      "title_suggestion": "Automatic Duplicate Detection in Your CRM | Keep Data Clean"
+    },
+    {
+      "keyword": "crm for lead qualification",
+      "volume": 590,
+      "kd": 40,
+      "cpc": 32.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Landing Page",
+      "title_suggestion": "CRM for Lead Qualification: Score, Segment & Close Faster"
+    },
+    {
+      "keyword": "crm email sequencing",
+      "volume": 480,
+      "kd": 35,
+      "cpc": 24.8,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "CRM Email Sequencing: Automate Your Follow-ups in 5 Minutes"
+    },
+    {
+      "keyword": "crm sales activity tracking",
+      "volume": 390,
+      "kd": 32,
+      "cpc": 20.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Feature Page",
+      "title_suggestion": "Sales Activity Tracking in CRM: Know What Your Team Is Doing"
+    },
+    {
+      "keyword": "crm proposal software",
+      "volume": 1600,
+      "kd": 48,
+      "cpc": 38.2,
+      "intent": "Commercial",
+      "priority": "High",
+      "content_type": "Landing Page",
+      "title_suggestion": "CRM Proposal Software: Create Winning Proposals in Minutes"
+    },
+    {
+      "keyword": "crm roi calculator",
+      "volume": 720,
+      "kd": 32,
+      "cpc": 18.4,
+      "intent": "Transactional",
+      "priority": "Medium",
+      "content_type": "Interactive Tool",
+      "title_suggestion": "CRM ROI Calculator: See How Much You'll Save"
+    },
+    {
+      "keyword": "crm for multi channel marketing",
+      "volume": 480,
+      "kd": 38,
+      "cpc": 28.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "CRM for Multi-Channel Marketing: Unify Your Customer Journey"
+    },
+    {
+      "keyword": "salesforce crm cost uk",
+      "volume": 390,
+      "kd": 35,
+      "cpc": 52.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Blog Post",
+      "title_suggestion": "Salesforce CRM Cost UK 2026: What You'll Actually Pay"
+    },
+    {
+      "keyword": "hubspot crm pricing uk",
+      "volume": 320,
+      "kd": 30,
+      "cpc": 42.8,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Blog Post",
+      "title_suggestion": "HubSpot CRM Pricing UK: Is It Worth the Premium Price?"
+    },
+    {
+      "keyword": "zoho crm pricing uk",
+      "volume": 720,
+      "kd": 28,
+      "cpc": 32.4,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Blog Post",
+      "title_suggestion": "Zoho CRM Pricing UK: Best Value or Budget Compromise?"
+    },
+    {
+      "keyword": "pipedrive crm uk review",
+      "volume": 390,
+      "kd": 35,
+      "cpc": 38.2,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Review",
+      "title_suggestion": "Pipedrive CRM UK Review: Is It Right for Your Sales Team?"
+    },
+    {
+      "keyword": "microsoft dynamics crm cost",
+      "volume": 480,
+      "kd": 40,
+      "cpc": 44.8,
+      "intent": "Commercial",
+      "priority": "Medium",
+      "content_type": "Blog Post",
+      "title_suggestion": "Microsoft Dynamics CRM Cost: Full Pricing Breakdown for 2026"
+    },
+    {
+      "keyword": "crm vs erp what is difference",
+      "volume": 390,
+      "kd": 16,
+      "cpc": 9.86,
+      "intent": "Informational",
+      "priority": "Low",
+      "content_type": "Comparison",
+      "title_suggestion": "CRM vs ERP: What's the Difference and Which Do You Need?"
+    },
+    {
+      "keyword": "how to set up crm for first time",
+      "volume": 260,
+      "kd": 25,
+      "cpc": 12.4,
+      "intent": "Informational",
+      "priority": "Low",
+      "content_type": "Guide",
+      "title_suggestion": "Setting Up a CRM for the First Time: A Beginner's Walkthrough"
+    },
+    {
+      "keyword": "crm pipeline stages best practice",
+      "volume": 320,
+      "kd": 28,
+      "cpc": 14.2,
+      "intent": "Informational",
+      "priority": "Low",
+      "content_type": "Guide",
+      "title_suggestion": "CRM Pipeline Stages: Best Practices to Maximize Conversions"
+    },
+    {
+      "keyword": "custom crm development cost",
+      "volume": 480,
+      "kd": 32,
+      "cpc": 38.4,
+      "intent": "Informational",
+      "priority": "Medium",
+      "content_type": "Guide",
+      "title_suggestion": "Custom CRM Development Cost: Is Bespoke Worth It vs Ready-Made?"
+    },
+    {
+      "keyword": "open source crm uk",
+      "volume": 210,
+      "kd": 22,
+      "cpc": 8.2,
+      "intent": "Informational",
+      "priority": "Low",
+      "content_type": "Blog Post",
+      "title_suggestion": "Open Source CRM Options for UK Businesses: Pros and Cons"
+    }
+  ],
+  "competitors": [
+    {
+      "name": "HubSpot",
+      "domain": "hubspot.com",
+      "reviews": 4500,
+      "rating": 4.5,
+      "domain_rating": 92,
+      "estimated_traffic": 311467,
+      "strengths": "Massive organic presence (44k keywords). Strong free CRM. Extensive content marketing. Excellent UK brand recognition.",
+      "weaknesses": "Premium pricing for advanced tiers. Free tier limitations. Can be bloated for small teams.",
+      "opportunity": "Target users seeking simpler, affordable UK alternatives. Focus on UK-specific support and data residency.",
+      "top_keywords": [
+        "hubspot crm",
+        "free crm",
+        "crm automation",
+        "inbound marketing",
+        "hubspot pricing"
+      ]
+    },
+    {
+      "name": "Salesforce",
+      "domain": "salesforce.com",
+      "reviews": 8200,
+      "rating": 4.3,
+      "domain_rating": 94,
+      "estimated_traffic": 589800,
+      "strengths": "Market leader with unmatched features. Strong enterprise presence. Extensive AppExchange marketplace.",
+      "weaknesses": "Very expensive for SMEs. Complex implementation. Steep learning curve.",
+      "opportunity": "Target SMEs needing Salesforce features without complexity. Offer transparent pricing and quick setup.",
+      "top_keywords": [
+        "salesforce crm",
+        "sales cloud",
+        "crm platform",
+        "salesforce pricing",
+        "force.com"
+      ]
+    },
+    {
+      "name": "Zoho CRM",
+      "domain": "zoho.com",
+      "reviews": 6800,
+      "rating": 4.2,
+      "domain_rating": 88,
+      "estimated_traffic": 285000,
+      "strengths": "Affordable UK pricing. Comprehensive suite. Strong SMB adoption. Good free tier.",
+      "weaknesses": "Interface feels dated. Support can be slow. Advanced features feel bolted on.",
+      "opportunity": "Highlight modern UI and better UX. Emphasize UK-based support. Target Zoho upgraders.",
+      "top_keywords": [
+        "zoho crm",
+        "zoho one",
+        "zoho crm pricing",
+        "crm small business",
+        "zoho alternatives"
+      ]
+    },
+    {
+      "name": "Pipedrive",
+      "domain": "pipedrive.com",
+      "reviews": 3200,
+      "rating": 4.4,
+      "domain_rating": 82,
+      "estimated_traffic": 145000,
+      "strengths": "Clean pipeline-focused interface. Strong sales team adoption. Good integrations. Popular with UK startups.",
+      "weaknesses": "Limited marketing features. Basic reporting. No free tier.",
+      "opportunity": "Offer stronger marketing + sales combined solution. Compete on value with free tier.",
+      "top_keywords": [
+        "pipedrive",
+        "pipedrive crm",
+        "sales pipeline software",
+        "pipedrive pricing",
+        "pipedrive vs"
+      ]
+    },
+    {
+      "name": "Microsoft Dynamics 365",
+      "domain": "microsoft.com",
+      "reviews": 5400,
+      "rating": 4.1,
+      "domain_rating": 95,
+      "estimated_traffic": 385546,
+      "strengths": "Deep Microsoft ecosystem integration. Strong enterprise adoption. AI-powered insights.",
+      "weaknesses": "Complex licensing. Expensive implementation. Not ideal for SMEs.",
+      "opportunity": "Position as simpler Microsoft alternative for mid-market. Offer faster deployment.",
+      "top_keywords": [
+        "dynamics 365 crm",
+        "microsoft crm",
+        "dynamics 365 pricing",
+        "microsoft dynamics 365 sales"
+      ]
+    },
+    {
+      "name": "Freshworks CRM",
+      "domain": "freshworks.com",
+      "reviews": 2100,
+      "rating": 4.3,
+      "domain_rating": 78,
+      "estimated_traffic": 98000,
+      "strengths": "Quick setup. Growing UK presence. Good AI features. Competitive pricing.",
+      "weaknesses": "Smaller feature set. Less UK brand recognition. Limited integrations.",
+      "opportunity": "Compete on speed of deployment and ease of use. Deeper analytics.",
+      "top_keywords": [
+        "freshsales crm",
+        "freshworks crm",
+        "freshworks pricing",
+        "crm automation",
+        "freshchat"
+      ]
+    },
+    {
+      "name": "Monday.com CRM",
+      "domain": "monday.com",
+      "reviews": 2800,
+      "rating": 4.3,
+      "domain_rating": 80,
+      "estimated_traffic": 120000,
+      "strengths": "Highly visual interface. Strong project management integration. Flexible. Growing in UK.",
+      "weaknesses": "Pricing scales fast. CRM functionality less mature. Overwhelming for non-technical.",
+      "opportunity": "Target users overwhelmed by Monday.com complexity. Offer dedicated CRM expertise.",
+      "top_keywords": [
+        "monday.com crm",
+        "monday crm pricing",
+        "monday.com review",
+        "monday.com alternatives"
+      ]
+    },
+    {
+      "name": "Insightly",
+      "domain": "insightly.com",
+      "reviews": 1800,
+      "rating": 4.2,
+      "domain_rating": 72,
+      "estimated_traffic": 45000,
+      "strengths": "Built-in project management. Good for SMEs. Solid UK adoption. Google Workspace integration.",
+      "weaknesses": "Slower innovation. Limited AI features. Less content marketing in UK.",
+      "opportunity": "Target Insightly users seeking better automation. Compare for project businesses.",
+      "top_keywords": [
+        "insightly crm",
+        "insightly pricing",
+        "crm with project management"
+      ]
+    }
+  ],
+  "content_strategy": [
+    {
+      "priority_phase": "P0 - Week 1-2",
+      "content_type": "Core Landing Page",
+      "target_keywords": "crm software, crm system, crm platform",
+      "est_volume": "22,400",
+      "page_url": "/crm-solutions",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P0 - Week 1-2",
+      "content_type": "Feature Page",
+      "target_keywords": "crm automation, pipeline management crm",
+      "est_volume": "6,300",
+      "page_url": "/features/automation",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P0 - Week 1-2",
+      "content_type": "Comparison Page",
+      "target_keywords": "best crm software, crm comparison",
+      "est_volume": "4,600",
+      "page_url": "/best-crm-comparison",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P0 - Week 1-2",
+      "content_type": "UK Landing Page",
+      "target_keywords": "crm software uk, uk crm system, best crm uk",
+      "est_volume": "2,410",
+      "page_url": "/crm-uk",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P0 - Week 1-2",
+      "content_type": "Educational Blog",
+      "target_keywords": "what is crm, customer relationship management crm",
+      "est_volume": "58,600",
+      "page_url": "/blog/what-is-crm",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P0 - Week 1-2",
+      "content_type": "Solution Page",
+      "target_keywords": "crm for small business, crm system for small business",
+      "est_volume": "6,700",
+      "page_url": "/small-business-crm",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P0 - Week 3-4",
+      "content_type": "Free Tool",
+      "target_keywords": "crm roi calculator",
+      "est_volume": "720",
+      "page_url": "/tools/crm-roi-calculator",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P0 - Week 3-4",
+      "content_type": "Feature Page",
+      "target_keywords": "ai crm, ai powered crm, predictive analytics crm",
+      "est_volume": "2,270",
+      "page_url": "/features/ai-crm",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P1 - Month 2",
+      "content_type": "Comparison Blog",
+      "target_keywords": "hubspot vs salesforce, zoho vs hubspot",
+      "est_volume": "11,700",
+      "page_url": "/compare/hubspot-vs-salesforce",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P1 - Month 2",
+      "content_type": "Industry Page",
+      "target_keywords": "crm for real estate, crm for estate agents",
+      "est_volume": "6,700",
+      "page_url": "/industries/real-estate",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P1 - Month 2",
+      "content_type": "Industry Page",
+      "target_keywords": "crm for recruitment agency, crm for recruitment",
+      "est_volume": "2,900",
+      "page_url": "/industries/recruitment",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P1 - Month 2",
+      "content_type": "Sales Landing Page",
+      "target_keywords": "sales crm software, sales pipeline software",
+      "est_volume": "4,000",
+      "page_url": "/sales-crm",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P1 - Month 2",
+      "content_type": "Feature Page",
+      "target_keywords": "crm analytics, crm reporting tools, crm dashboard",
+      "est_volume": "3,600",
+      "page_url": "/features/reporting",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P1 - Month 2",
+      "content_type": "Guide Blog",
+      "target_keywords": "how to implement crm system, crm data migration",
+      "est_volume": "1,600",
+      "page_url": "/blog/implement-crm",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P2 - Month 3",
+      "content_type": "Industry Page",
+      "target_keywords": "crm for financial advisors, crm for insurance",
+      "est_volume": "1,880",
+      "page_url": "/industries/financial-services",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P2 - Month 3",
+      "content_type": "Integration Hub",
+      "target_keywords": "crm integrations, crm gmail integration, crm zapier",
+      "est_volume": "3,200",
+      "page_url": "/integrations",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P2 - Month 3",
+      "content_type": "Guide Blog",
+      "target_keywords": "crm workflow automation ideas, crm email sequencing",
+      "est_volume": "870",
+      "page_url": "/blog/crm-automation-guide",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P2 - Month 3",
+      "content_type": "Feature Page",
+      "target_keywords": "crm pricing, crm software free trial, free crm software",
+      "est_volume": "5,800",
+      "page_url": "/free-crm",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P2 - Month 3",
+      "content_type": "Industry Page",
+      "target_keywords": "crm for agencies, crm for marketing agency",
+      "est_volume": "2,020",
+      "page_url": "/industries/agencies",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P3 - Month 4",
+      "content_type": "Guide Blog",
+      "target_keywords": "how to choose the right crm for your business",
+      "est_volume": "480",
+      "page_url": "/blog/choose-crm",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P3 - Month 4",
+      "content_type": "Industry Page",
+      "target_keywords": "crm for healthcare, crm for construction",
+      "est_volume": "2,320",
+      "page_url": "/industries/healthcare",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P3 - Month 4",
+      "content_type": "Comparison Blog",
+      "target_keywords": "zoho crm vs salesforce, pipedrive vs hubspot",
+      "est_volume": "4,300",
+      "page_url": "/compare/zoho-vs-salesforce",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P3 - Month 4",
+      "content_type": "Compliance Guide",
+      "target_keywords": "gdpr and crm compliance in uk, gdpr compliant crm",
+      "est_volume": "1,390",
+      "page_url": "/blog/crm-gdpr-uk",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P3 - Month 4",
+      "content_type": "Cloud Landing Page",
+      "target_keywords": "cloud crm, cloud based crm, online crm software",
+      "est_volume": "5,900",
+      "page_url": "/cloud-crm",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P4 - Month 5",
+      "content_type": "Pricing Blog",
+      "target_keywords": "salesforce crm cost uk, hubspot crm pricing uk, zoho crm pricing uk",
+      "est_volume": "1,510",
+      "page_url": "/blog/crm-pricing-uk",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P4 - Month 5",
+      "content_type": "Industry Page",
+      "target_keywords": "crm for consultants, crm for accountants",
+      "est_volume": "1,470",
+      "page_url": "/industries/consultants",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P4 - Month 5",
+      "content_type": "Guide Blog",
+      "target_keywords": "how to use ai in crm, crm lead scoring model",
+      "est_volume": "960",
+      "page_url": "/blog/ai-crm-guide",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P4 - Month 6",
+      "content_type": "Case Study",
+      "target_keywords": "crm roi, crm case study uk, crm success",
+      "est_volume": "390",
+      "page_url": "/case-studies",
+      "status": "To Do"
+    },
+    {
+      "priority_phase": "P4 - Month 6",
+      "content_type": "Resource Hub",
+      "target_keywords": "crm api, crm documentation, crm developer",
+      "est_volume": "2,490",
+      "page_url": "/resources",
+      "status": "To Do"
+    }
+  ],
+  "topic_clusters": [
+    {
+      "cluster_name": "CRM Fundamentals",
+      "pillar_keyword": "what is crm",
+      "pillar_volume": 18100,
+      "supporting_keywords": [
+        "customer relationship management crm",
+        "how does crm software work",
+        "what is crm and why is it important",
+        "crm definition",
+        "benefits of crm"
+      ],
+      "total_volume": 22500,
+      "avg_kd": 38,
+      "page_type": "Educational Blog / Guide",
+      "content_gap": "Lacks UK-specific examples and case studies in top results"
+    },
+    {
+      "cluster_name": "CRM Software Comparison",
+      "pillar_keyword": "best crm software",
+      "pillar_volume": 3600,
+      "supporting_keywords": [
+        "best crm software",
+        "crm comparison",
+        "hubspot vs salesforce",
+        "zoho vs hubspot",
+        "pipedrive vs hubspot",
+        "zoho crm vs salesforce",
+        "crm software reviews"
+      ],
+      "total_volume": 18900,
+      "avg_kd": 62,
+      "page_type": "Comparison Page / Blog",
+      "content_gap": "Missing UK pricing context and London-specific recommendations"
+    },
+    {
+      "cluster_name": "CRM Automation",
+      "pillar_keyword": "crm automation",
+      "pillar_volume": 4400,
+      "supporting_keywords": [
+        "crm automation",
+        "crm workflow management",
+        "crm workflow automation ideas",
+        "email sequencing crm",
+        "automated crm follow up",
+        "crm lead scoring"
+      ],
+      "total_volume": 6180,
+      "avg_kd": 40,
+      "page_type": "Feature Page + Blog",
+      "content_gap": "No interactive automation builder demos from competitors"
+    },
+    {
+      "cluster_name": "Small Business CRM",
+      "pillar_keyword": "crm for small business",
+      "pillar_volume": 5400,
+      "supporting_keywords": [
+        "crm for small business",
+        "crm system for small business",
+        "affordable crm uk",
+        "cheapest crm",
+        "free crm software",
+        "best crm for startups london"
+      ],
+      "total_volume": 9930,
+      "avg_kd": 48,
+      "page_type": "Landing Page + Blog",
+      "content_gap": "Strong opportunity for UK-specific SME content"
+    },
+    {
+      "cluster_name": "Sales Pipeline Management",
+      "pillar_keyword": "sales crm software",
+      "pillar_volume": 2400,
+      "supporting_keywords": [
+        "sales crm software",
+        "sales pipeline software",
+        "sales tracking software",
+        "sales management software",
+        "crm for sales pipeline",
+        "sales forecast tool",
+        "sales crm for small teams"
+      ],
+      "total_volume": 10610,
+      "avg_kd": 52,
+      "page_type": "Solution Landing Page",
+      "content_gap": "Competitors lack UK sales methodology alignment content"
+    },
+    {
+      "cluster_name": "CRM Integrations",
+      "pillar_keyword": "crm integrations",
+      "pillar_volume": 1600,
+      "supporting_keywords": [
+        "crm integrations",
+        "crm gmail integration",
+        "crm outlook integration",
+        "crm zapier integration",
+        "crm slack integration",
+        "crm quickbooks integration",
+        "crm woocommerce integration",
+        "crm shopify integration"
+      ],
+      "total_volume": 6260,
+      "avg_kd": 35,
+      "page_type": "Integration Hub Page",
+      "content_gap": "Few competitors document full integration library with UK app focus"
+    },
+    {
+      "cluster_name": "CRM for Recruitment",
+      "pillar_keyword": "crm for recruitment agency",
+      "pillar_volume": 1600,
+      "supporting_keywords": [
+        "crm for recruitment agency",
+        "crm for recruitment",
+        "crm for hiring",
+        "recruitment software uk",
+        "candidate management crm"
+      ],
+      "total_volume": 4280,
+      "avg_kd": 45,
+      "page_type": "Industry Landing Page",
+      "content_gap": "London's recruitment market underserved by dedicated CRM content"
+    },
+    {
+      "cluster_name": "CRM for Real Estate",
+      "pillar_keyword": "crm for real estate",
+      "pillar_volume": 5400,
+      "supporting_keywords": [
+        "crm for real estate",
+        "crm for estate agents",
+        "property management crm",
+        "estate agent software uk",
+        "crm for letting agents"
+      ],
+      "total_volume": 8140,
+      "avg_kd": 45,
+      "page_type": "Industry Landing Page",
+      "content_gap": "Massive opportunity in London estate agent segment"
+    },
+    {
+      "cluster_name": "AI-Powered CRM",
+      "pillar_keyword": "ai crm",
+      "pillar_volume": 880,
+      "supporting_keywords": [
+        "ai crm",
+        "ai powered crm",
+        "predictive analytics crm",
+        "crm chatbot",
+        "how to use ai in crm",
+        "machine learning crm"
+      ],
+      "total_volume": 3850,
+      "avg_kd": 35,
+      "page_type": "Feature Page + Blog",
+      "content_gap": "Emerging topic with low competition - early mover advantage"
+    },
+    {
+      "cluster_name": "CRM Pricing & Alternatives",
+      "pillar_keyword": "crm pricing",
+      "pillar_volume": 1600,
+      "supporting_keywords": [
+        "crm pricing",
+        "hubspot crm pricing uk",
+        "salesforce crm cost uk",
+        "zoho crm pricing uk",
+        "microsoft dynamics crm cost",
+        "cheap crm software"
+      ],
+      "total_volume": 6260,
+      "avg_kd": 42,
+      "page_type": "Resource Blog",
+      "content_gap": "UK pricing comparisons with GBP data are sparse and outdated"
+    },
+    {
+      "cluster_name": "CRM Implementation & Training",
+      "pillar_keyword": "how to implement crm system",
+      "pillar_volume": 880,
+      "supporting_keywords": [
+        "how to implement crm system",
+        "crm data migration best practices",
+        "how to train your team on new crm",
+        "crm implementation london",
+        "crm training london"
+      ],
+      "total_volume": 3330,
+      "avg_kd": 32,
+      "page_type": "Guide Series",
+      "content_gap": "Implementation guides lack UK-specific vendor ecosystem context"
+    }
+  ]
+}

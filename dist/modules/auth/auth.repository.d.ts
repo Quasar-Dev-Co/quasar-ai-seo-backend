@@ -6,6 +6,8 @@ export declare const authRepository: {
         email: string;
         company: string | null;
         passwordHash: string;
+        resetToken: string | null;
+        resetTokenExpires: Date | null;
         createdAt: Date;
         updatedAt: Date;
     } | null>;
@@ -15,9 +17,25 @@ export declare const authRepository: {
         email: string;
         company: string | null;
         passwordHash: string;
+        resetToken: string | null;
+        resetTokenExpires: Date | null;
         createdAt: Date;
         updatedAt: Date;
     } | null>;
+    findByResetToken(resetToken: string): Promise<{
+        name: string;
+        id: string;
+        email: string;
+        company: string | null;
+        passwordHash: string;
+        resetToken: string | null;
+        resetTokenExpires: Date | null;
+        createdAt: Date;
+        updatedAt: Date;
+    } | null>;
+    setResetToken(userId: string, resetToken: string, resetTokenExpires: Date): Promise<void>;
+    clearResetToken(userId: string): Promise<void>;
+    updatePasswordAndClearToken(userId: string, passwordHash: string): Promise<void>;
     create(data: {
         email: string;
         name: string;

@@ -15,3 +15,10 @@ export declare function sheetsCreateController(request: Request, response: Respo
 export declare function sheetsDeleteController(request: Request, response: Response): Promise<void>;
 export declare function sheetsWriteTemplateController(request: Request, response: Response): Promise<void>;
 export declare function sheetsImportTasksController(request: Request, response: Response): Promise<void>;
+export declare function searchConsoleDimensionController(request: Request, response: Response): Promise<void>;
+export declare function urlInspectionController(request: Request, response: Response): Promise<void>;
+export declare function sitemapsListController(request: Request, response: Response): Promise<void>;
+export declare function sitemapSubmitController(request: Request, response: Response): Promise<void>;
+export declare function sitemapDeleteController(request: Request, response: Response): Promise<void>;
+export declare function analyticsReportController(request: Request, response: Response): Promise<void>;
+export declare function analyticsRealtimeController(request: Request, response: Response): Promise<void>;

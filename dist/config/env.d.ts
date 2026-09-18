@@ -26,6 +26,8 @@ export declare const env: {
     AWS_REGION: string;
     AWS_S3_IMAGES_PREFIX: string;
     AWS_S3_LOGOS_PREFIX: string;
+    SMTP_PORT: number;
+    SMTP_SECURE: boolean;
     OPENAI_API_KEY?: string | undefined;
     DATAFORSEO_LOGIN?: string | undefined;
     DATAFORSEO_PASSWORD?: string | undefined;
@@ -35,4 +37,12 @@ export declare const env: {
     AWS_ACCESS_KEY_ID?: string | undefined;
     AWS_SECRET_ACCESS_KEY?: string | undefined;
     AWS_S3_BUCKET?: string | undefined;
+    SERPAPI_KEY?: string | undefined;
+    CRON_SECRET?: string | undefined;
+    SMTP_HOST?: string | undefined;
+    SMTP_USER?: string | undefined;
+    SMTP_PASS?: string | undefined;
+    SMTP_FROM?: string | undefined;
+    SMTP_FROM_EMAIL?: string | undefined;
+    SMTP_FROM_NAME?: string | undefined;
 };
