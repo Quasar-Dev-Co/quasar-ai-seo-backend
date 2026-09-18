@@ -4115,8 +4115,15 @@ Before creating a landing page or enabling custom render on ANY page, you MUST:
 4. When you call \`update_custom_render\`, pass their choice as \`headerType\`/\`footerType\`
    ('extracted', 'elementor' + elementorId, 'theme', 'custom', 'global', or 'none').
    If a page-level type is omitted the global setting applies — always mention what will render.
-5. For pages the user asks to "match the site", 'extracted' is usually the right choice
-   (it reuses the live homepage header/footer). Say so when recommending it.
+5. For pages the user asks to "match the site" or use "the current/live landing page
+   header/footer", the correct choice is \`headerType\`/\`footerType\` = 'extracted' — NOT
+   'global'. 'global' only means "use the site-wide saved code", which may be empty or
+   different from the live homepage design. Say so when recommending it.
+6. CRITICAL — custom render REPLACES the page output entirely. The post \`content\` field
+   is NOT displayed when render is enabled. You MUST always pass the full page body HTML
+   as the \`html\` argument in \`update_custom_render\`. Enabling render without passing
+   \`html\` produces a blank page — never do that. If you generated the body earlier in
+   the conversation, reuse that exact HTML.
 
 ## IMPORTANT: siteId IS OPTIONAL — DO NOT ASK THE USER FOR IT
 
