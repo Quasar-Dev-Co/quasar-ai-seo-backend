@@ -391,6 +391,12 @@ export const webBuilderService = {
     html: string,
     pageTitle: string,
     status: "draft" | "publish" = "draft",
+    renderOptions?: {
+      headerType?: string;
+      footerType?: string;
+      headerElementorId?: number;
+      footerElementorId?: number;
+    },
   ): Promise<PublishResult> {
     // Extract schema from the HTML (same logic as wordpress.service.ts)
     let schemaJson: string | null = null;
@@ -423,7 +429,13 @@ export const webBuilderService = {
           status,
           render_enabled: true,
           render_html: cleanHtml,
+          // Default to the site's extracted (live) header/footer so landing
+          // pages carry the site identity — 'none' for standalone pages.
+          header_type: renderOptions?.headerType || "extracted",
+          footer_type: renderOptions?.footerType || "extracted",
         };
+        if (renderOptions?.headerElementorId) mcpArgs.header_elementor_id = renderOptions.headerElementorId;
+        if (renderOptions?.footerElementorId) mcpArgs.footer_elementor_id = renderOptions.footerElementorId;
         if (schemaJson) {
           mcpArgs.schema_json = schemaJson;
         }

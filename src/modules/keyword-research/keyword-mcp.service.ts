@@ -69,6 +69,11 @@ const MCP_TOOL_MAP: Record<string, string> = {
   list_categories: "list_categories",
   list_tags: "list_tags",
   get_revisions: "get_revisions",
+  // Back-compat: legacy Quasar tool names → remote equivalents
+  list_wp_posts: "list_content",
+  list_wp_pages: "list_content",
+  get_post_meta: "get_content",
+  update_post_meta: "update_seo",
 };
 
 /**
@@ -91,7 +96,7 @@ const WP_DOMAIN_TOOLS = new Set([
 function mapArgsForMcp(toolName: string, args: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(args)) {
-    if (key === "siteId") continue; // local-only routing hint, not a plugin arg
+    if (key === "siteId" || key === "siteUrl") continue; // local-only routing hints, not plugin args
     out[key] = value;
   }
   if (typeof out.postId === "number" || typeof out.postId === "string") {
@@ -139,6 +144,23 @@ function mapArgsForMcp(toolName: string, args: Record<string, unknown>): Record<
     if (out.header !== undefined) { out.header_html = out.header; delete out.header; }
     if (out.footer !== undefined) { out.footer_html = out.footer; delete out.footer; }
     if (out.head !== undefined) { out.head_html = out.head; delete out.head; }
+  }
+  if (toolName === "list_wp_posts") out.post_type = "post";
+  if (toolName === "list_wp_pages") out.post_type = "page";
+  if (toolName === "update_post_meta") {
+    // Plugin's update_seo uses meta_* names; prefer Yoast, fall back to RankMath.
+    if (out.yoastTitle !== undefined || out.rankmathTitle !== undefined) {
+      out.meta_title = out.yoastTitle ?? out.rankmathTitle;
+      delete out.yoastTitle; delete out.rankmathTitle;
+    }
+    if (out.yoastDescription !== undefined || out.rankmathDescription !== undefined) {
+      out.meta_description = out.yoastDescription ?? out.rankmathDescription;
+      delete out.yoastDescription; delete out.rankmathDescription;
+    }
+    if (out.yoastFocusKeyword !== undefined || out.rankmathFocusKeyword !== undefined) {
+      out.focus_keyword = out.yoastFocusKeyword ?? out.rankmathFocusKeyword;
+      delete out.yoastFocusKeyword; delete out.rankmathFocusKeyword;
+    }
   }
   return out;
 }
@@ -225,9 +247,10 @@ async function tryRouteThroughMcp(
   let remoteTool = toolName;
   let mappedArgs = args;
   if (ctx.remoteToolNames.has(toolName)) {
-    // Native remote tool — strip the local-only siteId hint, pass args as-is.
+    // Native remote tool — strip local-only routing hints, pass args as-is.
     mappedArgs = { ...args };
     delete mappedArgs.siteId;
+    delete mappedArgs.siteUrl;
   } else if (MCP_TOOL_MAP[toolName] && ctx.remoteToolNames.has(MCP_TOOL_MAP[toolName])) {
     remoteTool = MCP_TOOL_MAP[toolName];
     mappedArgs = mapArgsForMcp(toolName, args);
@@ -739,6 +762,10 @@ const TOOLS = [
           html: { type: "string", description: "The complete HTML code from build_landing_page" },
           pageTitle: { type: "string", description: "The title for the WordPress page" },
           status: { type: "string", enum: ["draft", "publish"], description: "Publish status — 'draft' saves it as a draft, 'publish' makes it live immediately. Default: draft. Ask the user which they prefer." },
+          headerType: { type: "string", enum: ["extracted", "elementor", "theme", "custom", "global", "none"], description: "Header source for the published page. Use 'extracted' to reuse the live site's extracted header (default when user says match/reuse the site header). Use 'none' for standalone full-page designs." },
+          footerType: { type: "string", enum: ["extracted", "elementor", "theme", "custom", "global", "none"], description: "Footer source for the published page. Same options as headerType." },
+          headerElementorId: { type: "number", description: "Elementor template ID when headerType is 'elementor'" },
+          footerElementorId: { type: "number", description: "Elementor template ID when footerType is 'elementor'" },
         },
         required: ["html", "pageTitle"],
       },
@@ -2745,7 +2772,12 @@ async function executePublishLandingPage(args: Record<string, unknown>, userId: 
   try {
     logger.info({ userId, pageTitle, status, htmlLength: html.length }, "MCP: publish_landing_page tool called");
 
-    const result = await webBuilderService.publishToWordPress(userId, html, pageTitle, status);
+    const result = await webBuilderService.publishToWordPress(userId, html, pageTitle, status, {
+      headerType: typeof args.headerType === "string" ? args.headerType : undefined,
+      footerType: typeof args.footerType === "string" ? args.footerType : undefined,
+      headerElementorId: typeof args.headerElementorId === "number" ? args.headerElementorId : undefined,
+      footerElementorId: typeof args.footerElementorId === "number" ? args.footerElementorId : undefined,
+    });
 
     if (!result.success) {
       return `Publish failed: ${result.error}`;

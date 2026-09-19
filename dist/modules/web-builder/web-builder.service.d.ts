@@ -32,7 +32,12 @@ export declare const webBuilderService: {
     /**
      * Publish the generated HTML to WordPress as a page
      */
-    publishToWordPress(userId: string, html: string, pageTitle: string, status?: "draft" | "publish"): Promise<PublishResult>;
+    publishToWordPress(userId: string, html: string, pageTitle: string, status?: "draft" | "publish", renderOptions?: {
+        headerType?: string;
+        footerType?: string;
+        headerElementorId?: number;
+        footerElementorId?: number;
+    }): Promise<PublishResult>;
     /**
      * Update an existing WordPress page with new content
      */
