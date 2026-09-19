@@ -46,6 +46,32 @@ Write a COMPLETE, self-contained landing page as a single HTML document with emb
 10. **Images**: Use placeholder images from Unsplash (https://images.unsplash.com/...) or use CSS gradients/SVGs for visual elements. Include width/height attributes for layout stability.
 11. **Animations**: Subtle CSS animations for scroll reveal, hover effects, and transitions. Use Intersection Observer for scroll animations.
 12. **Sections**: Include ALL sections from the design specification in the exact order specified.
+13. **FULL-WIDTH LAYOUT (critical)**: Section backgrounds MUST stretch edge-to-edge across the viewport. NEVER wrap the whole page or multiple sections inside a single fixed-width container (e.g. `.container;
+    {
+        max - width;
+        1180;
+        px;
+    }
+    ` around everything). The correct pattern: ` ` takes full viewport width with its own background, and only the INNER content sits in a centered wrapper — e.g. `;
+    section;
+    {
+        width: 100 % ;
+        padding: 80;
+        px;
+        0;
+    }
+    ` + `.section - inner;
+    {
+        max - width;
+        1180;
+        px;
+        margin: 0;
+        auto;
+        padding: 0;
+        24;
+        px;
+    }
+    `. Hero, feature bands, testimonial strips, CTA blocks must all bleed to the edges.
 
 ## OUTPUT FORMAT
 Output ONLY the raw HTML code. Start with <!DOCTYPE html> and end with </html>. Do NOT wrap in markdown code blocks. Do NOT add any explanation text before or after the HTML. Just the raw HTML document.`;
@@ -72,6 +98,7 @@ Check for ALL of the following:
 - Invalid CSS properties or values
 - Missing responsive breakpoints (mobile, tablet, desktop)
 - Fixed widths that break on mobile
+- Whole page or multiple sections trapped inside one fixed-width container — section backgrounds MUST reach the viewport edges; only inner content gets max-width
 - Missing hover/focus states on interactive elements
 - Insufficient color contrast (WCAG AA: 4.5:1 for normal text, 3:1 for large text)
 - Missing CSS custom properties for colors/fonts
