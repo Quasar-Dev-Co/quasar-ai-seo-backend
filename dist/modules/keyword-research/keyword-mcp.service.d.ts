@@ -1,19 +1,20 @@
+import { Prisma } from "@prisma/client";
 export declare const keywordMcpService: {
     getOrCreateSession(userId: string): Promise<{
         id: string;
         createdAt: Date;
         updatedAt: Date;
         userId: string;
-        messages: import("@prisma/client/runtime/library").JsonValue;
-        lastReport: import("@prisma/client/runtime/library").JsonValue | null;
+        messages: Prisma.JsonValue;
+        lastReport: Prisma.JsonValue | null;
     }>;
     createNewSession(userId: string): Promise<{
         id: string;
         createdAt: Date;
         updatedAt: Date;
         userId: string;
-        messages: import("@prisma/client/runtime/library").JsonValue;
-        lastReport: import("@prisma/client/runtime/library").JsonValue | null;
+        messages: Prisma.JsonValue;
+        lastReport: Prisma.JsonValue | null;
     }>;
     listSessions(userId: string): Promise<{
         id: string;
@@ -27,8 +28,8 @@ export declare const keywordMcpService: {
         createdAt: Date;
         updatedAt: Date;
         userId: string;
-        messages: import("@prisma/client/runtime/library").JsonValue;
-        lastReport: import("@prisma/client/runtime/library").JsonValue | null;
+        messages: Prisma.JsonValue;
+        lastReport: Prisma.JsonValue | null;
     } | null>;
     clearSession(userId: string, sessionId: string): Promise<void>;
     sendMessage(userId: string, sessionId: string, userMessage: string, selectedModel?: string, mode?: string): Promise<{

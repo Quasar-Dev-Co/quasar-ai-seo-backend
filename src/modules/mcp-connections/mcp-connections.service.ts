@@ -1,5 +1,6 @@
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
+import { Prisma } from "@prisma/client";
 import { mcpTestConnection, mcpListTools, mcpCallTool, type McpToolDefinition } from "./mcp-client.js";
 
 export class McpConnectionServiceError extends Error {
@@ -54,7 +55,7 @@ export const mcpConnectionService = {
       throw new McpConnectionServiceError("An MCP connection with this URL already exists.", 409);
     }
 
-    // Try to connect immediately so we can store server metadata.
+    // Try to connect immediately so we can store server metadata + tool catalog.
     const test = await mcpTestConnection(url, String(input.token).trim());
     const connection = await prisma.mcpConnection.create({
       data: {
@@ -68,6 +69,7 @@ export const mcpConnectionService = {
         serverVersion: test.serverInfo?.serverVersion || "",
         protocolVersion: test.serverInfo?.protocolVersion || "",
         toolCount: test.tools?.length || 0,
+        toolsJson: test.tools ? (test.tools as unknown as Prisma.InputJsonValue) : undefined,
         lastTestedAt: new Date(),
         lastTestOk: test.ok,
         lastTestMessage: test.message,
@@ -124,6 +126,7 @@ export const mcpConnectionService = {
         serverVersion: test.serverInfo?.serverVersion || connection.serverVersion,
         protocolVersion: test.serverInfo?.protocolVersion || connection.protocolVersion,
         toolCount: test.tools?.length ?? connection.toolCount,
+        toolsJson: test.tools ? (test.tools as unknown as Prisma.InputJsonValue) : connection.toolsJson ?? undefined,
         lastTestedAt: new Date(),
         lastTestOk: test.ok,
         lastTestMessage: test.message,

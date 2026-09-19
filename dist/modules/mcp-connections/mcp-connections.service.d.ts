@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { type McpToolDefinition } from "./mcp-client.js";
 export declare class McpConnectionServiceError extends Error {
     statusCode: number;
@@ -18,6 +19,7 @@ export declare const mcpConnectionService: {
         serverVersion: string;
         protocolVersion: string;
         toolCount: number;
+        toolsJson: Prisma.JsonValue | null;
         lastTestedAt: Date | null;
         lastTestOk: boolean;
         lastTestMessage: string;
@@ -36,6 +38,7 @@ export declare const mcpConnectionService: {
         serverVersion: string;
         protocolVersion: string;
         toolCount: number;
+        toolsJson: Prisma.JsonValue | null;
         lastTestedAt: Date | null;
         lastTestOk: boolean;
         lastTestMessage: string;
@@ -60,6 +63,7 @@ export declare const mcpConnectionService: {
             serverVersion: string;
             protocolVersion: string;
             toolCount: number;
+            toolsJson: Prisma.JsonValue | null;
             lastTestedAt: Date | null;
             lastTestOk: boolean;
             lastTestMessage: string;
@@ -90,6 +94,7 @@ export declare const mcpConnectionService: {
         serverVersion: string;
         protocolVersion: string;
         toolCount: number;
+        toolsJson: Prisma.JsonValue | null;
         lastTestedAt: Date | null;
         lastTestOk: boolean;
         lastTestMessage: string;
@@ -112,6 +117,7 @@ export declare const mcpConnectionService: {
             serverVersion: string;
             protocolVersion: string;
             toolCount: number;
+            toolsJson: Prisma.JsonValue | null;
             lastTestedAt: Date | null;
             lastTestOk: boolean;
             lastTestMessage: string;

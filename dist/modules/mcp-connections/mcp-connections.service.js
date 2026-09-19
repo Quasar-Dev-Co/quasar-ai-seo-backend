@@ -47,7 +47,7 @@ export const mcpConnectionService = {
         if (existing) {
             throw new McpConnectionServiceError("An MCP connection with this URL already exists.", 409);
         }
-        // Try to connect immediately so we can store server metadata.
+        // Try to connect immediately so we can store server metadata + tool catalog.
         const test = await mcpTestConnection(url, String(input.token).trim());
         const connection = await prisma.mcpConnection.create({
             data: {
@@ -61,6 +61,7 @@ export const mcpConnectionService = {
                 serverVersion: test.serverInfo?.serverVersion || "",
                 protocolVersion: test.serverInfo?.protocolVersion || "",
                 toolCount: test.tools?.length || 0,
+                toolsJson: test.tools ? test.tools : undefined,
                 lastTestedAt: new Date(),
                 lastTestOk: test.ok,
                 lastTestMessage: test.message,
@@ -110,6 +111,7 @@ export const mcpConnectionService = {
                 serverVersion: test.serverInfo?.serverVersion || connection.serverVersion,
                 protocolVersion: test.serverInfo?.protocolVersion || connection.protocolVersion,
                 toolCount: test.tools?.length ?? connection.toolCount,
+                toolsJson: test.tools ? test.tools : connection.toolsJson ?? undefined,
                 lastTestedAt: new Date(),
                 lastTestOk: test.ok,
                 lastTestMessage: test.message,

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
@@ -13,7 +14,7 @@ import { wordpressService } from "../wordpress/wordpress.service.js";
 import { googleService } from "../google/google.service.js";
 import { buildKeywordPdfHtml } from "./build-pdf-html.js";
 import { webBuilderService } from "../web-builder/web-builder.service.js";
-import { mcpCallTool } from "../mcp-connections/mcp-client.js";
+import { mcpCallTool, mcpListTools } from "../mcp-connections/mcp-client.js";
 import * as cheerio from "cheerio";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -69,6 +70,22 @@ const MCP_TOOL_MAP: Record<string, string> = {
   list_tags: "list_tags",
   get_revisions: "get_revisions",
 };
+
+/**
+ * Quasar-native WordPress-domain tools. When an Additional MCP connection is
+ * enabled, these are hidden from the AI and replaced by the remote server's
+ * OWN tool catalog (same as what Cursor/Claude see) — no translation layer.
+ */
+const WP_DOMAIN_TOOLS = new Set([
+  "create_post", "update_post", "delete_post", "get_site_info", "get_content",
+  "publish_content", "schedule_content", "search_media", "get_media",
+  "update_custom_render", "get_global_render", "update_global_render",
+  "list_categories", "list_tags", "get_revisions",
+  "list_wp_posts", "list_wp_pages", "get_post_meta", "update_post_meta",
+  "analyze_seo", "fix_seo",
+  "get_schema", "generate_schema", "regenerate_schema_type",
+  "save_schema_type", "delete_schema_type", "get_schema_settings", "update_schema_settings",
+]);
 
 /** Convert our camelCase tool args to the remote MCP server's snake_case args. */
 function mapArgsForMcp(toolName: string, args: Record<string, unknown>): Record<string, unknown> {
@@ -136,26 +153,91 @@ async function getEnabledMcpConnection(userId: string): Promise<{ url: string; t
   return { url: conn.url, token: conn.token, name: conn.name };
 }
 
+interface McpToolsContext {
+  connection: { url: string; token: string; name: string };
+  /** The remote server's own tool catalog — same schemas Cursor/Claude see. */
+  remoteTools: Array<{ name: string; description?: string; inputSchema?: unknown }>;
+  remoteToolNames: Set<string>;
+}
+
+/**
+ * Load the enabled MCP connection plus its tool catalog.
+ * Uses the catalog stored at connection/test time; falls back to a live
+ * tools/list call (and persists it) for connections saved before catalogs
+ * were stored.
+ */
+async function getMcpToolsContext(userId: string): Promise<McpToolsContext | null> {
+  const conn = await prisma.mcpConnection.findFirst({
+    where: { userId, enabled: true },
+    orderBy: { createdAt: "asc" },
+  });
+  if (!conn) return null;
+
+  let remoteTools: Array<{ name: string; description?: string; inputSchema?: unknown }> = [];
+  const stored = conn.toolsJson as unknown;
+  if (Array.isArray(stored) && stored.length > 0) {
+    remoteTools = stored.filter(
+      (t): t is { name: string; description?: string; inputSchema?: unknown } =>
+        !!t && typeof (t as { name?: unknown }).name === "string",
+    );
+  } else {
+    try {
+      remoteTools = await mcpListTools(conn.url, conn.token);
+      if (remoteTools.length > 0) {
+        prisma.mcpConnection.update({
+          where: { id: conn.id },
+          data: { toolsJson: remoteTools as unknown as Prisma.InputJsonValue },
+        }).catch(() => {});
+      }
+    } catch (err) {
+      logger.warn({ err, connection: conn.name }, "Failed to fetch MCP tool catalog");
+      return null;
+    }
+  }
+
+  return {
+    connection: { url: conn.url, token: conn.token, name: conn.name },
+    remoteTools,
+    remoteToolNames: new Set(remoteTools.map((t) => t.name)),
+  };
+}
+
 /**
  * Try to run a tool through the user's Additional MCP connection.
  * Returns the MCP result text, or null when the tool is not routable
- * (no connection enabled, or tool not in the WordPress set).
+ * (no connection enabled, or tool not on the remote server).
+ *
+ * Two paths:
+ *  1. Native name — the tool exists on the remote server (e.g. create_content,
+ *     update_custom_render). Args go through untouched, like Cursor does.
+ *  2. Legacy Quasar name — mapped via MCP_TOOL_MAP for backwards compat with
+ *     older prompts/tool results in chat history.
  */
 async function tryRouteThroughMcp(
   userId: string,
   toolName: string,
   args: Record<string, unknown>,
+  mcpCtx?: McpToolsContext | null,
 ): Promise<string | null> {
-  const remoteTool = MCP_TOOL_MAP[toolName];
-  if (!remoteTool) return null;
+  const ctx = mcpCtx ?? (await getMcpToolsContext(userId).catch(() => null));
+  if (!ctx) return null;
 
-  const connection = await getEnabledMcpConnection(userId);
-  if (!connection) return null;
+  let remoteTool = toolName;
+  let mappedArgs = args;
+  if (ctx.remoteToolNames.has(toolName)) {
+    // Native remote tool — strip the local-only siteId hint, pass args as-is.
+    mappedArgs = { ...args };
+    delete mappedArgs.siteId;
+  } else if (MCP_TOOL_MAP[toolName] && ctx.remoteToolNames.has(MCP_TOOL_MAP[toolName])) {
+    remoteTool = MCP_TOOL_MAP[toolName];
+    mappedArgs = mapArgsForMcp(toolName, args);
+  } else {
+    return null;
+  }
 
-  const mappedArgs = mapArgsForMcp(toolName, args);
-  logger.info({ toolName, remoteTool, connection: connection.name }, "Routing tool through Additional MCP");
-  const result = await mcpCallTool(connection.url, connection.token, remoteTool, mappedArgs);
-  const prefix = result.ok ? "" : `[MCP ${connection.name}] `;
+  logger.info({ toolName, remoteTool, connection: ctx.connection.name }, "Routing tool through Additional MCP");
+  const result = await mcpCallTool(ctx.connection.url, ctx.connection.token, remoteTool, mappedArgs);
+  const prefix = result.ok ? "" : `[MCP ${ctx.connection.name}] `;
   return `${prefix}${result.text}`;
 }
 
@@ -5008,19 +5090,34 @@ export const keywordMcpService = {
     // Use web builder system prompt if in web-builder mode
     let systemPrompt = mode === "web-builder" ? buildWebBuilderSystemPrompt() : buildSystemPrompt();
 
-    // Additional MCP: if the user has an enabled remote MCP connection, tell the
-    // AI which server WordPress tools will route through.
-    try {
-      const mcpConn = await prisma.mcpConnection.findFirst({
-        where: { userId, enabled: true },
-        orderBy: { createdAt: "asc" },
-      });
-      if (mcpConn) {
-        systemPrompt += `\n\n## ADDITIONAL MCP ACTIVE\n\nThe user's WordPress tool calls are routed through the remote MCP server "${mcpConn.name}" (${mcpConn.url}${mcpConn.serverTitle ? ` — ${mcpConn.serverTitle}` : ""}${mcpConn.toolCount ? `, ${mcpConn.toolCount} tools` : ""}). WordPress content tools (create_post, update_post, delete_post, get_content, publish_content, schedule_content, update_custom_render, get_global_render, update_global_render, list_categories, list_tags, get_revisions, search_media, get_media, get_site_info) are executed by that remote server. When a WordPress tool returns an error mentioning the MCP server, tell the user to check their Additional MCP connection settings.`;
-      }
-    } catch {
-      // Non-fatal — proceed without MCP context.
+    // Additional MCP: if the user has an enabled remote MCP connection, the
+    // remote server's own tool catalog replaces the Quasar-native WordPress
+    // tools — the AI sees the exact same tool names/schemas Cursor would get.
+    const mcpCtx = await getMcpToolsContext(userId).catch(() => null);
+
+    if (mcpCtx) {
+      systemPrompt += `\n\n## ADDITIONAL MCP ACTIVE\n\nWordPress tool calls are routed through the remote MCP server "${mcpCtx.connection.name}" (${mcpCtx.connection.url}). The WordPress tools in your tool list ARE the remote server's own tools — use their exact names and argument schemas (e.g. create_content, update_content, update_custom_render with render_html/render_css/render_javascript/render_enabled, header_type/footer_type). Do NOT invent different arg names — call each tool exactly as its schema specifies. When a WordPress tool returns an error mentioning the MCP server, tell the user to check their Additional MCP connection settings.`;
     }
+
+    // Build the effective tool list: Quasar tools minus the WP-domain ones
+    // (when MCP is on), plus the remote server's own tool schemas.
+    const effectiveTools = mcpCtx
+      ? [
+          ...TOOLS.filter(
+            (t: any) => !WP_DOMAIN_TOOLS.has(t?.function?.name),
+          ),
+          ...mcpCtx.remoteTools.map((t) => ({
+            type: "function",
+            function: {
+              name: t.name,
+              description: t.description || "",
+              parameters: t.inputSchema && typeof t.inputSchema === "object"
+                ? t.inputSchema
+                : { type: "object", properties: {} },
+            },
+          })),
+        ]
+      : TOOLS;
 
     // Build messages for AI — must include tool responses after tool_calls
     const aiMessages: Array<Record<string, unknown>> = [
@@ -5079,7 +5176,7 @@ export const keywordMcpService = {
           messages: aiMessages,
           maxTokens: 16000,
           temperature: 0.7,
-          tools: TOOLS as any,
+          tools: effectiveTools as any,
         })),
         signal: controller.signal,
       });
@@ -5124,7 +5221,7 @@ export const keywordMcpService = {
         try {
           // Additional MCP bridge: route WordPress tools through the user's
           // enabled remote MCP connection when one exists.
-          const mcpResult = await tryRouteThroughMcp(userId, toolName, args);
+          const mcpResult = await tryRouteThroughMcp(userId, toolName, args, mcpCtx);
           if (mcpResult !== null) {
             result = mcpResult;
           } else if (toolName === "web_search") {
