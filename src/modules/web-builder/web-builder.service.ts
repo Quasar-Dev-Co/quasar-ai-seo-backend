@@ -186,42 +186,64 @@ async function callAi(userId: string, systemPrompt: string, userPrompt: string, 
     headers["X-Title"] = env.APP_NAME;
   }
 
+  // Landing pages are large documents (~10-20K tokens of HTML) and GPT-5.x
+  // reasoning models count reasoning tokens against the same budget — a
+  // small cap produces empty responses.
   const body = buildChatRequestBody({
     model: aiModel,
     messages: [
       { role: "system", content: systemPrompt },
       { role: "user", content: userPrompt },
     ],
-    maxTokens: 16000,
+    maxTokens: 64000,
   });
 
   logger.info({ userId, model: aiModel, bodyKeys: Object.keys(body) }, "Web Builder callAi: sending fetch request");
 
-  try {
-    const response = await fetch(`${apiUrl}/chat/completions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(180000),
-    });
+  // Retry once on empty content — reasoning models occasionally exhaust the
+  // completion budget on thinking and return "".
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(`${apiUrl}/chat/completions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(240000),
+      });
 
-    if (!response.ok) {
-      const errText = await response.text();
-      logger.error({ userId, status: response.status, errText: errText.slice(0, 500) }, "Web Builder callAi: AI API returned error");
-      throw new Error(`AI call failed: HTTP ${response.status} — ${errText.slice(0, 300)}`);
+      if (!response.ok) {
+        const errText = await response.text();
+        logger.error({ userId, status: response.status, errText: errText.slice(0, 500) }, "Web Builder callAi: AI API returned error");
+        throw new Error(`AI call failed: HTTP ${response.status} — ${errText.slice(0, 300)}`);
+      }
+
+      const data = await response.json() as {
+        choices: Array<{ message: { content: string | null }; finish_reason?: string }>;
+        usage?: { completion_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } };
+      };
+
+      const choice = data.choices?.[0];
+      const content = choice?.message?.content || "";
+      logger.info({
+        userId,
+        attempt,
+        contentLength: content.length,
+        finishReason: choice?.finish_reason,
+        completionTokens: data.usage?.completion_tokens,
+        reasoningTokens: data.usage?.completion_tokens_details?.reasoning_tokens,
+      }, "Web Builder callAi: AI response received");
+
+      if (content.trim().length > 0) return content;
+      logger.warn({ userId, attempt, finishReason: choice?.finish_reason }, "Web Builder callAi: empty content, retrying");
+    } catch (err) {
+      if (attempt === 1) {
+        logger.error({ userId, error: err instanceof Error ? err.message : String(err) }, "Web Builder callAi: fetch failed");
+        throw err;
+      }
+      logger.warn({ userId, attempt, error: err instanceof Error ? err.message : String(err) }, "Web Builder callAi: attempt failed, retrying");
     }
-
-    const data = await response.json() as {
-      choices: Array<{ message: { content: string | null } }>;
-    };
-
-    const content = data.choices?.[0]?.message?.content || "";
-    logger.info({ userId, contentLength: content.length }, "Web Builder callAi: AI response received");
-    return content;
-  } catch (err) {
-    logger.error({ userId, error: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined }, "Web Builder callAi: fetch failed");
-    throw err;
   }
+  return "";
 }
 
 // ─── HTML Extraction ───
