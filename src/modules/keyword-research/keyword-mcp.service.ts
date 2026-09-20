@@ -184,15 +184,18 @@ interface McpToolsContext {
 
 /**
  * Load the enabled MCP connection plus its tool catalog.
- * Uses the catalog stored at connection/test time; falls back to a live
- * tools/list call (and persists it) for connections saved before catalogs
- * were stored.
+ * If specificMcpId is provided, loads that connection specifically (even if not globally enabled).
+ * Otherwise loads the user's first enabled connection.
  */
-async function getMcpToolsContext(userId: string): Promise<McpToolsContext | null> {
-  const conn = await prisma.mcpConnection.findFirst({
-    where: { userId, enabled: true },
-    orderBy: { createdAt: "asc" },
-  });
+async function getMcpToolsContext(userId: string, specificMcpId?: string | null): Promise<McpToolsContext | null> {
+  const conn = specificMcpId
+    ? await prisma.mcpConnection.findFirst({
+        where: { id: specificMcpId, userId },
+      })
+    : await prisma.mcpConnection.findFirst({
+        where: { userId, enabled: true },
+        orderBy: { createdAt: "asc" },
+      });
   if (!conn) return null;
 
   let remoteTools: Array<{ name: string; description?: string; inputSchema?: unknown }> = [];
@@ -5049,9 +5052,32 @@ export const keywordMcpService = {
     return session;
   },
 
-  async createNewSession(userId: string) {
+  async createNewSession(userId: string, siteData?: { websiteName?: string; websiteUrl?: string; websiteLogoUrl?: string; additionalInstructions?: string; mcpConnectionId?: string }) {
     return prisma.keywordChatSession.create({
-      data: { userId, messages: [] },
+      data: {
+        userId,
+        messages: [],
+        websiteName: siteData?.websiteName || null,
+        websiteUrl: siteData?.websiteUrl || null,
+        websiteLogoUrl: siteData?.websiteLogoUrl || null,
+        additionalInstructions: siteData?.additionalInstructions || null,
+        mcpConnectionId: siteData?.mcpConnectionId || null,
+      },
+    });
+  },
+
+  async updateSession(userId: string, sessionId: string, data: { websiteName?: string; websiteUrl?: string; websiteLogoUrl?: string; additionalInstructions?: string; mcpConnectionId?: string | null }) {
+    const session = await this.getSession(userId, sessionId);
+    if (!session) throw new Error("Session not found");
+    return prisma.keywordChatSession.update({
+      where: { id: sessionId },
+      data: {
+        ...(data.websiteName !== undefined ? { websiteName: data.websiteName } : {}),
+        ...(data.websiteUrl !== undefined ? { websiteUrl: data.websiteUrl } : {}),
+        ...(data.websiteLogoUrl !== undefined ? { websiteLogoUrl: data.websiteLogoUrl } : {}),
+        ...(data.additionalInstructions !== undefined ? { additionalInstructions: data.additionalInstructions } : {}),
+        ...(data.mcpConnectionId !== undefined ? { mcpConnectionId: data.mcpConnectionId } : {}),
+      },
     });
   },
 
@@ -5068,6 +5094,11 @@ export const keywordMcpService = {
       return {
         id: s.id,
         preview: firstUserMsg ? firstUserMsg.content.slice(0, 60) : "New chat",
+        websiteName: s.websiteName || null,
+        websiteUrl: s.websiteUrl || null,
+        websiteLogoUrl: s.websiteLogoUrl || null,
+        additionalInstructions: s.additionalInstructions || null,
+        mcpConnectionId: s.mcpConnectionId || null,
         messageCount: msgs.length,
         updatedAt: s.updatedAt,
         createdAt: s.createdAt,
@@ -5122,10 +5153,21 @@ export const keywordMcpService = {
     // Use web builder system prompt if in web-builder mode
     let systemPrompt = mode === "web-builder" ? buildWebBuilderSystemPrompt() : buildSystemPrompt();
 
-    // Additional MCP: if the user has an enabled remote MCP connection, the
-    // remote server's own tool catalog replaces the Quasar-native WordPress
-    // tools — the AI sees the exact same tool names/schemas Cursor would get.
-    const mcpCtx = await getMcpToolsContext(userId).catch(() => null);
+    // Website context & custom instructions specific to this chat
+    if (session.websiteName || session.websiteUrl) {
+      systemPrompt += `\n\n## TARGET WEBSITE CONTEXT FOR THIS CHAT\n`;
+      if (session.websiteName) systemPrompt += `- Website Name: ${session.websiteName}\n`;
+      if (session.websiteUrl) systemPrompt += `- Website URL: ${session.websiteUrl}\n`;
+      systemPrompt += `This conversation is dedicated exclusively to this specific website. All analysis, content, keyword research, recommendations, and actions should focus on and be tailored to ${session.websiteName || session.websiteUrl}.\n`;
+    }
+
+    if (session.additionalInstructions && session.additionalInstructions.trim()) {
+      systemPrompt += `\n\n## ADDITIONAL USER INSTRUCTIONS FOR THIS WEBSITE\n${session.additionalInstructions.trim()}\n`;
+    }
+
+    // Additional MCP: if the user or session has an MCP connection, route WordPress tools through it.
+    // Prioritize the session's specifically configured mcpConnectionId if set, otherwise fallback to user's first enabled connection.
+    const mcpCtx = await getMcpToolsContext(userId, session.mcpConnectionId).catch(() => null);
 
     if (mcpCtx) {
       systemPrompt += `\n\n## ADDITIONAL MCP ACTIVE\n\nWordPress tool calls are routed through the remote MCP server "${mcpCtx.connection.name}" (${mcpCtx.connection.url}). The WordPress tools in your tool list ARE the remote server's own tools — use their exact names and argument schemas (e.g. create_content, update_content, update_custom_render with render_html/render_css/render_javascript/render_enabled, header_type/footer_type). Do NOT invent different arg names — call each tool exactly as its schema specifies. When a WordPress tool returns an error mentioning the MCP server, tell the user to check their Additional MCP connection settings.`;

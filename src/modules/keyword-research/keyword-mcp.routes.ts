@@ -43,10 +43,35 @@ keywordMcpRouter.get("/sessions", requireAuth, async (request: Request, response
 keywordMcpRouter.post("/session", requireAuth, async (request: Request, response: Response) => {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
   try {
-    const session = await keywordMcpService.createNewSession(request.user.sub);
+    const { websiteName, websiteUrl, websiteLogoUrl, additionalInstructions, mcpConnectionId } = request.body || {};
+    const session = await keywordMcpService.createNewSession(request.user.sub, {
+      websiteName,
+      websiteUrl,
+      websiteLogoUrl,
+      additionalInstructions,
+      mcpConnectionId,
+    });
     response.json({ session });
   } catch (err) {
     response.status(500).json({ message: err instanceof Error ? err.message : "Failed to create session" });
+  }
+});
+
+// Update session metadata (website info, additional instructions, mcp server)
+keywordMcpRouter.patch("/session/:sessionId", requireAuth, async (request: Request, response: Response) => {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    const { websiteName, websiteUrl, websiteLogoUrl, additionalInstructions, mcpConnectionId } = request.body || {};
+    const session = await keywordMcpService.updateSession(request.user.sub, String(request.params.sessionId), {
+      websiteName,
+      websiteUrl,
+      websiteLogoUrl,
+      additionalInstructions,
+      mcpConnectionId,
+    });
+    response.json({ session });
+  } catch (err) {
+    response.status(500).json({ message: err instanceof Error ? err.message : "Failed to update session" });
   }
 });
 

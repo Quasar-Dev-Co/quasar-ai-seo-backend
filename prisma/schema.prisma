@@ -539,13 +539,18 @@ model KeywordResearchJob {
 }
 
 model KeywordChatSession {
-  id           String   @id @default(uuid())
-  userId       String
-  messages     Json     @default("[]")
-  lastReport   Json?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                     String    @id @default(uuid())
+  userId                 String
+  websiteName            String?
+  websiteUrl             String?
+  websiteLogoUrl         String?
+  additionalInstructions String?
+  mcpConnectionId        String?
+  messages               Json      @default("[]")
+  lastReport             Json?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
 }
