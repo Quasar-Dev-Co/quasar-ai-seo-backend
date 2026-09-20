@@ -5335,7 +5335,8 @@ export const keywordMcpService = {
     ];
 
     // Rebuild history with tool responses (AI providers require tool_calls → tool responses)
-    for (const m of history.slice(-20)) {
+    // Keep up to 60 previous turns in context so long conversations retain their full history
+    for (const m of history.slice(-60)) {
       if (m.role === "user" || m.role === "system") {
         aiMessages.push({ role: m.role, content: m.content });
       } else if (m.role === "assistant") {
