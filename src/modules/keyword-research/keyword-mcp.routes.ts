@@ -58,7 +58,7 @@ keywordMcpRouter.post("/session", requireAuth, async (request: Request, response
 });
 
 // Update session metadata (website info, additional instructions, mcp server)
-keywordMcpRouter.patch("/session/:sessionId", requireAuth, async (request: Request, response: Response) => {
+const handleSessionUpdate = async (request: Request, response: Response) => {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
   try {
     const { websiteName, websiteUrl, websiteLogoUrl, additionalInstructions, mcpConnectionId } = request.body || {};
@@ -73,7 +73,11 @@ keywordMcpRouter.patch("/session/:sessionId", requireAuth, async (request: Reque
   } catch (err) {
     response.status(500).json({ message: err instanceof Error ? err.message : "Failed to update session" });
   }
-});
+};
+
+keywordMcpRouter.patch("/session/:sessionId", requireAuth, handleSessionUpdate);
+keywordMcpRouter.post("/session/:sessionId/settings", requireAuth, handleSessionUpdate);
+keywordMcpRouter.post("/session/:sessionId", requireAuth, handleSessionUpdate);
 
 // Get specific session
 keywordMcpRouter.get("/session/:sessionId", requireAuth, async (request: Request, response: Response) => {
@@ -90,7 +94,14 @@ keywordMcpRouter.get("/session/:sessionId", requireAuth, async (request: Request
 // Send message to agent
 keywordMcpRouter.post("/chat", requireAuth, async (request: Request, response: Response) => {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
-  const { sessionId, message, model, mode } = request.body as { sessionId?: string; message?: string; model?: string; mode?: string };
+  const {
+    sessionId, message, model, mode,
+    websiteName, websiteUrl, websiteLogoUrl, additionalInstructions, mcpConnectionId,
+  } = request.body as {
+    sessionId?: string; message?: string; model?: string; mode?: string;
+    websiteName?: string; websiteUrl?: string; websiteLogoUrl?: string;
+    additionalInstructions?: string; mcpConnectionId?: string;
+  };
   if (!message || typeof message !== "string") {
     response.status(400).json({ message: "Message is required" });
     return;
@@ -102,7 +113,13 @@ keywordMcpRouter.post("/chat", requireAuth, async (request: Request, response: R
       const session = await keywordMcpService.getOrCreateSession(request.user.sub);
       sid = session.id;
     }
-    const result = await keywordMcpService.sendMessage(request.user.sub, sid!, message, model, mode);
+    const result = await keywordMcpService.sendMessage(request.user.sub, sid!, message, model, mode, {
+      websiteName,
+      websiteUrl,
+      websiteLogoUrl,
+      additionalInstructions,
+      mcpConnectionId,
+    });
     response.json(result);
   } catch (err) {
     response.status(500).json({ message: err instanceof Error ? err.message : "Failed to send message" });

@@ -184,18 +184,41 @@ interface McpToolsContext {
 
 /**
  * Load the enabled MCP connection plus its tool catalog.
- * If specificMcpId is provided, loads that connection specifically (even if not globally enabled).
+ * If specificMcpId is provided, loads that connection specifically.
+ * Can also match by websiteName or URL if specificMcpId wasn't set.
  * Otherwise loads the user's first enabled connection.
  */
-async function getMcpToolsContext(userId: string, specificMcpId?: string | null): Promise<McpToolsContext | null> {
-  const conn = specificMcpId
-    ? await prisma.mcpConnection.findFirst({
-        where: { id: specificMcpId, userId },
-      })
-    : await prisma.mcpConnection.findFirst({
-        where: { userId, enabled: true },
-        orderBy: { createdAt: "asc" },
+async function getMcpToolsContext(
+  userId: string,
+  specificMcpId?: string | null,
+  websiteNameOrUrl?: string | null,
+): Promise<McpToolsContext | null> {
+  let conn = null;
+  if (specificMcpId && specificMcpId !== "auto") {
+    conn = await prisma.mcpConnection.findFirst({
+      where: { id: specificMcpId, userId },
+    });
+  }
+  if (!conn && websiteNameOrUrl) {
+    const clean = websiteNameOrUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "").trim();
+    if (clean) {
+      conn = await prisma.mcpConnection.findFirst({
+        where: {
+          userId,
+          OR: [
+            { name: { contains: clean, mode: "insensitive" } },
+            { url: { contains: clean, mode: "insensitive" } },
+          ],
+        },
       });
+    }
+  }
+  if (!conn) {
+    conn = await prisma.mcpConnection.findFirst({
+      where: { userId, enabled: true },
+      orderBy: { createdAt: "asc" },
+    });
+  }
   if (!conn) return null;
 
   let remoteTools: Array<{ name: string; description?: string; inputSchema?: unknown }> = [];
@@ -1537,22 +1560,7 @@ async function executeSendToPostCreate(args: Record<string, unknown>, userId: st
 
 async function executeGetSiteSettings(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteUrlFilter = String(args.siteUrl || "").trim();
-
-  // Find the user's connected WordPress site
-  let site = null;
-  if (siteUrlFilter) {
-    const normalized = siteUrlFilter.replace(/\/+$/, "");
-    site = await prisma.wordPressSite.findFirst({
-      where: { userId, siteUrl: normalized, connected: true },
-    });
-  }
-  if (!site) {
-    // Fall back to first connected site
-    site = await prisma.wordPressSite.findFirst({
-      where: { userId, connected: true },
-      orderBy: { createdAt: "desc" },
-    });
-  }
+  const site = await findConnectedSite(userId, siteUrlFilter);
 
   if (!site) {
     return "No connected WordPress site found. The user needs to connect a WordPress site first in the WordPress page.";
@@ -1591,21 +1599,7 @@ async function executeGetSiteSettings(args: Record<string, unknown>, userId: str
 
 async function executeUpdateSiteSettings(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteUrlFilter = String(args.siteUrl || "").trim();
-
-  // Find the user's connected WordPress site
-  let site = null;
-  if (siteUrlFilter) {
-    const normalized = siteUrlFilter.replace(/\/+$/, "");
-    site = await prisma.wordPressSite.findFirst({
-      where: { userId, siteUrl: normalized, connected: true },
-    });
-  }
-  if (!site) {
-    site = await prisma.wordPressSite.findFirst({
-      where: { userId, connected: true },
-      orderBy: { createdAt: "desc" },
-    });
-  }
+  const site = await findConnectedSite(userId, siteUrlFilter);
 
   if (!site) {
     return "No connected WordPress site found. The user needs to connect a WordPress site first.";
@@ -1649,11 +1643,30 @@ async function executeUpdateSiteSettings(args: Record<string, unknown>, userId: 
 }
 
 // Helper: find the user's connected WordPress site
-async function findConnectedSite(userId: string, siteUrlFilter?: string) {
+async function findConnectedSite(userId: string, siteUrlFilter?: string, websiteName?: string) {
   if (siteUrlFilter) {
     const normalized = siteUrlFilter.replace(/\/+$/, "");
+    const cleanHost = normalized.replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
     const site = await prisma.wordPressSite.findFirst({
-      where: { userId, siteUrl: normalized, connected: true },
+      where: {
+        userId,
+        connected: true,
+        OR: [
+          { siteUrl: normalized },
+          { siteUrl: { contains: cleanHost, mode: "insensitive" } },
+          { siteName: { contains: cleanHost, mode: "insensitive" } },
+        ],
+      },
+    });
+    if (site) return site;
+  }
+  if (websiteName && websiteName.trim()) {
+    const site = await prisma.wordPressSite.findFirst({
+      where: {
+        userId,
+        connected: true,
+        siteName: { contains: websiteName.trim(), mode: "insensitive" },
+      },
     });
     if (site) return site;
   }
@@ -1804,7 +1817,7 @@ async function executeUpdatePostMeta(args: Record<string, unknown>, userId: stri
   }
 }
 
-async function executeGetBranding(userId: string): Promise<string> {
+async function executeGetBranding(userId: string, targetSiteName?: string | null, targetSiteUrl?: string | null): Promise<string> {
   try {
     const brandings = await brandingService.getAllBranding(userId);
     if (!brandings || brandings.length === 0) {
@@ -1838,7 +1851,7 @@ async function executeGetBranding(userId: string): Promise<string> {
 
     // Return ALL brandings so the AI can list them, count them, and let the
     // user pick which one to use. The default branding is flagged.
-    const allBrandings = brandings.map((b, i) => ({
+    let allBrandings = brandings.map((b, i) => ({
       id: b.id,
       label: `Branding ${i + 1}`,
       companyName: b.companyName || "",
@@ -1853,7 +1866,20 @@ async function executeGetBranding(userId: string): Promise<string> {
       isDefault: b.isDefault,
     }));
 
-    const defaultBranding = brandings.find((b) => b.isDefault) ?? brandings[0];
+    // If a target website is assigned to this chat, sort its branding profile to the top
+    if (targetSiteName || targetSiteUrl) {
+      const cleanUrl = (targetSiteUrl || "").replace(/^https?:\/\//, "").replace(/\/+$/, "").toLowerCase();
+      const cleanName = (targetSiteName || "").toLowerCase().trim();
+      allBrandings.sort((a, b) => {
+        const aMatches = (cleanName && a.companyName.toLowerCase().includes(cleanName)) || (cleanUrl && a.website.toLowerCase().includes(cleanUrl));
+        const bMatches = (cleanName && b.companyName.toLowerCase().includes(cleanName)) || (cleanUrl && b.website.toLowerCase().includes(cleanUrl));
+        if (aMatches && !bMatches) return -1;
+        if (!aMatches && bMatches) return 1;
+        return 0;
+      });
+    }
+
+    const defaultBranding = allBrandings[0];
 
     const payload = {
       totalBrandings: brandings.length,
@@ -5053,32 +5079,80 @@ export const keywordMcpService = {
   },
 
   async createNewSession(userId: string, siteData?: { websiteName?: string; websiteUrl?: string; websiteLogoUrl?: string; additionalInstructions?: string; mcpConnectionId?: string }) {
-    return prisma.keywordChatSession.create({
-      data: {
-        userId,
-        messages: [],
-        websiteName: siteData?.websiteName || null,
-        websiteUrl: siteData?.websiteUrl || null,
-        websiteLogoUrl: siteData?.websiteLogoUrl || null,
-        additionalInstructions: siteData?.additionalInstructions || null,
-        mcpConnectionId: siteData?.mcpConnectionId || null,
-      },
-    });
+    const siteProfile = {
+      websiteName: siteData?.websiteName || null,
+      websiteUrl: siteData?.websiteUrl || null,
+      websiteLogoUrl: siteData?.websiteLogoUrl || null,
+      additionalInstructions: siteData?.additionalInstructions || null,
+      mcpConnectionId: siteData?.mcpConnectionId || null,
+    };
+    try {
+      return await prisma.keywordChatSession.create({
+        data: {
+          userId,
+          messages: [],
+          websiteName: siteProfile.websiteName,
+          websiteUrl: siteProfile.websiteUrl,
+          websiteLogoUrl: siteProfile.websiteLogoUrl,
+          additionalInstructions: siteProfile.additionalInstructions,
+          mcpConnectionId: siteProfile.mcpConnectionId,
+          lastReport: { _siteProfile: siteProfile } as any,
+        },
+      });
+    } catch {
+      const created = await prisma.keywordChatSession.create({
+        data: {
+          userId,
+          messages: [],
+          lastReport: { _siteProfile: siteProfile } as any,
+        },
+      });
+      return {
+        ...created,
+        ...siteProfile,
+      };
+    }
   },
 
   async updateSession(userId: string, sessionId: string, data: { websiteName?: string; websiteUrl?: string; websiteLogoUrl?: string; additionalInstructions?: string; mcpConnectionId?: string | null }) {
     const session = await this.getSession(userId, sessionId);
     if (!session) throw new Error("Session not found");
-    return prisma.keywordChatSession.update({
-      where: { id: sessionId },
-      data: {
-        ...(data.websiteName !== undefined ? { websiteName: data.websiteName } : {}),
-        ...(data.websiteUrl !== undefined ? { websiteUrl: data.websiteUrl } : {}),
-        ...(data.websiteLogoUrl !== undefined ? { websiteLogoUrl: data.websiteLogoUrl } : {}),
-        ...(data.additionalInstructions !== undefined ? { additionalInstructions: data.additionalInstructions } : {}),
-        ...(data.mcpConnectionId !== undefined ? { mcpConnectionId: data.mcpConnectionId } : {}),
-      },
-    });
+
+    const siteProfile = {
+      websiteName: data.websiteName !== undefined ? data.websiteName : session.websiteName,
+      websiteUrl: data.websiteUrl !== undefined ? data.websiteUrl : session.websiteUrl,
+      websiteLogoUrl: data.websiteLogoUrl !== undefined ? data.websiteLogoUrl : session.websiteLogoUrl,
+      additionalInstructions: data.additionalInstructions !== undefined ? data.additionalInstructions : session.additionalInstructions,
+      mcpConnectionId: data.mcpConnectionId !== undefined ? data.mcpConnectionId : session.mcpConnectionId,
+    };
+
+    const existingReport = (session.lastReport as Record<string, unknown>) || {};
+    const updatedReport = { ...existingReport, _siteProfile: siteProfile };
+
+    try {
+      return await prisma.keywordChatSession.update({
+        where: { id: sessionId },
+        data: {
+          websiteName: siteProfile.websiteName || null,
+          websiteUrl: siteProfile.websiteUrl || null,
+          websiteLogoUrl: siteProfile.websiteLogoUrl || null,
+          additionalInstructions: siteProfile.additionalInstructions || null,
+          mcpConnectionId: siteProfile.mcpConnectionId || null,
+          lastReport: updatedReport as any,
+        },
+      });
+    } catch {
+      const updated = await prisma.keywordChatSession.update({
+        where: { id: sessionId },
+        data: {
+          lastReport: updatedReport as any,
+        },
+      });
+      return {
+        ...updated,
+        ...siteProfile,
+      };
+    }
   },
 
   async listSessions(userId: string) {
@@ -5091,14 +5165,16 @@ export const keywordMcpService = {
     return sessions.map((s) => {
       const msgs = (s.messages as unknown as ChatMessage[]) || [];
       const firstUserMsg = msgs.find((m) => m.role === "user");
+      const siteProfile = ((s.lastReport as any)?._siteProfile) || {};
+      const websiteName = s.websiteName || siteProfile.websiteName || null;
       return {
         id: s.id,
-        preview: firstUserMsg ? firstUserMsg.content.slice(0, 60) : "New chat",
-        websiteName: s.websiteName || null,
-        websiteUrl: s.websiteUrl || null,
-        websiteLogoUrl: s.websiteLogoUrl || null,
-        additionalInstructions: s.additionalInstructions || null,
-        mcpConnectionId: s.mcpConnectionId || null,
+        preview: firstUserMsg ? firstUserMsg.content.slice(0, 60) : (websiteName ? `Website: ${websiteName}` : "New chat"),
+        websiteName,
+        websiteUrl: s.websiteUrl || siteProfile.websiteUrl || null,
+        websiteLogoUrl: s.websiteLogoUrl || siteProfile.websiteLogoUrl || null,
+        additionalInstructions: s.additionalInstructions || siteProfile.additionalInstructions || null,
+        mcpConnectionId: s.mcpConnectionId || siteProfile.mcpConnectionId || null,
         messageCount: msgs.length,
         updatedAt: s.updatedAt,
         createdAt: s.createdAt,
@@ -5107,9 +5183,19 @@ export const keywordMcpService = {
   },
 
   async getSession(userId: string, sessionId: string) {
-    return prisma.keywordChatSession.findFirst({
+    const session = await prisma.keywordChatSession.findFirst({
       where: { id: sessionId, userId },
     });
+    if (!session) return null;
+    const siteProfile = ((session.lastReport as any)?._siteProfile) || {};
+    return {
+      ...session,
+      websiteName: session.websiteName || siteProfile.websiteName || null,
+      websiteUrl: session.websiteUrl || siteProfile.websiteUrl || null,
+      websiteLogoUrl: session.websiteLogoUrl || siteProfile.websiteLogoUrl || null,
+      additionalInstructions: session.additionalInstructions || siteProfile.additionalInstructions || null,
+      mcpConnectionId: session.mcpConnectionId || siteProfile.mcpConnectionId || null,
+    };
   },
 
   async clearSession(userId: string, sessionId: string) {
@@ -5118,7 +5204,20 @@ export const keywordMcpService = {
     });
   },
 
-  async sendMessage(userId: string, sessionId: string, userMessage: string, selectedModel?: string, mode?: string): Promise<{
+  async sendMessage(
+    userId: string,
+    sessionId: string,
+    userMessage: string,
+    selectedModel?: string,
+    mode?: string,
+    siteContext?: {
+      websiteName?: string;
+      websiteUrl?: string;
+      websiteLogoUrl?: string;
+      additionalInstructions?: string;
+      mcpConnectionId?: string | null;
+    },
+  ): Promise<{
     response: string;
     toolCalls?: Array<{ name: string; args: Record<string, unknown>; result?: string }>;
     files?: Array<{ fileId: string; fileName: string; fileType: string }>;
@@ -5129,6 +5228,23 @@ export const keywordMcpService = {
 
     // Load conversation history
     const history = (session.messages as unknown as ChatMessage[]) || [];
+
+    // Resolve active website context
+    const siteName = siteContext?.websiteName || session.websiteName;
+    const siteUrl = siteContext?.websiteUrl || session.websiteUrl;
+    const siteLogoUrl = siteContext?.websiteLogoUrl || session.websiteLogoUrl;
+    const instructions = siteContext?.additionalInstructions || session.additionalInstructions;
+    const mcpId = siteContext?.mcpConnectionId !== undefined ? siteContext.mcpConnectionId : session.mcpConnectionId;
+
+    if (siteContext && (siteContext.websiteName || siteContext.websiteUrl || siteContext.additionalInstructions || siteContext.mcpConnectionId !== undefined)) {
+      this.updateSession(userId, sessionId, {
+        websiteName: siteName || undefined,
+        websiteUrl: siteUrl || undefined,
+        websiteLogoUrl: siteLogoUrl || undefined,
+        additionalInstructions: instructions || undefined,
+        mcpConnectionId: mcpId,
+      }).catch(() => {});
+    }
 
     // Get AI provider
     const providerConfig = await aiProviderService.getUserProvider(userId);
@@ -5150,24 +5266,44 @@ export const keywordMcpService = {
       headers["X-Title"] = env.APP_NAME;
     }
 
+    // Resolve matching branding profile if exists
+    let matchingBranding = null;
+    if (siteName || siteUrl) {
+      const cleanHost = (siteUrl || "").replace(/^https?:\/\//, "").replace(/\/+$/, "").trim();
+      matchingBranding = await prisma.branding.findFirst({
+        where: {
+          userId,
+          OR: [
+            ...(siteName ? [{ companyName: { contains: siteName.trim(), mode: "insensitive" as const } }] : []),
+            ...(cleanHost ? [{ website: { contains: cleanHost, mode: "insensitive" as const } }] : []),
+          ],
+        },
+      });
+    }
+
     // Use web builder system prompt if in web-builder mode
     let systemPrompt = mode === "web-builder" ? buildWebBuilderSystemPrompt() : buildSystemPrompt();
 
     // Website context & custom instructions specific to this chat
-    if (session.websiteName || session.websiteUrl) {
-      systemPrompt += `\n\n## TARGET WEBSITE CONTEXT FOR THIS CHAT\n`;
-      if (session.websiteName) systemPrompt += `- Website Name: ${session.websiteName}\n`;
-      if (session.websiteUrl) systemPrompt += `- Website URL: ${session.websiteUrl}\n`;
-      systemPrompt += `This conversation is dedicated exclusively to this specific website. All analysis, content, keyword research, recommendations, and actions should focus on and be tailored to ${session.websiteName || session.websiteUrl}.\n`;
+    if (siteName || siteUrl || matchingBranding) {
+      systemPrompt += `\n\n## TARGET WEBSITE & BRAND PROFILE FOR THIS CHAT\n`;
+      systemPrompt += `- Website Name: ${siteName || matchingBranding?.companyName || "Target Website"}\n`;
+      if (siteUrl || matchingBranding?.website) systemPrompt += `- Website URL: ${siteUrl || matchingBranding?.website}\n`;
+      if (matchingBranding?.industry) systemPrompt += `- Industry: ${matchingBranding.industry}\n`;
+      if (matchingBranding?.description) systemPrompt += `- Brand Description: ${matchingBranding.description}\n`;
+      if (matchingBranding?.tagline) systemPrompt += `- Tagline: ${matchingBranding.tagline}\n`;
+      if (matchingBranding?.defaultColor) systemPrompt += `- Brand Color: ${matchingBranding.defaultColor}\n`;
+      systemPrompt += `This conversation is dedicated exclusively to this specific website profile. All analysis, content, keyword research, recommendations, and actions must focus on and be tailored to this specific client website.\n`;
+      systemPrompt += `Always associate your work with this website. When executing any WordPress or MCP tool calls, use siteUrl: "${siteUrl || matchingBranding?.website || ""}".\n`;
     }
 
-    if (session.additionalInstructions && session.additionalInstructions.trim()) {
-      systemPrompt += `\n\n## ADDITIONAL USER INSTRUCTIONS FOR THIS WEBSITE\n${session.additionalInstructions.trim()}\n`;
+    if (instructions && instructions.trim()) {
+      systemPrompt += `\n\n## ADDITIONAL USER INSTRUCTIONS FOR THIS WEBSITE\n${instructions.trim()}\n`;
     }
 
     // Additional MCP: if the user or session has an MCP connection, route WordPress tools through it.
-    // Prioritize the session's specifically configured mcpConnectionId if set, otherwise fallback to user's first enabled connection.
-    const mcpCtx = await getMcpToolsContext(userId, session.mcpConnectionId).catch(() => null);
+    // Prioritize the session's specifically configured mcpConnectionId if set, otherwise match by site name or first enabled.
+    const mcpCtx = await getMcpToolsContext(userId, mcpId, siteName || siteUrl).catch(() => null);
 
     if (mcpCtx) {
       systemPrompt += `\n\n## ADDITIONAL MCP ACTIVE\n\nWordPress tool calls are routed through the remote MCP server "${mcpCtx.connection.name}" (${mcpCtx.connection.url}). The WordPress tools in your tool list ARE the remote server's own tools — use their exact names and argument schemas (e.g. create_content, update_content, update_custom_render with render_html/render_css/render_javascript/render_enabled, header_type/footer_type). Do NOT invent different arg names — call each tool exactly as its schema specifies. When a WordPress tool returns an error mentioning the MCP server, tell the user to check their Additional MCP connection settings.`;
@@ -5293,6 +5429,35 @@ export const keywordMcpService = {
         let file: FileResult | undefined;
 
         try {
+          // Auto-assign the target website from the session to tool calls if omitted
+          if (siteUrl) {
+            if (!args.siteUrl && (
+              toolName === "get_site_settings" ||
+              toolName === "update_site_settings" ||
+              toolName === "list_wp_posts" ||
+              toolName === "get_post_meta" ||
+              toolName === "update_post_meta" ||
+              toolName === "create_post" ||
+              toolName === "update_post" ||
+              toolName === "delete_post" ||
+              toolName === "publish_content" ||
+              toolName === "schedule_content" ||
+              toolName === "search_media" ||
+              toolName === "get_media"
+            )) {
+              args.siteUrl = siteUrl;
+            }
+            if (!args.url && (
+              toolName === "analyze_website" ||
+              toolName === "analyze_seo" ||
+              toolName === "get_schema" ||
+              toolName === "extract_design" ||
+              toolName === "fix_seo"
+            )) {
+              args.url = siteUrl;
+            }
+          }
+
           // Additional MCP bridge: route WordPress tools through the user's
           // enabled remote MCP connection when one exists.
           const mcpResult = await tryRouteThroughMcp(userId, toolName, args, mcpCtx);
@@ -5303,7 +5468,7 @@ export const keywordMcpService = {
           } else if (toolName === "fetch_url") {
             result = await executeFetchUrl(args);
           } else if (toolName === "get_branding") {
-            result = await executeGetBranding(userId);
+            result = await executeGetBranding(userId, siteName, siteUrl);
           } else if (toolName === "save_keyword_report") {
             // MERGE with existing report instead of overwriting
             lastReport = { ...lastReport, ...(args.data as Record<string, unknown>) };
