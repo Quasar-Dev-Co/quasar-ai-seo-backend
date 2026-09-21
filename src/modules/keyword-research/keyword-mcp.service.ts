@@ -292,12 +292,35 @@ async function tryRouteThroughMcp(
 
 // ─── Types ───
 
+interface ChatAttachment {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  kind: "image" | "sheet" | "document" | "pdf" | "file";
+  size: number;
+  url: string;
+  mediaId?: number;
+  excerpt?: string;
+}
+
 interface ChatMessage {
   role: "user" | "assistant" | "system" | "tool";
   content: string;
   timestamp?: number;
   toolCalls?: Array<{ name: string; args: Record<string, unknown>; result?: string }>;
   files?: Array<{ fileId: string; fileName: string; fileType: string }>;
+  attachments?: ChatAttachment[];
+}
+
+function renderAttachedMessage(content: string, attachments?: ChatAttachment[]): string {
+  if (!attachments?.length) return content;
+  const blocks = attachments.map((attachment) => {
+    const header = attachment.mediaId
+      ? `Image "${attachment.fileName}" from the website media library. URL: ${attachment.url}. Media ID: ${attachment.mediaId}.`
+      : `File "${attachment.fileName}" (${attachment.kind}). URL: ${attachment.url}.`;
+    return attachment.excerpt ? `${header}\n${attachment.excerpt}` : header;
+  });
+  return `${content}\n\nAttached in this message:\n${blocks.join("\n\n")}`.trim();
 }
 
 interface AiToolCall {
@@ -5217,6 +5240,7 @@ export const keywordMcpService = {
       additionalInstructions?: string;
       mcpConnectionId?: string | null;
     },
+    attachments?: ChatAttachment[],
   ): Promise<{
     response: string;
     toolCalls?: Array<{ name: string; args: Record<string, unknown>; result?: string }>;
@@ -5301,6 +5325,8 @@ export const keywordMcpService = {
       systemPrompt += `\n\n## ADDITIONAL USER INSTRUCTIONS FOR THIS WEBSITE\n${instructions.trim()}\n`;
     }
 
+    systemPrompt += `\n\nFiles and website images listed under "Attached in this message" belong to that chat thread. When the user asks to create a post, page, or other content, use that material. Place image URLs in the content, and use a selected website image as the featured image when the user wants that image used.\n`;
+
     // Additional MCP: if the user or session has an MCP connection, route WordPress tools through it.
     // Prioritize the session's specifically configured mcpConnectionId if set, otherwise match by site name or first enabled.
     const mcpCtx = await getMcpToolsContext(userId, mcpId, siteName || siteUrl).catch(() => null);
@@ -5338,7 +5364,7 @@ export const keywordMcpService = {
     // Keep up to 60 previous turns in context so long conversations retain their full history
     for (const m of history.slice(-60)) {
       if (m.role === "user" || m.role === "system") {
-        aiMessages.push({ role: m.role, content: m.content });
+        aiMessages.push({ role: m.role, content: m.role === "user" ? renderAttachedMessage(m.content, m.attachments) : m.content });
       } else if (m.role === "assistant") {
         const msg: Record<string, unknown> = { role: "assistant", content: m.content || "" };
         if (m.toolCalls && m.toolCalls.length > 0) {
@@ -5364,8 +5390,8 @@ export const keywordMcpService = {
       }
     }
 
-    // Current user message
-    aiMessages.push({ role: "user", content: userMessage });
+    const threadAttachments = (attachments || []).slice(0, 8);
+    aiMessages.push({ role: "user", content: renderAttachedMessage(userMessage, threadAttachments) });
 
     const allToolCalls: Array<{ name: string; args: Record<string, unknown>; result?: string }> = [];
     const allFiles: Array<{ fileId: string; fileName: string; fileType: string }> = [];
@@ -5624,7 +5650,17 @@ export const keywordMcpService = {
     // Save conversation history
     const updatedHistory: ChatMessage[] = [
       ...history,
-      { role: "user", content: userMessage, timestamp: Date.now() },
+      {
+        role: "user",
+        content: userMessage,
+        timestamp: Date.now(),
+        attachments: threadAttachments.length > 0
+          ? threadAttachments.map((attachment) => ({
+              ...attachment,
+              excerpt: attachment.excerpt ? attachment.excerpt.slice(0, 4000) : undefined,
+            }))
+          : undefined,
+      },
       {
         role: "assistant",
         content: assistantResponse,
@@ -5648,6 +5684,32 @@ export const keywordMcpService = {
       files: allFiles.length > 0 ? allFiles : undefined,
       report: lastReport || undefined,
     };
+  },
+
+  async listWebsiteMedia(userId: string, sessionId: string) {
+    const session = await this.getSession(userId, sessionId);
+    if (!session) throw new Error("Session not found");
+    const site = await findConnectedSite(userId, session.websiteUrl || undefined, session.websiteName || undefined);
+    if (!site) return { siteName: null as string | null, media: [] as Array<{ id: number; title: string; url: string; alt: string }> };
+
+    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/media?per_page=60`, {
+      headers: { "X-Quasar-Token": site.token },
+    });
+    if (!res.ok) throw new Error("Could not load images from the connected website.");
+    const data = await res.json() as { media?: Array<Record<string, unknown>> };
+    const media = (data.media || []).flatMap((item) => {
+      const url = String(item.url || "");
+      const mime = String(item.mime_type || "");
+      const isImage = mime.startsWith("image/") || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(url);
+      if (!url || !isImage) return [];
+      return [{
+        id: Number(item.id),
+        title: String(item.title || "Image"),
+        url,
+        alt: String(item.alt || ""),
+      }];
+    });
+    return { siteName: site.siteName || site.siteUrl, media };
   },
 
   async getGeneratedFile(userId: string, fileId: string) {

@@ -39,6 +39,9 @@ yarn-error.log*
 # generated audit reports
 /output
 
+# Quasar MCP chat uploads (per thread, stored on the server disk)
+/storage/mcp-chat
+
 # vercel
 .vercel
 
