@@ -11,6 +11,8 @@ import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
 import { imageGenerationQueue } from "../../queues/image-generation.queue.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
+import { compressBlogImage } from "../../lib/compress-blog-image.js";
+import { normalizeScheduledDate } from "../../lib/schedule-date.js";
 
 async function crawlUrl(url: string): Promise<{ title: string; metaDescription: string; headings: string[]; text: string; images: string[] } | null> {
   try {
@@ -713,15 +715,25 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     const { cleanBody, schemaJson } = extractSchema(postData.content);
     logger.info({ hasSchema: !!schemaJson, schemaLength: schemaJson?.length ?? 0, bodyLength: cleanBody.length }, "Schema extraction result");
 
+    const status = postData.status ?? "draft";
+    let scheduledDate = "";
+    if (status === "future") {
+      const normalized = normalizeScheduledDate(postData.scheduledDate);
+      if (!normalized) {
+        throw new WordPressServiceError("Choose a valid date and time to schedule this post.", 400);
+      }
+      scheduledDate = normalized;
+    }
+
     const wpPostData = {
       title: postData.title,
       content: absolutizeContentImageUrls(cleanBody),
       excerpt: postData.excerpt ?? "",
-      status: postData.status ?? "draft",
+      status,
       categories: postData.categories ?? [],
       tags: postData.tags ?? [],
       featured_image: postData.featuredImage ? absolutizeImageUrl(postData.featuredImage) : "",
-      scheduled_date: postData.scheduledDate ?? "",
+      scheduled_date: scheduledDate,
       schema_json: schemaJson ?? "",
     };
 
@@ -760,11 +772,11 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         title: postData.title,
         content: wpPostData.content,
         excerpt: postData.excerpt ?? "",
-        status: (postData.status ?? "draft") as "draft" | "publish" | "future",
+        status: status as "draft" | "publish" | "future",
         categories: postData.categories ?? [],
         tags: postData.tags ?? [],
         featuredImage: wpPostData.featured_image || null,
-        scheduledDate: postData.scheduledDate ?? null,
+        scheduledDate: scheduledDate || null,
         permalink: permalink,
       },
     });
@@ -1910,25 +1922,27 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         const imageItem = data.data?.[0];
         if (!imageItem) continue;
 
-        const timestamp = Date.now();
-        const filename = `${timestamp}-${imgPrompt.placement.replace(/[^a-z0-9]/gi, "-")}.png`;
-        const s3Key = `${s3Prefix}${filename}`;
-
-        let buffer: Buffer;
+        let raw: Buffer;
         if (imageItem.b64_json) {
-          buffer = Buffer.from(imageItem.b64_json, "base64");
+          raw = Buffer.from(imageItem.b64_json, "base64");
         } else if (imageItem.url) {
           const imgResp = await fetch(imageItem.url);
-          buffer = Buffer.from(await imgResp.arrayBuffer());
+          raw = Buffer.from(await imgResp.arrayBuffer());
         } else {
           continue;
         }
 
+        const compressed = await compressBlogImage(raw);
+        const timestamp = Date.now();
+        const filename = `${timestamp}-${imgPrompt.placement.replace(/[^a-z0-9]/gi, "-")}.${compressed.extension}`;
+        const s3Key = `${s3Prefix}${filename}`;
+
         await s3Client.send(new PutObjectCommand({
           Bucket: bucket,
           Key: s3Key,
-          Body: buffer,
-          ContentType: "image/png",
+          Body: compressed.buffer,
+          ContentType: compressed.contentType,
+          CacheControl: "public, max-age=31536000",
         }));
 
         const proxyUrl = `${env.APP_URL}/api/wordpress/images/${filename}`;
@@ -1940,7 +1954,13 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
           filename,
         });
 
-        logger.info({ placement: imgPrompt.placement, s3Key }, "Image generated and uploaded to S3 successfully");
+        logger.info({
+          placement: imgPrompt.placement,
+          s3Key,
+          originalBytes: raw.length,
+          compressedBytes: compressed.buffer.length,
+          contentType: compressed.contentType,
+        }, "Image generated, compressed, and uploaded to S3");
       } catch (error) {
         logger.error({ error, placement: imgPrompt.placement }, "Image generation error for placement");
       }
