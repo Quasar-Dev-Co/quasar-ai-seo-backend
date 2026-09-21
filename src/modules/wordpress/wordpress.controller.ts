@@ -471,9 +471,19 @@ const s3ClientForImages = new S3Client({
   } : undefined,
 });
 
+const SERVED_IMAGE_TYPES: Record<string, string> = {
+  png: "image/png",
+  webp: "image/webp",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+};
+
 export async function serveImageController(request: Request, response: Response) {
   const { filename } = request.params as { filename: string };
-  if (!filename || !filename.endsWith(".png")) {
+  const match = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,180}\.(png|webp|jpe?g)$/i.exec(filename ?? "");
+  const extension = match?.[1]?.toLowerCase();
+  const contentType = extension ? SERVED_IMAGE_TYPES[extension] : undefined;
+  if (!filename || !match || !contentType || filename.includes("..") || filename.includes("/") || filename.includes("\\")) {
     response.status(400).json({ message: "Invalid filename." });
     return;
   }
@@ -483,7 +493,7 @@ export async function serveImageController(request: Request, response: Response)
       Bucket: env.AWS_S3_BUCKET!,
       Key: s3Key,
     }));
-    response.setHeader("Content-Type", "image/png");
+    response.setHeader("Content-Type", s3Response.ContentType || contentType);
     response.setHeader("Cache-Control", "public, max-age=31536000");
     if (s3Response.Body) {
       const bytes = await s3Response.Body.transformToByteArray();

@@ -4,6 +4,7 @@ import { prisma } from "../lib/prisma.js";
 import { logger } from "../config/logger.js";
 import { env } from "../config/env.js";
 import { aiProviderService } from "../modules/ai-provider/ai-provider.service.js";
+import { compressBlogImage } from "../lib/compress-blog-image.js";
 
 const connection = { url: env.REDIS_URL };
 
@@ -291,31 +292,39 @@ export function startImageGenerationWorker() {
           const imageItem = data.data?.[0];
           if (!imageItem) continue;
 
-          const timestamp = Date.now();
-          const filename = `${timestamp}-${imgPrompt.placement.replace(/[^a-z0-9]/gi, "-")}.png`;
-          const s3Key = `${s3Prefix}${filename}`;
-
-          let buffer: Buffer;
+          let raw: Buffer;
           if (imageItem.b64_json) {
-            buffer = Buffer.from(imageItem.b64_json, "base64");
+            raw = Buffer.from(imageItem.b64_json, "base64");
           } else if (imageItem.url) {
             const imgResp = await fetch(imageItem.url);
-            buffer = Buffer.from(await imgResp.arrayBuffer());
+            raw = Buffer.from(await imgResp.arrayBuffer());
           } else {
             continue;
           }
 
+          const compressed = await compressBlogImage(raw);
+          const timestamp = Date.now();
+          const filename = `${timestamp}-${imgPrompt.placement.replace(/[^a-z0-9]/gi, "-")}.${compressed.extension}`;
+          const s3Key = `${s3Prefix}${filename}`;
+
           await s3Client.send(new PutObjectCommand({
             Bucket: bucket,
             Key: s3Key,
-            Body: buffer,
-            ContentType: "image/png",
+            Body: compressed.buffer,
+            ContentType: compressed.contentType,
+            CacheControl: "public, max-age=31536000",
           }));
 
           const proxyUrl = `${env.APP_URL}/api/wordpress/images/${filename}`;
 
           generatedImages.push({ placement: imgPrompt.placement, url: proxyUrl });
-          logger.info({ jobId, placement: imgPrompt.placement, s3Key }, "Image generated and uploaded to S3");
+          logger.info({
+            jobId,
+            placement: imgPrompt.placement,
+            s3Key,
+            originalBytes: raw.length,
+            compressedBytes: compressed.buffer.length,
+          }, "Image generated, compressed, and uploaded to S3");
         } catch (error) {
           logger.error({ error, placement: imgPrompt.placement, jobId }, "Image generation error for placement");
         }
