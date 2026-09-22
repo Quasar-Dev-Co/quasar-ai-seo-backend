@@ -113,6 +113,7 @@ export const authService = {
       email: user.email,
       name: user.name,
       company: user.company,
+      role: user.role,
       createdAt: user.createdAt.toISOString(),
       updatedAt: user.updatedAt.toISOString(),
     };
@@ -135,6 +136,7 @@ export const authService = {
       email: user.email,
       name: user.name,
       company: user.company,
+      role: user.role,
       createdAt: user.createdAt.toISOString(),
       updatedAt: user.updatedAt.toISOString(),
     };

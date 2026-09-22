@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 
-import { requireAuth } from "../auth/auth.middleware.js";
+import { requireAuth, requireSuperUser } from "../auth/auth.middleware.js";
 import { aiProviderService } from "./ai-provider.service.js";
 
 export const aiProviderRouter = Router();
@@ -20,7 +20,7 @@ const switchSchema = z.object({
 
 // GET /api/ai-provider — get current user's provider settings (safe, no raw keys)
 // Returns BOTH providers' status + which one is active
-aiProviderRouter.get("/", async (request: Request, response: Response) => {
+aiProviderRouter.get("/", requireSuperUser, async (request: Request, response: Response) => {
   if (!request.user) {
     response.status(401).json({ message: "Not authenticated." });
     return;
@@ -37,7 +37,7 @@ aiProviderRouter.get("/", async (request: Request, response: Response) => {
 
 // POST /api/ai-provider/save-key — save API key for a specific provider
 // Both OpenAI and OpenRouter keys can be saved at the same time
-aiProviderRouter.post("/save-key", async (request: Request, response: Response) => {
+aiProviderRouter.post("/save-key", requireSuperUser, async (request: Request, response: Response) => {
   if (!request.user) {
     response.status(401).json({ message: "Not authenticated." });
     return;
@@ -61,7 +61,7 @@ aiProviderRouter.post("/save-key", async (request: Request, response: Response) 
 });
 
 // POST /api/ai-provider/switch — switch active provider (keeps both keys)
-aiProviderRouter.post("/switch", async (request: Request, response: Response) => {
+aiProviderRouter.post("/switch", requireSuperUser, async (request: Request, response: Response) => {
   if (!request.user) {
     response.status(401).json({ message: "Not authenticated." });
     return;
@@ -85,7 +85,7 @@ aiProviderRouter.post("/switch", async (request: Request, response: Response) =>
 });
 
 // DELETE /api/ai-provider/key/:provider — remove a specific provider's key
-aiProviderRouter.delete("/key/:provider", async (request: Request, response: Response) => {
+aiProviderRouter.delete("/key/:provider", requireSuperUser, async (request: Request, response: Response) => {
   if (!request.user) {
     response.status(401).json({ message: "Not authenticated." });
     return;
@@ -107,7 +107,7 @@ aiProviderRouter.delete("/key/:provider", async (request: Request, response: Res
 });
 
 // DELETE /api/ai-provider — remove ALL provider settings
-aiProviderRouter.delete("/", async (request: Request, response: Response) => {
+aiProviderRouter.delete("/", requireSuperUser, async (request: Request, response: Response) => {
   if (!request.user) {
     response.status(401).json({ message: "Not authenticated." });
     return;
@@ -121,7 +121,7 @@ aiProviderRouter.delete("/", async (request: Request, response: Response) => {
 });
 
 // POST /api/ai-provider/test — test an API key without saving
-aiProviderRouter.post("/test", async (request: Request, response: Response) => {
+aiProviderRouter.post("/test", requireSuperUser, async (request: Request, response: Response) => {
   if (!request.user) {
     response.status(401).json({ message: "Not authenticated." });
     return;
@@ -184,7 +184,7 @@ aiProviderRouter.get("/discovered-models", async (request: Request, response: Re
 });
 
 // POST /api/ai-provider/sync-models — manually trigger a model sync (refresh button)
-aiProviderRouter.post("/sync-models", async (request: Request, response: Response) => {
+aiProviderRouter.post("/sync-models", requireSuperUser, async (request: Request, response: Response) => {
   if (!request.user) {
     response.status(401).json({ message: "Not authenticated." });
     return;

@@ -347,12 +347,26 @@ const CURATED_OPENROUTER_MODELS: Array<{ id: string; label: string }> = [
 
 export const aiProviderService = {
   /**
-   * Get the user's saved AI provider settings (with decrypted API key).
-   * Falls back to server-level env vars if no per-user setting exists.
+   * Every AI call uses the super user's saved provider.
+   * Falls back to the caller only when no super user exists yet.
+   */
+  async sharedProviderUserId(userId: string): Promise<string> {
+    const main = await prisma.user.findFirst({
+      where: { role: "super" },
+      orderBy: { createdAt: "asc" },
+      select: { id: true },
+    });
+    return main?.id ?? userId;
+  },
+
+  /**
+   * Get the shared AI provider settings (with decrypted API key).
+   * Falls back to server-level env vars if no setting exists.
    */
   async getUserProvider(userId: string): Promise<AiProviderConfig | null> {
+    const ownerId = await this.sharedProviderUserId(userId);
     const setting = await prisma.userAiSetting.findUnique({
-      where: { userId },
+      where: { userId: ownerId },
     });
 
     if (!setting) {
@@ -1042,8 +1056,9 @@ export const aiProviderService = {
    * Returns null if neither is available.
    */
   async getOpenAiApiKey(userId: string): Promise<string | null> {
+    const ownerId = await this.sharedProviderUserId(userId);
     const setting = await prisma.userAiSetting.findUnique({
-      where: { userId },
+      where: { userId: ownerId },
     });
 
     if (setting?.openaiApiKey) {

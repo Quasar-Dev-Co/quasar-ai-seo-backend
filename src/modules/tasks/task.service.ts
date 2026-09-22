@@ -16,12 +16,12 @@ const validPriorities: TaskPriority[] = ["low", "medium", "high", "urgent"];
 const validStatuses: TaskStatus[] = ["todo", "in_progress", "review", "done"];
 
 export const taskService = {
-  async getAllTasks(userId: string) {
-    return taskRepository.findAllByUser(userId);
+  async getAllTasks() {
+    return taskRepository.findAll();
   },
 
-  async getTask(userId: string, taskId: string) {
-    const task = await taskRepository.findById(userId, taskId);
+  async getTask(taskId: string) {
+    const task = await taskRepository.findById(taskId);
     if (!task) {
       throw new TaskServiceError("Task not found.", 404);
     }
@@ -68,8 +68,8 @@ export const taskService = {
     return taskRepository.create(input);
   },
 
-  async updateTask(userId: string, taskId: string, data: TaskUpdateInput) {
-    const existing = await taskRepository.findById(userId, taskId);
+  async updateTask(taskId: string, data: TaskUpdateInput) {
+    const existing = await taskRepository.findById(taskId);
     if (!existing) {
       throw new TaskServiceError("Task not found.", 404);
     }
@@ -97,22 +97,22 @@ export const taskService = {
     if (data.progress !== undefined) updateData.progress = data.progress;
     if (data.tags !== undefined) updateData.tags = data.tags;
 
-    return taskRepository.update(userId, taskId, updateData);
+    return taskRepository.update(taskId, updateData);
   },
 
-  async deleteTask(userId: string, taskId: string) {
-    const deleted = await taskRepository.delete(userId, taskId);
+  async deleteTask(taskId: string) {
+    const deleted = await taskRepository.delete(taskId);
     if (!deleted) {
       throw new TaskServiceError("Task not found.", 404);
     }
     return { success: true };
   },
 
-  async addComment(userId: string, taskId: string, author: string, message: string) {
+  async addComment(taskId: string, author: string, message: string) {
     if (!message || message.trim().length === 0) {
       throw new TaskServiceError("Comment message is required.", 400);
     }
-    const comment = await taskRepository.addComment(userId, taskId, author, message.trim());
+    const comment = await taskRepository.addComment(taskId, author, message.trim());
     if (!comment) {
       throw new TaskServiceError("Task not found.", 404);
     }

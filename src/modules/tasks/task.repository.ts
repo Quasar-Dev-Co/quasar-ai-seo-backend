@@ -54,18 +54,17 @@ function mapTask(t: any) {
 }
 
 export const taskRepository = {
-  async findAllByUser(userId: string) {
+  async findAll() {
     const tasks = await prisma.seoTask.findMany({
-      where: { userId },
       include: { comments: { orderBy: { createdAt: "asc" } } },
       orderBy: { createdAt: "desc" },
     });
     return tasks.map(mapTask);
   },
 
-  async findById(userId: string, taskId: string) {
+  async findById(taskId: string) {
     const task = await prisma.seoTask.findFirst({
-      where: { id: taskId, userId },
+      where: { id: taskId },
       include: { comments: { orderBy: { createdAt: "asc" } } },
     });
     return task ? mapTask(task) : null;
@@ -90,25 +89,25 @@ export const taskRepository = {
     return mapTask(task);
   },
 
-  async update(userId: string, taskId: string, data: TaskUpdateInput) {
+  async update(taskId: string, data: TaskUpdateInput) {
     const task = await prisma.seoTask.updateMany({
-      where: { id: taskId, userId },
+      where: { id: taskId },
       data,
     });
     if (task.count === 0) return null;
-    return this.findById(userId, taskId);
+    return this.findById(taskId);
   },
 
-  async delete(userId: string, taskId: string) {
+  async delete(taskId: string) {
     const result = await prisma.seoTask.deleteMany({
-      where: { id: taskId, userId },
+      where: { id: taskId },
     });
     return result.count > 0;
   },
 
-  async addComment(userId: string, taskId: string, author: string, message: string) {
+  async addComment(taskId: string, author: string, message: string) {
     const task = await prisma.seoTask.findFirst({
-      where: { id: taskId, userId },
+      where: { id: taskId },
       select: { id: true },
     });
     if (!task) return null;

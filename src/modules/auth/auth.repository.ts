@@ -6,6 +6,7 @@ function mapUser(user: {
   email: string;
   name: string;
   company: string | null;
+  role: "user" | "super";
   passwordHash: string;
   createdAt: Date;
   updatedAt: Date;
@@ -15,6 +16,7 @@ function mapUser(user: {
     email: user.email,
     name: user.name,
     company: user.company,
+    role: user.role,
     createdAt: user.createdAt.toISOString(),
     updatedAt: user.updatedAt.toISOString(),
   };

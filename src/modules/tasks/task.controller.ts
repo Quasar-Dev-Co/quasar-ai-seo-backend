@@ -10,7 +10,7 @@ export async function getTasksController(request: Request, response: Response) {
   }
 
   try {
-    const tasks = await taskService.getAllTasks(request.user.sub);
+    const tasks = await taskService.getAllTasks();
     response.json({ tasks });
   } catch (error) {
     if (error instanceof TaskServiceError) {
@@ -28,7 +28,7 @@ export async function getTaskController(request: Request, response: Response) {
   }
 
   try {
-    const task = await taskService.getTask(request.user.sub, String(request.params.id));
+    const task = await taskService.getTask(String(request.params.id));
     response.json({ task });
   } catch (error) {
     if (error instanceof TaskServiceError) {
@@ -64,7 +64,7 @@ export async function updateTaskController(request: Request, response: Response)
   }
 
   try {
-    const task = await taskService.updateTask(request.user.sub, String(request.params.id), request.body);
+    const task = await taskService.updateTask(String(request.params.id), request.body);
     response.json({ task });
   } catch (error) {
     if (error instanceof TaskServiceError) {
@@ -82,7 +82,7 @@ export async function deleteTaskController(request: Request, response: Response)
   }
 
   try {
-    const result = await taskService.deleteTask(request.user.sub, String(request.params.id));
+    const result = await taskService.deleteTask(String(request.params.id));
     response.json(result);
   } catch (error) {
     if (error instanceof TaskServiceError) {
@@ -108,7 +108,6 @@ export async function addCommentController(request: Request, response: Response)
 
   try {
     const comment = await taskService.addComment(
-      request.user.sub,
       String(request.params.id),
       author,
       message ?? "",
