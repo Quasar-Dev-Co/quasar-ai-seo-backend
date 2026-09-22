@@ -148,6 +148,7 @@ export async function publishPostController(request: Request, response: Response
     categories?: string[];
     tags?: string[];
     featuredImage?: string;
+    featuredMediaId?: number;
     scheduledDate?: string;
   };
 
@@ -165,6 +166,7 @@ export async function publishPostController(request: Request, response: Response
       categories: body.categories,
       tags: body.tags,
       featuredImage: body.featuredImage,
+      featuredMediaId: body.featuredMediaId,
       scheduledDate: body.scheduledDate,
     });
     response.json({ success: true, post });
@@ -444,13 +446,13 @@ export async function listModelsController(request: Request, response: Response)
 
 export async function generateImagesController(request: Request, response: Response) {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
-  const body = request.body as { imagePrompts?: Array<{ placement: string; prompt: string }>; brandingId?: string; title?: string; headings?: string[] };
+  const body = request.body as { imagePrompts?: Array<{ placement: string; prompt: string }>; brandingId?: string; title?: string; headings?: string[]; siteId?: string };
   if (!body.imagePrompts || !Array.isArray(body.imagePrompts) || body.imagePrompts.length === 0) {
     response.status(400).json({ message: "imagePrompts array is required." });
     return;
   }
   try {
-    const result = await wordpressService.generateImages(request.user.sub, body.imagePrompts, body.brandingId, body.title, body.headings);
+    const result = await wordpressService.generateImages(request.user.sub, body.imagePrompts, body.brandingId, body.title, body.headings, body.siteId);
     response.json(result);
   } catch (error) {
     if (error instanceof WordPressServiceError) {
