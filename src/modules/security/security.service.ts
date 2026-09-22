@@ -4,7 +4,50 @@ import {
   generateBackupCodes,
 } from "./security.repository.js";
 
+function describeDevice(userAgent: string) {
+  const type = /iPad|Tablet/i.test(userAgent)
+    ? "tablet"
+    : /Mobile|Android|iPhone/i.test(userAgent)
+      ? "mobile"
+      : "desktop";
+  const browser = /Edg\//.test(userAgent)
+    ? "Edge"
+    : /Chrome\//.test(userAgent)
+      ? "Chrome"
+      : /Safari\//.test(userAgent) && !/Chrome/.test(userAgent)
+        ? "Safari"
+        : /Firefox\//.test(userAgent)
+          ? "Firefox"
+          : "Browser";
+  const os = /Windows/.test(userAgent)
+    ? "Windows"
+    : /Mac OS/.test(userAgent)
+      ? "macOS"
+      : /Android/.test(userAgent)
+        ? "Android"
+        : /iPhone|iPad/.test(userAgent)
+          ? "iOS"
+          : /Linux/.test(userAgent)
+            ? "Linux"
+            : "Unknown OS";
+
+  return { deviceName: `${browser} on ${os}`, deviceType: type };
+}
+
 export const securityService = {
+  async recordLogin(userId: string, input: { ip?: string; userAgent?: string }) {
+    const userAgent = input.userAgent?.slice(0, 500) || "unknown";
+    const described = describeDevice(userAgent);
+    await securityRepository.touchDevice({
+      userId,
+      deviceName: described.deviceName,
+      deviceType: described.deviceType,
+      location: "Unknown",
+      ip: input.ip?.slice(0, 64) || "0.0.0.0",
+      userAgent,
+    });
+  },
+
   async getTwoFAStatus(userId: string) {
     const settings = await securityRepository.getTwoFA(userId);
     return {

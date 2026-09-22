@@ -1,8 +1,10 @@
 import type { Request, Response } from "express";
 
+import { logger } from "../../config/logger.js";
+import { securityService } from "../security/security.service.js";
 import { authService } from "./auth.service.js";
 import type { AuthError } from "./auth.service.js";
-import { forgotPasswordSchema, loginSchema, resetPasswordSchema, signupSchema } from "./auth.schema.js";
+import { changePasswordSchema, forgotPasswordSchema, loginSchema, resetPasswordSchema, signupSchema, updateProfileSchema } from "./auth.schema.js";
 
 export async function signupController(request: Request, response: Response) {
   const payload = signupSchema.parse(request.body);
@@ -15,7 +17,41 @@ export async function loginController(request: Request, response: Response) {
   const payload = loginSchema.parse(request.body);
   const result = await authService.login(payload);
 
+  const forwarded = request.headers["x-forwarded-for"];
+  const ip = (typeof forwarded === "string" ? forwarded.split(",")[0]?.trim() : undefined) || request.ip;
+  const userAgent = request.headers["user-agent"];
+  try {
+    await securityService.recordLogin(result.user.id, { ip, userAgent });
+  } catch (error) {
+    logger.warn({ error, userId: result.user.id }, "Failed to record login device");
+  }
+
   response.json(result);
+}
+
+export async function updateProfileController(request: Request, response: Response) {
+  if (!request.user) {
+    response.status(401).json({ message: "Not authenticated." });
+    return;
+  }
+
+  const payload = updateProfileSchema.parse(request.body);
+  const result = await authService.updateProfile(request.user.sub, payload);
+  response.json(result);
+}
+
+export async function changePasswordController(request: Request, response: Response) {
+  if (!request.user) {
+    response.status(401).json({ message: "Not authenticated." });
+    return;
+  }
+
+  const payload = changePasswordSchema.parse(request.body);
+  const result = await authService.changePassword(request.user.sub, payload);
+  response.json({
+    message: "Password updated.",
+    ...result,
+  });
 }
 
 export async function forgotPasswordController(request: Request, response: Response) {

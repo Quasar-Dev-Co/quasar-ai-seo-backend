@@ -60,6 +60,30 @@ export const authRepository = {
     });
   },
 
+  async findByEmailInsensitive(email: string) {
+    return prisma.user.findFirst({
+      where: { email: { equals: email, mode: "insensitive" } },
+    });
+  },
+
+  async updateProfile(
+    userId: string,
+    data: { name: string; email: string; company: string | null },
+  ): Promise<UserRecord> {
+    const user = await prisma.user.update({
+      where: { id: userId },
+      data,
+    });
+    return mapUser(user);
+  },
+
+  async updatePassword(userId: string, passwordHash: string) {
+    await prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash },
+    });
+  },
+
   async create(data: {
     email: string;
     name: string;

@@ -44,6 +44,50 @@ export const securityRepository = {
     });
   },
 
+  async touchDevice(data: {
+    userId: string;
+    deviceName: string;
+    deviceType: string;
+    location: string;
+    ip: string;
+    userAgent?: string;
+  }) {
+    const existing = data.userAgent
+      ? await prisma.deviceSession.findFirst({
+          where: { userId: data.userId, userAgent: data.userAgent, ip: data.ip },
+        })
+      : null;
+
+    await prisma.deviceSession.updateMany({
+      where: { userId: data.userId, isCurrent: true },
+      data: { isCurrent: false },
+    });
+
+    if (existing) {
+      return prisma.deviceSession.update({
+        where: { id: existing.id },
+        data: {
+          isCurrent: true,
+          lastActive: new Date(),
+          deviceName: data.deviceName,
+          deviceType: data.deviceType,
+        },
+      });
+    }
+
+    return prisma.deviceSession.create({
+      data: {
+        userId: data.userId,
+        deviceName: data.deviceName,
+        deviceType: data.deviceType,
+        location: data.location,
+        ip: data.ip,
+        userAgent: data.userAgent,
+        isCurrent: true,
+      },
+    });
+  },
+
   async addDevice(data: {
     userId: string;
     deviceName: string;

@@ -6,7 +6,7 @@ import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { emailService } from "../email/email.service.js";
 import { authRepository } from "./auth.repository.js";
-import type { LoginPayload, SignupPayload, ForgotPasswordPayload, ResetPasswordPayload } from "./auth.schema.js";
+import type { ChangePasswordPayload, LoginPayload, SignupPayload, ForgotPasswordPayload, ResetPasswordPayload, UpdateProfilePayload } from "./auth.schema.js";
 import type { AuthResponse, JwtPayload, UserRecord } from "../../types/auth.js";
 
 export class AuthError extends Error {
@@ -125,6 +125,57 @@ export const authService = {
       token: signToken(userRecord),
       expiresIn: env.JWT_EXPIRES_IN,
     };
+  },
+
+  async updateProfile(userId: string, payload: UpdateProfilePayload): Promise<AuthResponse> {
+    const current = await authRepository.findById(userId);
+    if (!current) {
+      throw new AuthError("User not found.", 404);
+    }
+
+    const email = payload.email.trim().toLowerCase();
+    if (email !== current.email.toLowerCase()) {
+      const taken = await authRepository.findByEmailInsensitive(email);
+      if (taken && taken.id !== userId) {
+        throw new AuthError("An account with this email already exists.", 409);
+      }
+    }
+
+    const user = await authRepository.updateProfile(userId, {
+      name: payload.name.trim(),
+      email,
+      company: payload.company?.trim() ? payload.company.trim() : null,
+    });
+
+    logger.info({ userId }, "Profile updated");
+
+    return {
+      user,
+      token: signToken(user),
+      expiresIn: env.JWT_EXPIRES_IN,
+    };
+  },
+
+  async changePassword(userId: string, payload: ChangePasswordPayload): Promise<{ success: boolean }> {
+    const user = await authRepository.findById(userId);
+    if (!user) {
+      throw new AuthError("User not found.", 404);
+    }
+
+    const valid = await bcrypt.compare(payload.currentPassword, user.passwordHash);
+    if (!valid) {
+      throw new AuthError("Current password is incorrect.", 401);
+    }
+
+    if (payload.currentPassword === payload.newPassword) {
+      throw new AuthError("Choose a password that is different from your current one.", 400);
+    }
+
+    const passwordHash = await bcrypt.hash(payload.newPassword, env.BCRYPT_ROUNDS);
+    await authRepository.updatePassword(userId, passwordHash);
+    logger.info({ userId }, "Password changed");
+
+    return { success: true };
   },
 
   async getUserById(id: string): Promise<UserRecord | null> {
