@@ -50,6 +50,19 @@ model User {
   keywordChatSessions KeywordChatSession[]
   pendingPostBriefs   PendingPostBrief[]
   mcpConnections      McpConnection[]
+  workspaceSetting    UserWorkspaceSetting?
+}
+
+model UserWorkspaceSetting {
+  id                String   @id @default(uuid())
+  userId            String   @unique
+  autoUpdateReports Boolean  @default(true)
+  exportFormat      String   @default("pdf")
+  compactMode       Boolean  @default(false)
+  betaFeatures      Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model UserAiSetting {

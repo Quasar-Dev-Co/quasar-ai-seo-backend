@@ -24,6 +24,7 @@ import { keywordMcpRouter } from "./modules/keyword-research/keyword-mcp.routes.
 import { mcpConnectionsRouter } from "./modules/mcp-connections/mcp-connections.routes.js";
 import { webBuilderRouter } from "./modules/web-builder/web-builder.routes.js";
 import { cronRouter } from "./modules/cron/cron.routes.js";
+import { workspaceRouter } from "./modules/workspace/workspace.routes.js";
 
 const require = createRequire(import.meta.url);
 const pinoHttp = require("pino-http") as typeof import("pino-http").default;
@@ -99,6 +100,7 @@ export function createApp() {
   app.use("/api/mcp-connections", mcpConnectionsRouter);
   app.use("/api/web-builder", webBuilderRouter);
   app.use("/api/cron", cronRouter);
+  app.use("/api/workspace", workspaceRouter);
 
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (error instanceof AuthError) {
