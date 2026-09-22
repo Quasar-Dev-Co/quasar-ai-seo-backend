@@ -1816,7 +1816,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
    * Image generation is OpenAI-only (OpenRouter has no image API).
    * Uses the user's OpenAI key if configured, otherwise server key.
    */
-  async generateImages(userId: string, imagePrompts: Array<{ placement: string; prompt: string }>, brandingId?: string, title?: string, headings?: string[], siteId?: string) {
+  async generateImages(userId: string, imagePrompts: Array<{ placement: string; prompt: string }>, brandingId?: string, title?: string, headings?: string[], siteId?: string, options?: { textInImage?: boolean }) {
     // Try user's OpenAI key first, fall back to server key
     let imageApiKey = env.OPENAI_API_KEY;
     try {
@@ -1902,7 +1902,9 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     for (const imgPrompt of imagePrompts) {
       const isFeatured = imgPrompt.placement === "featured";
       const size = isFeatured ? "1536x1024" : "1024x1024";
-      const headingText = getHeadingTextForPlacement(imgPrompt.placement, title || "", headings || []);
+      const headingText = options?.textInImage === false
+        ? null
+        : getHeadingTextForPlacement(imgPrompt.placement, title || "", headings || []);
       const fullPrompt = imgPrompt.prompt + brandContext + buildTextOverlaySuffix(headingText);
 
       try {

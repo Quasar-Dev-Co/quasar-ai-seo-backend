@@ -105,11 +105,12 @@ keywordMcpRouter.post("/chat", requireAuth, async (request: Request, response: R
   const {
     sessionId, message, model, mode,
     websiteName, websiteUrl, websiteLogoUrl, additionalInstructions, mcpConnectionId,
-    attachments,
+    attachments, generateAiImages,
   } = request.body as {
     sessionId?: string; message?: string; model?: string; mode?: string;
     websiteName?: string; websiteUrl?: string; websiteLogoUrl?: string;
     additionalInstructions?: string; mcpConnectionId?: string;
+    generateAiImages?: boolean;
     attachments?: Array<
       | { source: "upload"; id: string }
       | { source: "website"; mediaId: number; url: string; title?: string; alt?: string }
@@ -161,6 +162,7 @@ keywordMcpRouter.post("/chat", requireAuth, async (request: Request, response: R
         mcpConnectionId,
       },
       resolvedAttachments,
+      Boolean(generateAiImages),
     );
     response.json(result);
   } catch (err) {
