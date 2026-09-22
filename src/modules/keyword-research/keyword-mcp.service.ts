@@ -15,6 +15,7 @@ import { googleService } from "../google/google.service.js";
 import { buildKeywordPdfHtml } from "./build-pdf-html.js";
 import { webBuilderService } from "../web-builder/web-builder.service.js";
 import { mcpCallTool, mcpListTools } from "../mcp-connections/mcp-client.js";
+import { applyAiImagesToArgs, beginAiImageTurn } from "../../lib/mcp-ai-images.js";
 import * as cheerio from "cheerio";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -271,23 +272,25 @@ async function tryRouteThroughMcp(
   if (!ctx) return null;
 
   let remoteTool = toolName;
+  const native = ctx.remoteToolNames.has(toolName);
+  const legacy = !native && Boolean(MCP_TOOL_MAP[toolName] && ctx.remoteToolNames.has(MCP_TOOL_MAP[toolName]));
+  if (!native && !legacy) return null;
+  if (legacy) remoteTool = MCP_TOOL_MAP[toolName];
+
+  const imageNote = await applyAiImagesToArgs(toolName, args);
   let mappedArgs = args;
-  if (ctx.remoteToolNames.has(toolName)) {
-    // Native remote tool — strip local-only routing hints, pass args as-is.
+  if (native) {
     mappedArgs = { ...args };
     delete mappedArgs.siteId;
     delete mappedArgs.siteUrl;
-  } else if (MCP_TOOL_MAP[toolName] && ctx.remoteToolNames.has(MCP_TOOL_MAP[toolName])) {
-    remoteTool = MCP_TOOL_MAP[toolName];
-    mappedArgs = mapArgsForMcp(toolName, args);
   } else {
-    return null;
+    mappedArgs = mapArgsForMcp(toolName, args);
   }
 
   logger.info({ toolName, remoteTool, connection: ctx.connection.name }, "Routing tool through Additional MCP");
   const result = await mcpCallTool(ctx.connection.url, ctx.connection.token, remoteTool, mappedArgs);
   const prefix = result.ok ? "" : `[MCP ${ctx.connection.name}] `;
-  return `${prefix}${result.text}`;
+  return imageNote ? `${prefix}${result.text}\n${imageNote}` : `${prefix}${result.text}`;
 }
 
 // ─── Types ───
@@ -3497,6 +3500,7 @@ async function executeSearchMedia(args: Record<string, unknown>, userId: string)
 // ─── Content CRUD Executors ───
 
 async function executeCreatePost(args: Record<string, unknown>, userId: string): Promise<string> {
+  const imageNote = await applyAiImagesToArgs("create_post", args);
   const siteId = String(args.siteId || "");
   const title = String(args.title || "");
   const content = String(args.content || "");
@@ -3522,6 +3526,8 @@ async function executeCreatePost(args: Record<string, unknown>, userId: string):
       post_type: postType === "page" ? "page" : "post",
     };
     if (excerpt) body.excerpt = excerpt;
+    const featuredMediaId = Number(args.featured_media_id || args.featuredMediaId || 0);
+    if (featuredMediaId > 0) body.featured_media_id = featuredMediaId;
 
     const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts`, {
       method: "POST",
@@ -3539,7 +3545,8 @@ async function executeCreatePost(args: Record<string, unknown>, userId: string):
 
     const data = await res.json() as any;
     const post = data.post || data;
-    return `Successfully created ${postType} "${title}" (ID: ${post.id}). Status: ${post.status}. URL: ${post.permalink || "N/A"}`;
+    const created = `Successfully created ${postType} "${title}" (ID: ${post.id}). Status: ${post.status}. URL: ${post.permalink || "N/A"}`;
+    return imageNote ? `${created}\n${imageNote}` : created;
   } catch (err) {
     return `Create ${postType} error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
@@ -5241,6 +5248,7 @@ export const keywordMcpService = {
       mcpConnectionId?: string | null;
     },
     attachments?: ChatAttachment[],
+    generateAiImages?: boolean,
   ): Promise<{
     response: string;
     toolCalls?: Array<{ name: string; args: Record<string, unknown>; result?: string }>;
@@ -5326,6 +5334,16 @@ export const keywordMcpService = {
     }
 
     systemPrompt += `\n\nFiles and website images listed under "Attached in this message" belong to that chat thread. When the user asks to create a post, page, or other content, use that material. Place image URLs in the content, and use a selected website image as the featured image when the user wants that image used.\n`;
+
+    beginAiImageTurn({
+      enabled: Boolean(generateAiImages),
+      userId,
+      brandingId: matchingBranding?.id,
+      siteUrl: siteUrl || matchingBranding?.website || undefined,
+    });
+    if (generateAiImages) {
+      systemPrompt += `\n\n## AI IMAGES ARE ON\nThe user turned on AI images for this chat. Every page and post you create gets images from the same generator used in Post Create. Write normal HTML with an intro and <h2> sections, and do not insert <img> tags yourself. The server places one image in each section. Post images include that section's heading. Page images show the logo and the scene only, with no text. Library images the user selected can still be used, but do not stack images together.\n`;
+    }
 
     // Additional MCP: if the user or session has an MCP connection, route WordPress tools through it.
     // Prioritize the session's specifically configured mcpConnectionId if set, otherwise match by site name or first enabled.
