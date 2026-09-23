@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 
 import { logger } from "../../config/logger.js";
 import { securityService } from "../security/security.service.js";
+import { authRepository } from "./auth.repository.js";
 import { authService } from "./auth.service.js";
 import type { AuthError } from "./auth.service.js";
 import { changePasswordSchema, forgotPasswordSchema, loginSchema, resetPasswordSchema, signupSchema, updateProfileSchema } from "./auth.schema.js";
@@ -87,6 +88,16 @@ export async function meController(request: Request, response: Response) {
   }
 
   response.json({ user });
+}
+
+export async function listAccountsController(request: Request, response: Response) {
+  if (!request.user) {
+    response.status(401).json({ message: "Not authenticated." });
+    return;
+  }
+
+  const accounts = await authRepository.listAccounts();
+  response.json({ accounts });
 }
 
 export function handleAuthError(error: unknown, response: Response): boolean {

@@ -31,6 +31,13 @@ export const authRepository = {
     return prisma.user.findUnique({ where: { id } });
   },
 
+  async listAccounts() {
+    return prisma.user.findMany({
+      select: { id: true, name: true, email: true, role: true },
+      orderBy: { name: "asc" },
+    });
+  },
+
   async findByResetToken(resetToken: string) {
     return prisma.user.findFirst({ where: { resetToken } });
   },
