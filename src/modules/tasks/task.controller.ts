@@ -10,7 +10,7 @@ export async function getTasksController(request: Request, response: Response) {
   }
 
   try {
-    const tasks = await taskService.getAllTasks();
+    const tasks = await taskService.getAllTasks(request.user.sub);
     response.json({ tasks });
   } catch (error) {
     if (error instanceof TaskServiceError) {
@@ -28,7 +28,7 @@ export async function getTaskController(request: Request, response: Response) {
   }
 
   try {
-    const task = await taskService.getTask(String(request.params.id));
+    const task = await taskService.getTask(String(request.params.id), request.user.sub);
     response.json({ task });
   } catch (error) {
     if (error instanceof TaskServiceError) {
