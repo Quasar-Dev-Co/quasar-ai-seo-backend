@@ -25,14 +25,14 @@ import {
   sheetsWriteTemplateController,
   sheetsImportTasksController,
 } from "./google.controller.js";
-import { requireAuth } from "../auth/auth.middleware.js";
+import { requireAuth, requireSuperUser } from "../auth/auth.middleware.js";
 
 export const googleRouter = Router();
 
-googleRouter.get("/connect", requireAuth, connectController);
+googleRouter.get("/connect", requireAuth, requireSuperUser, connectController);
 googleRouter.get("/callback", callbackController);
 googleRouter.get("/status", requireAuth, statusController);
-googleRouter.post("/disconnect", requireAuth, disconnectController);
+googleRouter.post("/disconnect", requireAuth, requireSuperUser, disconnectController);
 googleRouter.get("/search-console/sites", requireAuth, searchConsoleSitesController);
 googleRouter.get("/search-console/analytics", requireAuth, searchConsoleAnalyticsController);
 googleRouter.get("/search-console/daily", requireAuth, searchConsoleDailyController);
