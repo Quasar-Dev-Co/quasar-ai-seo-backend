@@ -2403,7 +2403,7 @@ async function executeGetAnalyticsProperties(userId: string): Promise<string> {
     if (properties.length === 0) {
       return "No Google Analytics 4 properties found. The user needs to connect their Google account and have a GA4 property set up.";
     }
-    const lines = properties.map(p => `  • ${p.displayName} (ID: ${p.propertyId})`);
+    const lines = properties.map(p => `  • ${p.displayName} (ID: ${p.propertyId})${p.websiteUrls?.length ? ` — ${p.websiteUrls.join(", ")}` : ""}`);
     return `Found ${properties.length} GA4 propert(y/ies):\n${lines.join("\n")}\n\nUse the propertyId when calling get_analytics_data.`;
   } catch (err) {
     return `Error fetching Analytics properties: ${err instanceof Error ? err.message : "Unknown error"}. Make sure the user has connected their Google account in Settings.`;

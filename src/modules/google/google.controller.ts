@@ -105,10 +105,11 @@ export async function searchConsoleAnalyticsController(request: Request, respons
     return;
   }
 
-  const { siteUrl, startDate, endDate } = request.query as {
+  const { siteUrl, startDate, endDate, searchType } = request.query as {
     siteUrl?: string;
     startDate?: string;
     endDate?: string;
+    searchType?: string;
   };
 
   if (!siteUrl || !startDate || !endDate) {
@@ -122,6 +123,7 @@ export async function searchConsoleAnalyticsController(request: Request, respons
       siteUrl,
       startDate,
       endDate,
+      searchType,
     );
     response.json({ rows });
   } catch (error) {
@@ -139,10 +141,11 @@ export async function searchConsoleDailyController(request: Request, response: R
     return;
   }
 
-  const { siteUrl, startDate, endDate } = request.query as {
+  const { siteUrl, startDate, endDate, searchType } = request.query as {
     siteUrl?: string;
     startDate?: string;
     endDate?: string;
+    searchType?: string;
   };
 
   if (!siteUrl || !startDate || !endDate) {
@@ -156,6 +159,7 @@ export async function searchConsoleDailyController(request: Request, response: R
       siteUrl,
       startDate,
       endDate,
+      searchType,
     );
     response.json({ rows });
   } catch (error) {
