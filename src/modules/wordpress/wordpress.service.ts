@@ -5,7 +5,7 @@ import path from "node:path";
 
 import * as cheerio from "cheerio";
 
-import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
@@ -13,6 +13,7 @@ import { imageGenerationQueue } from "../../queues/image-generation.queue.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
 import { compressBlogImage } from "../../lib/compress-blog-image.js";
 import { normalizeScheduledDate } from "../../lib/schedule-date.js";
+import { uploadImageToWordPress, WordPressMediaError } from "../../lib/upload-wordpress-media.js";
 
 async function crawlUrl(url: string): Promise<{ title: string; metaDescription: string; headings: string[]; text: string; images: string[] } | null> {
   try {
@@ -96,6 +97,17 @@ export class WordPressServiceError extends Error {
   constructor(message: string, statusCode: number) {
     super(message);
     this.statusCode = statusCode;
+  }
+}
+
+async function deleteOnWordPress(siteUrl: string, token: string, wpPostId: number) {
+  const response = await fetch(`${siteUrl.replace(/\/+$/, "")}/wp-json/quasar-ai-seo/v1/posts/${wpPostId}?force=true`, {
+    method: "DELETE",
+    headers: { "X-Quasar-Token": token },
+  });
+  if (response.status === 404) return;
+  if (!response.ok) {
+    throw new WordPressServiceError("Failed to delete it on the WordPress site.", 502);
   }
 }
 
@@ -612,6 +624,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       categories?: string[];
       tags?: string[];
       featuredImage?: string;
+      featuredMediaId?: number;
       scheduledDate?: string;
     },
   ) {
@@ -733,6 +746,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       categories: postData.categories ?? [],
       tags: postData.tags ?? [],
       featured_image: postData.featuredImage ? absolutizeImageUrl(postData.featuredImage) : "",
+      featured_media_id: postData.featuredMediaId && postData.featuredMediaId > 0 ? postData.featuredMediaId : undefined,
       scheduled_date: scheduledDate,
       schema_json: schemaJson ?? "",
     };
@@ -811,7 +825,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
   },
 
   /**
-   * Delete a published post record from our database.
+   * Remove a post or page from the connected WordPress site, then from our record.
    */
   async deletePost(userId: string, siteId: string, postId: string) {
     const site = await prisma.wordPressSite.findFirst({
@@ -826,7 +840,31 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     if (!post) {
       throw new WordPressServiceError("Post not found.", 404);
     }
+    if (!site.connected) {
+      throw new WordPressServiceError("Connect the WordPress site so this can be deleted there too.", 400);
+    }
+    if (post.wpPostId) {
+      await deleteOnWordPress(site.siteUrl, site.token, post.wpPostId);
+    }
     await prisma.wordPressPost.delete({ where: { id: postId } });
+    return { success: true };
+  },
+
+  /**
+   * Delete a WordPress post or page by its site ID. Also removes the local copy when one exists.
+   */
+  async deleteWordPressContent(userId: string, siteId: string, wpPostId: number) {
+    const site = await prisma.wordPressSite.findFirst({
+      where: { id: siteId, userId },
+    });
+    if (!site) {
+      throw new WordPressServiceError("WordPress site not found.", 404);
+    }
+    if (!site.connected) {
+      throw new WordPressServiceError("Connect the WordPress site so this can be deleted there too.", 400);
+    }
+    await deleteOnWordPress(site.siteUrl, site.token, wpPostId);
+    await prisma.wordPressPost.deleteMany({ where: { siteId: site.id, wpPostId } });
     return { success: true };
   },
 
@@ -1778,7 +1816,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
    * Image generation is OpenAI-only (OpenRouter has no image API).
    * Uses the user's OpenAI key if configured, otherwise server key.
    */
-  async generateImages(userId: string, imagePrompts: Array<{ placement: string; prompt: string }>, brandingId?: string, title?: string, headings?: string[]) {
+  async generateImages(userId: string, imagePrompts: Array<{ placement: string; prompt: string }>, brandingId?: string, title?: string, headings?: string[], siteId?: string) {
     // Try user's OpenAI key first, fall back to server key
     let imageApiKey = env.OPENAI_API_KEY;
     try {
@@ -1796,19 +1834,23 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       throw new WordPressServiceError("No image prompts provided.", 400);
     }
 
-    if (!env.AWS_S3_BUCKET || !env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) {
-      throw new WordPressServiceError("AWS S3 is not configured for image storage.", 500);
+    if (!siteId) {
+      throw new WordPressServiceError("Select a connected WordPress site. Generated images are saved in that site's media library.", 400);
+    }
+    const mediaSite = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+    if (!mediaSite || !mediaSite.connected) {
+      throw new WordPressServiceError("Connect a WordPress site before generating images.", 400);
     }
 
-    const s3Client = new S3Client({
+    const canUseS3 = Boolean(env.AWS_S3_BUCKET && env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY);
+    const s3Client = canUseS3 ? new S3Client({
       region: env.AWS_REGION,
       credentials: {
-        accessKeyId: env.AWS_ACCESS_KEY_ID,
-        secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+        accessKeyId: env.AWS_ACCESS_KEY_ID || "",
+        secretAccessKey: env.AWS_SECRET_ACCESS_KEY!,
       },
-    });
+    }) : null;
 
-    const s3Prefix = env.AWS_S3_IMAGES_PREFIX || "generated-images/";
     const bucket = env.AWS_S3_BUCKET;
 
     // Fetch brand info for image styling
@@ -1829,7 +1871,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             brandContext = "\n\nBrand context: " + parts.join(", ") + ". Use the brand color " + brand.defaultColor + " as the dominant color in the image. Match the brand industry visual style. The provided logo image is the brand logo — incorporate it naturally into the generated image (e.g. as a watermark, on a product, on signage, or integrated into the design).";
           }
           // Fetch logo from S3 if available
-          if (brand.logoUrl) {
+          if (brand.logoUrl && s3Client && bucket) {
             try {
               const logoFilename = brand.logoUrl.split("/").pop() || "";
               if (logoFilename) {
@@ -1855,7 +1897,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       }
     }
 
-    const results: Array<{ placement: string; prompt: string; url: string; filename: string }> = [];
+    const results: Array<{ placement: string; prompt: string; url: string; filename: string; mediaId: number }> = [];
 
     for (const imgPrompt of imagePrompts) {
       const isFeatured = imgPrompt.placement === "featured";
@@ -1935,34 +1977,28 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         const compressed = await compressBlogImage(raw);
         const timestamp = Date.now();
         const filename = `${timestamp}-${imgPrompt.placement.replace(/[^a-z0-9]/gi, "-")}.${compressed.extension}`;
-        const s3Key = `${s3Prefix}${filename}`;
-
-        await s3Client.send(new PutObjectCommand({
-          Bucket: bucket,
-          Key: s3Key,
-          Body: compressed.buffer,
-          ContentType: compressed.contentType,
-          CacheControl: "public, max-age=31536000",
-        }));
-
-        const proxyUrl = `${env.APP_URL}/api/wordpress/images/${filename}`;
+        const uploaded = await uploadImageToWordPress(mediaSite, compressed.buffer, filename, compressed.contentType);
 
         results.push({
           placement: imgPrompt.placement,
           prompt: imgPrompt.prompt,
-          url: proxyUrl,
+          url: uploaded.url,
           filename,
+          mediaId: uploaded.id,
         });
 
         logger.info({
           placement: imgPrompt.placement,
-          s3Key,
+          mediaId: uploaded.id,
           originalBytes: raw.length,
           compressedBytes: compressed.buffer.length,
           contentType: compressed.contentType,
-        }, "Image generated, compressed, and uploaded to S3");
+        }, "Image generated and saved in the WordPress media library");
       } catch (error) {
         logger.error({ error, placement: imgPrompt.placement }, "Image generation error for placement");
+        if (error instanceof WordPressMediaError && results.length === 0) {
+          throw new WordPressServiceError(error.message, 502);
+        }
       }
     }
 

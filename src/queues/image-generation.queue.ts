@@ -1,10 +1,11 @@
 import { Queue, Worker } from "bullmq";
-import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
 import { prisma } from "../lib/prisma.js";
 import { logger } from "../config/logger.js";
 import { env } from "../config/env.js";
 import { aiProviderService } from "../modules/ai-provider/ai-provider.service.js";
 import { compressBlogImage } from "../lib/compress-blog-image.js";
+import { uploadImageToWordPress } from "../lib/upload-wordpress-media.js";
 
 const connection = { url: env.REDIS_URL };
 
@@ -55,12 +56,12 @@ function getHeadingTextForPlacement(placement: string, title: string, headings: 
 
 function insertImagesIntoBody(
   body: string,
-  images: Array<{ placement: string; url: string }>
+  images: Array<{ placement: string; url: string; mediaId?: number }>
 ): string {
   let updatedBody = body;
   for (const img of images) {
     const fullUrl = img.url;
-    const imgTag = `<figure class="wp-block-image"><img src="${fullUrl}" alt="" class="wp-image-generated" /></figure>`;
+    const imgTag = `<figure class="wp-block-image"><img src="${fullUrl}" alt="" class="wp-image-${img.mediaId || "generated"}" /></figure>`;
 
     if (img.placement === "featured") {
       const firstH1 = updatedBody.indexOf("</h1>");
@@ -166,20 +167,22 @@ export function startImageGenerationWorker() {
         return;
       }
 
-      if (!env.AWS_S3_BUCKET || !env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) {
-        logger.error({ jobId }, "AWS S3 not configured for image storage");
+      const mediaSite = generationJob.siteId
+        ? await prisma.wordPressSite.findFirst({ where: { id: generationJob.siteId, userId: userId || generationJob.userId, connected: true } })
+        : await prisma.wordPressSite.findFirst({ where: { userId: userId || generationJob.userId, connected: true }, orderBy: { updatedAt: "desc" } });
+      if (!mediaSite) {
+        logger.error({ jobId }, "No connected WordPress site for generated images");
         return;
       }
 
-      const s3Client = new S3Client({
+      const canUseS3 = Boolean(env.AWS_S3_BUCKET && env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY);
+      const s3Client = canUseS3 ? new S3Client({
         region: env.AWS_REGION,
         credentials: {
-          accessKeyId: env.AWS_ACCESS_KEY_ID,
-          secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+          accessKeyId: env.AWS_ACCESS_KEY_ID || "",
+          secretAccessKey: env.AWS_SECRET_ACCESS_KEY!,
         },
-      });
-
-      const s3Prefix = env.AWS_S3_IMAGES_PREFIX || "generated-images/";
+      }) : null;
       const bucket = env.AWS_S3_BUCKET;
 
       // Fetch brand info for image styling
@@ -200,7 +203,7 @@ export function startImageGenerationWorker() {
               brandContext = "\n\nBrand context: " + parts.join(", ") + ". Use the brand color " + brand.defaultColor + " as the dominant color in the image. Match the brand industry visual style. The provided logo image is the brand logo — incorporate it naturally into the generated image (e.g. as a watermark, on a product, on signage, or integrated into the design).";
             }
             // Fetch logo from S3 if available
-            if (brand.logoUrl) {
+            if (brand.logoUrl && s3Client && bucket) {
               try {
                 const logoFilename = brand.logoUrl.split("/").pop() || "";
                 if (logoFilename) {
@@ -226,7 +229,7 @@ export function startImageGenerationWorker() {
         }
       }
 
-      const generatedImages: Array<{ placement: string; url: string }> = [];
+      const generatedImages: Array<{ placement: string; url: string; mediaId?: number }> = [];
 
       for (const imgPrompt of imagePrompts) {
         const size = "1536x1024";
@@ -305,26 +308,16 @@ export function startImageGenerationWorker() {
           const compressed = await compressBlogImage(raw);
           const timestamp = Date.now();
           const filename = `${timestamp}-${imgPrompt.placement.replace(/[^a-z0-9]/gi, "-")}.${compressed.extension}`;
-          const s3Key = `${s3Prefix}${filename}`;
+          const uploaded = await uploadImageToWordPress(mediaSite, compressed.buffer, filename, compressed.contentType);
 
-          await s3Client.send(new PutObjectCommand({
-            Bucket: bucket,
-            Key: s3Key,
-            Body: compressed.buffer,
-            ContentType: compressed.contentType,
-            CacheControl: "public, max-age=31536000",
-          }));
-
-          const proxyUrl = `${env.APP_URL}/api/wordpress/images/${filename}`;
-
-          generatedImages.push({ placement: imgPrompt.placement, url: proxyUrl });
+          generatedImages.push({ placement: imgPrompt.placement, url: uploaded.url, mediaId: uploaded.id });
           logger.info({
             jobId,
             placement: imgPrompt.placement,
-            s3Key,
+            mediaId: uploaded.id,
             originalBytes: raw.length,
             compressedBytes: compressed.buffer.length,
-          }, "Image generated, compressed, and uploaded to S3");
+          }, "Image generated and saved in the WordPress media library");
         } catch (error) {
           logger.error({ error, placement: imgPrompt.placement, jobId }, "Image generation error for placement");
         }

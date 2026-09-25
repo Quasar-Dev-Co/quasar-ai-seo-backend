@@ -954,7 +954,7 @@ const TOOLS = [
     type: "function",
     function: {
       name: "delete_post",
-      description: "Delete a post or page from the user's connected WordPress site. By default moves to trash (reversible). Use force=true for permanent deletion.",
+      description: "Delete a post or page from the user's connected WordPress site. The item is removed from that website.",
       parameters: {
         type: "object",
         properties: {
@@ -3588,7 +3588,7 @@ async function executeUpdatePost(args: Record<string, unknown>, userId: string):
 async function executeDeletePost(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteId = String(args.siteId || "");
   const postId = Number(args.postId || 0);
-  const force = args.force === true;
+  const kind = String(args.postType || "post") === "page" ? "page" : "post";
   if (!postId) return "Error: postId is required";
 
   try {
@@ -3601,8 +3601,8 @@ async function executeDeletePost(args: Record<string, unknown>, userId: string):
     }
     if (!site) return "No connected WordPress site found.";
 
-    await wordpressService.deletePost(userId, site.id, String(postId));
-    return `Post ${postId} ${force ? "permanently deleted" : "moved to trash"} successfully.`;
+    await wordpressService.deleteWordPressContent(userId, site.id, postId);
+    return `Deleted ${kind} ${postId} from the WordPress site.`;
   } catch (err) {
     return `Delete post error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
