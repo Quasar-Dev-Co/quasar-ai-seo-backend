@@ -725,14 +725,29 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       scheduledDate = normalized;
     }
 
+    // WordPress themes render the featured image above the post, so keep the same
+    // image out of the body or it shows twice, stacked on top of itself.
+    const featuredUrl = postData.featuredImage ? absolutizeImageUrl(postData.featuredImage) : "";
+    let contentHtml = absolutizeContentImageUrls(cleanBody);
+    if (featuredUrl) {
+      const fileName = featuredUrl.split("/").pop() || "";
+      if (fileName) {
+        const escaped = fileName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        contentHtml = contentHtml.replace(
+          new RegExp(`\\s*<figure[^>]*>\\s*<img[^>]*src=["'][^"']*${escaped}["'][^>]*>\\s*</figure>`, "i"),
+          "",
+        );
+      }
+    }
+
     const wpPostData = {
       title: postData.title,
-      content: absolutizeContentImageUrls(cleanBody),
+      content: contentHtml,
       excerpt: postData.excerpt ?? "",
       status,
       categories: postData.categories ?? [],
       tags: postData.tags ?? [],
-      featured_image: postData.featuredImage ? absolutizeImageUrl(postData.featuredImage) : "",
+      featured_image: featuredUrl,
       scheduled_date: scheduledDate,
       schema_json: schemaJson ?? "",
     };

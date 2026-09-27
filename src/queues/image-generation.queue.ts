@@ -5,6 +5,7 @@ import { logger } from "../config/logger.js";
 import { env } from "../config/env.js";
 import { aiProviderService } from "../modules/ai-provider/ai-provider.service.js";
 import { compressBlogImage } from "../lib/compress-blog-image.js";
+import { insertImagesIntoBody } from "../lib/insert-blog-images.js";
 
 const connection = { url: env.REDIS_URL };
 
@@ -51,64 +52,6 @@ function getHeadingTextForPlacement(placement: string, title: string, headings: 
     return headings?.[idx] || null;
   }
   return null;
-}
-
-function insertImagesIntoBody(
-  body: string,
-  images: Array<{ placement: string; url: string }>
-): string {
-  let updatedBody = body;
-  for (const img of images) {
-    const fullUrl = img.url;
-    const imgTag = `<figure class="wp-block-image"><img src="${fullUrl}" alt="" class="wp-image-generated" /></figure>`;
-
-    if (img.placement === "featured") {
-      const firstH1 = updatedBody.indexOf("</h1>");
-      const firstH2 = updatedBody.indexOf("</h2>");
-      let insertPos = -1;
-      if (firstH1 !== -1) insertPos = firstH1 + 5;
-      else if (firstH2 !== -1) insertPos = firstH2 + 5;
-      else {
-        const firstP = updatedBody.indexOf("</p>");
-        if (firstP !== -1) insertPos = firstP + 4;
-      }
-      if (insertPos !== -1) {
-        updatedBody = updatedBody.slice(0, insertPos) + "\n" + imgTag + updatedBody.slice(insertPos);
-      } else {
-        updatedBody = imgTag + "\n" + updatedBody;
-      }
-    } else if (img.placement === "after-intro") {
-      const firstP = updatedBody.indexOf("</p>");
-      if (firstP !== -1) {
-        updatedBody = updatedBody.slice(0, firstP + 4) + "\n" + imgTag + updatedBody.slice(firstP + 4);
-      }
-    } else {
-      const sectionMatch = img.placement.match(/after-section-(\d+)/);
-      if (sectionMatch) {
-        const sectionNum = parseInt(sectionMatch[1], 10);
-        let h2Count = 0;
-        let insertPos = -1;
-        let searchStart = 0;
-        while (true) {
-          const h2Start = updatedBody.indexOf("<h2", searchStart);
-          if (h2Start === -1) break;
-          const h2End = updatedBody.indexOf("</h2>", h2Start);
-          if (h2End === -1) break;
-          h2Count++;
-          if (h2Count === sectionNum) {
-            insertPos = h2End + 5;
-            break;
-          }
-          searchStart = h2End + 5;
-        }
-        if (insertPos === -1) {
-          insertPos = updatedBody.length;
-        }
-        updatedBody = updatedBody.slice(0, insertPos) + "\n" + imgTag + updatedBody.slice(insertPos);
-      }
-    }
-  }
-  return updatedBody;
 }
 
 export function startImageGenerationWorker() {
@@ -228,7 +171,16 @@ export function startImageGenerationWorker() {
 
       const generatedImages: Array<{ placement: string; url: string }> = [];
 
-      for (const imgPrompt of imagePrompts) {
+      // The model sometimes repeats a placement; generating both would waste a paid
+      // image and only one of them can be placed.
+      const seenPlacements = new Set<string>();
+      const uniquePrompts = imagePrompts.filter((p) => {
+        if (!p?.placement || !p.prompt || seenPlacements.has(p.placement)) return false;
+        seenPlacements.add(p.placement);
+        return true;
+      });
+
+      for (const imgPrompt of uniquePrompts) {
         const size = "1536x1024";
         const headingText = getHeadingTextForPlacement(imgPrompt.placement, result.title, result.headings);
         const fullPrompt = `${imgPrompt.prompt}${brandContext} — 16:9 aspect ratio, wide landscape format.${buildTextOverlaySuffix(headingText)}`;
