@@ -6,6 +6,7 @@ import { env } from "../config/env.js";
 import { aiProviderService } from "../modules/ai-provider/ai-provider.service.js";
 import { compressBlogImage } from "../lib/compress-blog-image.js";
 import { insertImagesIntoBody } from "../lib/insert-blog-images.js";
+import { runWithUsageContext } from "../lib/ai-usage.js";
 
 const connection = { url: env.REDIS_URL };
 
@@ -57,7 +58,7 @@ function getHeadingTextForPlacement(placement: string, title: string, headings: 
 export function startImageGenerationWorker() {
   const worker = new Worker<ImageGenerationJobData>(
     "image-generation",
-    async (job) => {
+    (job) => runWithUsageContext({ userId: job.data.userId, feature: "Post images" }, async () => {
       const { jobId, imagePrompts, brandingId, userId } = job.data;
       logger.info({ jobId, promptCount: imagePrompts.length }, "Processing image generation job");
 
@@ -296,7 +297,7 @@ export function startImageGenerationWorker() {
       });
 
       logger.info({ jobId, imageCount: generatedImages.length }, "Image generation job completed — body updated with images");
-    },
+    }),
     {
       connection,
       concurrency: 1,

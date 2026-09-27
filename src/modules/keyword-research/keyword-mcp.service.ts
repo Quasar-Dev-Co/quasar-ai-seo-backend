@@ -293,6 +293,11 @@ async function tryRouteThroughMcp(
 
 // ─── Types ───
 
+function cleanSkillIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((v): v is string => typeof v === "string" && v.length > 0))].slice(0, 10);
+}
+
 interface ChatAttachment {
   id: string;
   fileName: string;
@@ -5102,8 +5107,9 @@ export const keywordMcpService = {
     return session;
   },
 
-  async createNewSession(userId: string, siteData?: { websiteName?: string; websiteUrl?: string; websiteLogoUrl?: string; additionalInstructions?: string; mcpConnectionId?: string }) {
+  async createNewSession(userId: string, siteData?: { websiteName?: string; websiteUrl?: string; websiteLogoUrl?: string; additionalInstructions?: string; mcpConnectionId?: string; skillIds?: string[] }) {
     const siteProfile = {
+      skillIds: cleanSkillIds(siteData?.skillIds),
       websiteName: siteData?.websiteName || null,
       websiteUrl: siteData?.websiteUrl || null,
       websiteLogoUrl: siteData?.websiteLogoUrl || null,
@@ -5138,11 +5144,12 @@ export const keywordMcpService = {
     }
   },
 
-  async updateSession(userId: string, sessionId: string, data: { websiteName?: string; websiteUrl?: string; websiteLogoUrl?: string; additionalInstructions?: string; mcpConnectionId?: string | null }) {
+  async updateSession(userId: string, sessionId: string, data: { websiteName?: string; websiteUrl?: string; websiteLogoUrl?: string; additionalInstructions?: string; mcpConnectionId?: string | null; skillIds?: string[] }) {
     const session = await this.getSession(userId, sessionId);
     if (!session) throw new Error("Session not found");
 
     const siteProfile = {
+      skillIds: data.skillIds !== undefined ? cleanSkillIds(data.skillIds) : session.skillIds,
       websiteName: data.websiteName !== undefined ? data.websiteName : session.websiteName,
       websiteUrl: data.websiteUrl !== undefined ? data.websiteUrl : session.websiteUrl,
       websiteLogoUrl: data.websiteLogoUrl !== undefined ? data.websiteLogoUrl : session.websiteLogoUrl,
@@ -5199,6 +5206,7 @@ export const keywordMcpService = {
         websiteLogoUrl: s.websiteLogoUrl || siteProfile.websiteLogoUrl || null,
         additionalInstructions: s.additionalInstructions || siteProfile.additionalInstructions || null,
         mcpConnectionId: s.mcpConnectionId || siteProfile.mcpConnectionId || null,
+        skillIds: cleanSkillIds(siteProfile.skillIds),
         messageCount: msgs.length,
         updatedAt: s.updatedAt,
         createdAt: s.createdAt,
@@ -5219,6 +5227,7 @@ export const keywordMcpService = {
       websiteLogoUrl: session.websiteLogoUrl || siteProfile.websiteLogoUrl || null,
       additionalInstructions: session.additionalInstructions || siteProfile.additionalInstructions || null,
       mcpConnectionId: session.mcpConnectionId || siteProfile.mcpConnectionId || null,
+      skillIds: cleanSkillIds(siteProfile.skillIds),
     };
   },
 
@@ -5324,6 +5333,15 @@ export const keywordMcpService = {
 
     if (instructions && instructions.trim()) {
       systemPrompt += `\n\n## ADDITIONAL USER INSTRUCTIONS FOR THIS WEBSITE\n${instructions.trim()}\n`;
+    }
+
+    // Skills chosen for this thread (from the shared skill library).
+    const threadSkills = await wordpressService.loadSkillsContent(userId, session.skillIds);
+    if (threadSkills.length > 0) {
+      systemPrompt += `\n\n## ACTIVE SKILLS FOR THIS CHAT\nThe user selected ${threadSkills.length === 1 ? "this skill" : "these skills"} for this thread. Follow ${threadSkills.length === 1 ? "its" : "their"} instructions for any content, research, or audit work in this chat; where they conflict with the general rules above, the skill wins (the website instructions still win over a skill).\n`;
+      for (const skill of threadSkills) {
+        systemPrompt += `\n### Skill: ${skill.name}\n${skill.content}\n`;
+      }
     }
 
     systemPrompt += `\n\nFiles and website images listed under "Attached in this message" belong to that chat thread. When the user asks to create a post, page, or other content, use that material. Place image URLs in the content, and use a selected website image as the featured image when the user wants that image used.\n`;
@@ -5695,6 +5713,12 @@ export const keywordMcpService = {
         files: allFiles.length > 0 ? allFiles : undefined,
       },
     ];
+
+    // Thread settings (website, skills) may have changed while the agent ran;
+    // keep the latest saved profile rather than the one read at the start.
+    const latest = await prisma.keywordChatSession.findUnique({ where: { id: sessionId }, select: { lastReport: true } });
+    const latestProfile = (latest?.lastReport as any)?._siteProfile;
+    if (latestProfile) lastReport = { ...(lastReport || {}), _siteProfile: latestProfile };
 
     await prisma.keywordChatSession.update({
       where: { id: sessionId },

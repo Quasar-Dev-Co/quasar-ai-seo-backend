@@ -25,6 +25,8 @@ import { mcpConnectionsRouter } from "./modules/mcp-connections/mcp-connections.
 import { webBuilderRouter } from "./modules/web-builder/web-builder.routes.js";
 import { cronRouter } from "./modules/cron/cron.routes.js";
 import { workspaceRouter } from "./modules/workspace/workspace.routes.js";
+import { costsRouter } from "./modules/costs/costs.routes.js";
+import { featureForPath, runWithUsageContext } from "./lib/ai-usage.js";
 
 const require = createRequire(import.meta.url);
 const pinoHttp = require("pino-http") as typeof import("pino-http").default;
@@ -72,6 +74,11 @@ export function createApp() {
     }),
   );
 
+  // Tag every request so API costs it causes are attributed to its user and feature.
+  app.use((request, _response, next) => {
+    runWithUsageContext({ req: request, feature: featureForPath(request.path) }, next);
+  });
+
   app.get("/", (_request, response) => {
     response.json({
       name: env.APP_NAME,
@@ -101,6 +108,7 @@ export function createApp() {
   app.use("/api/web-builder", webBuilderRouter);
   app.use("/api/cron", cronRouter);
   app.use("/api/workspace", workspaceRouter);
+  app.use("/api/costs", costsRouter);
 
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (error instanceof AuthError) {

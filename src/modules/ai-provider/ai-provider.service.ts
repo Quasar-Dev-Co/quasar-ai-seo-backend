@@ -200,7 +200,7 @@ function getModelVersionScore(modelId: string): number {
 
 // Curated OpenAI models — latest models with pricing (per 1M tokens)
 // Prices verified from OpenAI API pricing page on 2025-08-22
-const CURATED_OPENAI_MODELS: Array<{ id: string; label: string }> = [
+export const CURATED_OPENAI_MODELS: Array<{ id: string; label: string }> = [
   // ─── GPT-5.6 (latest generation) ───
   { id: "gpt-5.6-sol", label: "GPT-5.6 Sol ($4/$20 per 1M — most powerful, 1M ctx)" },
   { id: "gpt-5.6-terra", label: "GPT-5.6 Terra ($2/$12 per 1M — balanced, 1M ctx)" },
@@ -248,7 +248,7 @@ const CURATED_OPENAI_MODELS: Array<{ id: string; label: string }> = [
 // Curated OpenRouter models — hand-picked from 421 available models
 // Organized by provider, with pricing info (per 1M tokens)
 // Prices verified from OpenRouter API on 2025-08-22
-const CURATED_OPENROUTER_MODELS: Array<{ id: string; label: string }> = [
+export const CURATED_OPENROUTER_MODELS: Array<{ id: string; label: string }> = [
   // ─── FREE MODELS (cost: $0) ───
   { id: "z-ai/glm-5.2:free", label: "GLM-5.2 FREE ($0, 256K ctx)" },
   { id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "NVIDIA Nemotron 3 Ultra FREE (550B — $0, 1M ctx)" },

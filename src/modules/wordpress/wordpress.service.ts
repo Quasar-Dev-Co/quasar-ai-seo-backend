@@ -1001,6 +1001,30 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     }
   },
 
+  /**
+   * Main-file text of the given skills (owned by the user), trimmed so several
+   * skills fit in one prompt. Unknown or deleted ids are skipped.
+   */
+  async loadSkillsContent(userId: string, skillIds: string[] | undefined): Promise<Array<{ id: string; name: string; content: string }>> {
+    if (!skillIds?.length) return [];
+    const skills = await prisma.postSkill.findMany({ where: { userId, id: { in: skillIds } } });
+    const perSkillLimit = Math.max(4000, Math.floor(30000 / skills.length));
+    const out: Array<{ id: string; name: string; content: string }> = [];
+    for (const id of skillIds) {
+      const skill = skills.find((sk) => sk.id === id);
+      if (!skill) continue;
+      const mainFilePath = path.join(skill.filePath, skill.mainFile);
+      if (!fs.existsSync(mainFilePath)) continue;
+      const raw = fs.readFileSync(mainFilePath, "utf8");
+      out.push({
+        id: skill.id,
+        name: skill.name,
+        content: raw.length > perSkillLimit ? `${raw.slice(0, perSkillLimit)}\n\n... (truncated)` : raw,
+      });
+    }
+    return out;
+  },
+
   async listPostSkills(userId: string) {
     return prisma.postSkill.findMany({
       where: { userId },

@@ -60,13 +60,14 @@ keywordMcpRouter.get("/sessions", requireAuth, async (request: Request, response
 keywordMcpRouter.post("/session", requireAuth, async (request: Request, response: Response) => {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
   try {
-    const { websiteName, websiteUrl, websiteLogoUrl, additionalInstructions, mcpConnectionId } = request.body || {};
+    const { websiteName, websiteUrl, websiteLogoUrl, additionalInstructions, mcpConnectionId, skillIds } = request.body || {};
     const session = await keywordMcpService.createNewSession(request.user.sub, {
       websiteName,
       websiteUrl,
       websiteLogoUrl,
       additionalInstructions,
       mcpConnectionId,
+      skillIds,
     });
     response.json({ session });
   } catch (err) {
@@ -78,13 +79,14 @@ keywordMcpRouter.post("/session", requireAuth, async (request: Request, response
 const handleSessionUpdate = async (request: Request, response: Response) => {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
   try {
-    const { websiteName, websiteUrl, websiteLogoUrl, additionalInstructions, mcpConnectionId } = request.body || {};
+    const { websiteName, websiteUrl, websiteLogoUrl, additionalInstructions, mcpConnectionId, skillIds } = request.body || {};
     const session = await keywordMcpService.updateSession(request.user.sub, String(request.params.sessionId), {
       websiteName,
       websiteUrl,
       websiteLogoUrl,
       additionalInstructions,
       mcpConnectionId,
+      skillIds: Array.isArray(skillIds) ? skillIds : undefined,
     });
     response.json({ session });
   } catch (err) {
