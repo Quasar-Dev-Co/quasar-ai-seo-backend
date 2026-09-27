@@ -435,16 +435,19 @@ ${SEO_AUDIT_PDF_DESIGN_SYSTEM}`;
       defaultModel = env.OPENAI_MODEL;
     }
 
+    const effectiveModel = userId
+      ? await aiProviderService.resolveModel(userId, model, defaultModel)
+      : (model || defaultModel);
     const url = `${apiUrl}/chat/completions`;
     const body = buildChatRequestBody({
-      model: model || defaultModel,
+      model: effectiveModel,
       messages,
       maxTokens: env.AI_MAX_TOKENS,
       tools: tools && tools.length > 0 ? tools : undefined,
       stream: false,
     });
 
-    logger.info({ url, model: model || defaultModel, messageCount: messages.length, toolsCount: tools?.length || 0 }, `Calling AI provider...`);
+    logger.info({ url, model: effectiveModel, messageCount: messages.length, toolsCount: tools?.length || 0 }, `Calling AI provider...`);
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",

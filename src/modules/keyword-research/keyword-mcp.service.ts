@@ -5279,8 +5279,8 @@ export const keywordMcpService = {
 
     const apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
     const apiKey = providerConfig.apiKey;
-    // Use the model selected by the user in the UI, fall back to the provider default
-    const model = selectedModel || providerConfig.defaultModel;
+    // Only the super user can pick a model; everyone else uses the fixed one.
+    const model = await aiProviderService.resolveModel(userId, selectedModel, providerConfig.defaultModel);
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",

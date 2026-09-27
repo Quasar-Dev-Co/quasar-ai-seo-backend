@@ -175,7 +175,7 @@ async function callAi(userId: string, systemPrompt: string, userPrompt: string, 
 
   const apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
   const apiKey = providerConfig.apiKey;
-  const aiModel = model || providerConfig.defaultModel;
+  const aiModel = await aiProviderService.resolveModel(userId, model, providerConfig.defaultModel);
 
   logger.info({ userId, model: aiModel, provider: providerConfig.provider, apiUrl }, "Web Builder callAi: preparing AI call");
 

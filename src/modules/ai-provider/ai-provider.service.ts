@@ -115,12 +115,12 @@ export function buildChatRequestBody(opts: {
 
 const PROVIDER_DEFAULTS: Record<string, { model: string; url: string; label: string }> = {
   openai: {
-    model: "gpt-4o",
+    model: "gpt-5.6-luna",
     url: "https://api.openai.com/v1",
     label: "OpenAI",
   },
   openrouter: {
-    model: "anthropic/claude-3.5-sonnet",
+    model: "openai/gpt-5.6-luna",
     url: "https://openrouter.ai/api/v1",
     label: "OpenRouter",
   },
@@ -350,6 +350,35 @@ export const aiProviderService = {
    * Every AI call uses the super user's saved provider.
    * Falls back to the caller only when no super user exists yet.
    */
+  async isSuperUser(userId: string): Promise<boolean> {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+    return user?.role === "super";
+  },
+
+  /**
+   * The model an AI call should use. Only the super user may pick a model per
+   * request; everyone else always gets the fixed model set in Settings.
+   */
+  async resolveModel(userId: string | undefined, requested: string | undefined, fixedModel: string): Promise<string> {
+    if (requested && userId && await this.isSuperUser(userId)) return requested;
+    return fixedModel;
+  },
+
+  /**
+   * Set the fixed model for the active (or given) provider. Super user only.
+   */
+  async setFixedModel(userId: string, model: string, provider?: "openai" | "openrouter"): Promise<void> {
+    const ownerId = await this.sharedProviderUserId(userId);
+    const setting = await prisma.userAiSetting.findUnique({ where: { userId: ownerId } });
+    if (!setting) throw new Error("Save an API key first, then choose the model.");
+    const target = provider || (setting.activeProvider as "openai" | "openrouter");
+    await prisma.userAiSetting.update({
+      where: { userId: ownerId },
+      data: target === "openai" ? { openaiDefaultModel: model } : { openrouterDefaultModel: model },
+    });
+    logger.info({ userId, provider: target, model }, "Fixed AI model updated");
+  },
+
   async sharedProviderUserId(userId: string): Promise<string> {
     const main = await prisma.user.findFirst({
       where: { role: "super" },
@@ -695,6 +724,11 @@ export const aiProviderService = {
       throw new Error("No AI provider configured. Go to Settings to add your API key.");
     }
 
+    // Regular users can't choose a model; they only see the fixed one.
+    if (!(await this.isSuperUser(userId))) {
+      return [{ id: config.defaultModel, label: config.defaultModel }];
+    }
+
     const curated = config.provider === "openrouter"
       ? CURATED_OPENROUTER_MODELS
       : CURATED_OPENAI_MODELS;
@@ -754,7 +788,10 @@ export const aiProviderService = {
       });
     }
 
-    return merged;
+    // The fixed model goes first so the super user's picker defaults to it.
+    const fixedIndex = merged.findIndex((m) => m.id === config.defaultModel);
+    const fixed = fixedIndex >= 0 ? merged.splice(fixedIndex, 1)[0] : { id: config.defaultModel };
+    return [{ ...fixed, label: `${fixed.label || fixed.id} (fixed for all users)` }, ...merged];
   },
 
   /**

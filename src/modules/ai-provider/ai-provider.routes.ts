@@ -139,6 +139,28 @@ aiProviderRouter.post("/test", requireSuperUser, async (request: Request, respon
   }
 });
 
+// POST /api/ai-provider/fixed-model — the model every non-super user runs on
+const fixedModelSchema = z.object({
+  model: z.string().min(1, "Choose a model."),
+  provider: z.enum(["openai", "openrouter"]).optional(),
+});
+
+aiProviderRouter.post("/fixed-model", requireSuperUser, async (request: Request, response: Response) => {
+  if (!request.user) {
+    response.status(401).json({ message: "Not authenticated." });
+    return;
+  }
+  try {
+    const { model, provider } = fixedModelSchema.parse(request.body);
+    await aiProviderService.setFixedModel(request.user.sub, model, provider);
+    response.json({ success: true, message: `Everyone will now use ${model}.` });
+  } catch (error) {
+    response.status(400).json({
+      message: error instanceof Error ? error.message : "Failed to set the model.",
+    });
+  }
+});
+
 // GET /api/ai-provider/models — list models from the user's active provider
 aiProviderRouter.get("/models", async (request: Request, response: Response) => {
   if (!request.user) {

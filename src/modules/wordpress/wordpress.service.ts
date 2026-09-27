@@ -1522,11 +1522,11 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 
       const apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
       const apiKey = providerConfig.apiKey;
-      const defaultModel = providerConfig.defaultModel;
+      const effectiveModel = await aiProviderService.resolveModel(userId, model, providerConfig.defaultModel);
 
       const url = `${apiUrl}/chat/completions`;
       const body = buildChatRequestBody({
-        model: model || defaultModel,
+        model: effectiveModel,
         messages,
         maxTokens: env.AI_MAX_TOKENS,
         stream: false,
