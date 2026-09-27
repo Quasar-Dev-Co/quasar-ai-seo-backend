@@ -3,19 +3,24 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
+import sharp from "sharp";
+
 import { env } from "../config/env.js";
 
 const require = createRequire(import.meta.url);
 
-const MAX_BYTES = 8 * 1024 * 1024;
+export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const MAX_BYTES = MAX_ATTACHMENT_BYTES;
 const MAX_TEXT = 20_000;
 
 const ALLOWED_EXTENSIONS = new Set([
   "png", "jpg", "jpeg", "webp", "gif",
   "pdf",
-  "csv", "xls", "xlsx",
-  "doc", "docx", "txt", "md",
+  "csv", "tsv", "xls", "xlsx", "ods",
+  "doc", "docx", "odt", "rtf", "txt", "md", "json", "html", "htm", "xml",
 ]);
+
+const TEXT_EXTENSIONS = new Set(["txt", "md", "csv", "tsv", "json", "html", "htm", "xml", "rtf"]);
 
 export type ChatAttachmentKind = "image" | "sheet" | "document" | "pdf" | "file";
 
@@ -49,8 +54,8 @@ function kindFor(fileName: string, mimeType: string): ChatAttachmentKind {
   const ext = fileName.split(".").pop()?.toLowerCase() || "";
   if (mimeType.startsWith("image/") || ["png", "jpg", "jpeg", "webp", "gif"].includes(ext)) return "image";
   if (ext === "pdf" || mimeType === "application/pdf") return "pdf";
-  if (["csv", "xls", "xlsx"].includes(ext) || mimeType.includes("spreadsheet") || mimeType === "text/csv") return "sheet";
-  if (["doc", "docx", "txt", "md"].includes(ext) || mimeType.includes("word") || mimeType.startsWith("text/")) return "document";
+  if (["csv", "tsv", "xls", "xlsx", "ods"].includes(ext) || mimeType.includes("spreadsheet") || mimeType === "text/csv") return "sheet";
+  if (["doc", "docx", "odt", "rtf", "txt", "md", "json", "html", "htm", "xml"].includes(ext) || mimeType.includes("word") || mimeType.startsWith("text/")) return "document";
   return "file";
 }
 
@@ -70,17 +75,18 @@ async function extractText(buffer: Buffer, fileName: string, mimeType: string): 
   const kind = kindFor(fileName, mimeType);
   if (kind === "image") return "";
 
-  if (["txt", "md", "csv"].includes(ext) || mimeType.startsWith("text/")) {
-    return clip(buffer.toString("utf8"));
+  if (TEXT_EXTENSIONS.has(ext) || mimeType.startsWith("text/")) {
+    const raw = buffer.toString("utf8");
+    return clip(ext === "html" || ext === "htm" ? raw.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ") : raw);
   }
 
-  if (ext === "xlsx" || ext === "xls") {
+  if (ext === "xlsx" || ext === "xls" || ext === "ods") {
     const XLSX = require("xlsx") as {
       read: (data: Buffer, opts: { type: "buffer" }) => { SheetNames: string[]; Sheets: Record<string, unknown> };
       utils: { sheet_to_csv: (sheet: unknown) => string };
     };
     const book = XLSX.read(buffer, { type: "buffer" });
-    const parts = book.SheetNames.slice(0, 5).map((name) => {
+    const parts = book.SheetNames.slice(0, 10).map((name) => {
       const csv = XLSX.utils.sheet_to_csv(book.Sheets[name]);
       return `# ${name}\n${csv}`;
     });
@@ -125,10 +131,10 @@ export async function saveChatAttachment(
 ): Promise<ChatAttachment> {
   const ext = fileName.split(".").pop()?.toLowerCase() || "";
   if (!ALLOWED_EXTENSIONS.has(ext)) {
-    throw new Error("Upload a sheet, document, PDF, or image.");
+    throw new Error(`"${path.basename(fileName)}" is not supported. Upload a sheet (CSV, XLSX), document (DOCX, TXT, MD), PDF, or image.`);
   }
-  if (!buffer.length) throw new Error("The file is empty.");
-  if (buffer.length > MAX_BYTES) throw new Error("File must be 8 MB or smaller.");
+  if (!buffer.length) throw new Error(`"${path.basename(fileName)}" is empty.`);
+  if (buffer.length > MAX_BYTES) throw new Error(`"${path.basename(fileName)}" is larger than ${MAX_BYTES / 1024 / 1024} MB.`);
 
   const id = randomUUID();
   const storedName = `${id}-${safeName(fileName)}`;
@@ -143,12 +149,20 @@ export async function saveChatAttachment(
   } catch {
     text = "";
   }
+  const kind = kindFor(fileName, mimeType);
+  if (!text && kind !== "image") {
+    // Tell the model the file arrived but its text could not be read (e.g. a
+    // scanned PDF or an old .doc), instead of silently giving it nothing.
+    text = ext === "doc"
+      ? "[This is an old .doc Word file; its text could not be read. Ask the user to save it as .docx or PDF.]"
+      : "[No readable text could be extracted from this file — it may be scanned or image-only.]";
+  }
 
   const attachment: ChatAttachment = {
     id,
     fileName: path.basename(fileName),
     mimeType: mimeType || "application/octet-stream",
-    kind: kindFor(fileName, mimeType),
+    kind,
     size: buffer.length,
     url: publicAttachmentUrl(id),
     excerpt: text ? text.slice(0, 4000) : undefined,
@@ -188,4 +202,24 @@ export function loadOwnedAttachment(userId: string, sessionId: string, id: strin
 
 export function attachmentText(id: string): string {
   return readChatAttachment(id)?.text || "";
+}
+
+/**
+ * A small JPEG data URL of an uploaded image, so vision-capable models can
+ * actually look at it instead of only seeing its link.
+ */
+export async function attachmentImageDataUrl(id: string): Promise<string | null> {
+  const stored = readChatAttachment(id);
+  if (!stored || stored.kind !== "image" || !fs.existsSync(stored.filePath)) return null;
+  try {
+    const jpeg = await sharp(fs.readFileSync(stored.filePath), { failOn: "none" })
+      .rotate()
+      .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true })
+      .flatten({ background: "#ffffff" })
+      .jpeg({ quality: 80 })
+      .toBuffer();
+    return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
+  } catch {
+    return null;
+  }
 }

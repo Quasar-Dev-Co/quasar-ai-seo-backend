@@ -15,6 +15,7 @@ import { googleService } from "../google/google.service.js";
 import { buildKeywordPdfHtml } from "./build-pdf-html.js";
 import { webBuilderService } from "../web-builder/web-builder.service.js";
 import { mcpCallTool, mcpListTools } from "../mcp-connections/mcp-client.js";
+import { attachmentImageDataUrl } from "../../lib/mcp-chat-attachments.js";
 import * as cheerio from "cheerio";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -5391,7 +5392,21 @@ export const keywordMcpService = {
     }
 
     const threadAttachments = (attachments || []).slice(0, 8);
-    aiMessages.push({ role: "user", content: renderAttachedMessage(userMessage, threadAttachments) });
+    const userText = renderAttachedMessage(userMessage, threadAttachments);
+    // Uploaded images go in as image parts so vision models can see them; website
+    // media images are already public URLs the provider can fetch.
+    const imageParts: Array<{ type: "image_url"; image_url: { url: string } }> = [];
+    for (const attachment of threadAttachments) {
+      if (attachment.kind !== "image") continue;
+      const url = attachment.mediaId ? attachment.url : await attachmentImageDataUrl(attachment.id);
+      if (url && /^(https?:|data:image\/)/.test(url)) imageParts.push({ type: "image_url", image_url: { url } });
+    }
+    const userMessageIndex = aiMessages.length;
+    aiMessages.push({
+      role: "user",
+      content: imageParts.length > 0 ? [{ type: "text", text: userText }, ...imageParts] : userText,
+    });
+    let imagesStripped = imageParts.length === 0;
 
     const allToolCalls: Array<{ name: string; args: Record<string, unknown>; result?: string }> = [];
     const allFiles: Array<{ fileId: string; fileName: string; fileType: string }> = [];
@@ -5422,6 +5437,17 @@ export const keywordMcpService = {
 
       if (!response.ok) {
         const errText = await response.text();
+        // The selected model may not accept images; retry once with text only.
+        if (!imagesStripped && response.status >= 400 && response.status < 500) {
+          logger.warn({ sessionId, status: response.status }, "Model rejected image input; retrying without images");
+          aiMessages[userMessageIndex] = {
+            role: "user",
+            content: `${userText}\n\n(The attached images could not be shown to this model; only their names and links are available.)`,
+          };
+          imagesStripped = true;
+          iteration--;
+          continue;
+        }
         throw new Error(`AI provider returned ${response.status}: ${errText.slice(0, 200)}`);
       }
 

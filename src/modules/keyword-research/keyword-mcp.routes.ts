@@ -3,7 +3,9 @@ import { requireAuth } from "../auth/auth.middleware.js";
 import { keywordMcpService } from "./keyword-mcp.service.js";
 import { aiProviderService } from "../ai-provider/ai-provider.service.js";
 import fs from "fs";
+import multer from "multer";
 import {
+  MAX_ATTACHMENT_BYTES,
   attachmentText,
   loadOwnedAttachment,
   publicAttachmentUrl,
@@ -13,6 +15,13 @@ import {
 } from "../../lib/mcp-chat-attachments.js";
 
 export const keywordMcpRouter = Router();
+
+// Chat files arrive as multipart form data (much smaller on the wire than base64
+// JSON, which pushed sheets and PDFs over proxy body limits).
+const attachmentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 8 },
+});
 
 // List available models for the user's configured provider
 keywordMcpRouter.get("/models", requireAuth, async (request: Request, response: Response) => {
@@ -179,20 +188,56 @@ keywordMcpRouter.delete("/session/:sessionId", requireAuth, async (request: Requ
   }
 });
 
-keywordMcpRouter.post("/session/:sessionId/attachments", requireAuth, async (request: Request, response: Response) => {
+keywordMcpRouter.post("/session/:sessionId/attachments", requireAuth, (request: Request, response: Response, next) => {
+  if (!request.is("multipart/form-data")) { next(); return; }
+  attachmentUpload.array("files", 8)(request, response, (err: unknown) => {
+    if (err instanceof multer.MulterError) {
+      const message = err.code === "LIMIT_FILE_SIZE"
+        ? `Each file must be ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB or smaller.`
+        : err.code === "LIMIT_FILE_COUNT" ? "Attach up to 8 files at a time." : err.message;
+      response.status(413).json({ message });
+      return;
+    }
+    if (err) { next(err); return; }
+    next();
+  });
+}, async (request: Request, response: Response) => {
   if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
   const sessionId = String(request.params.sessionId);
-  const { filename, mimeType, data } = request.body as { filename?: string; mimeType?: string; data?: string };
-  if (!filename || !data) {
-    response.status(400).json({ message: "filename and data are required." });
+
+  // Multer decodes names as latin1; restore UTF-8 so non-English names survive.
+  const multipartFiles = ((request.files as Express.Multer.File[] | undefined) || []).map((file) => ({
+    fileName: Buffer.from(file.originalname, "latin1").toString("utf8"),
+    mimeType: file.mimetype || "application/octet-stream",
+    buffer: file.buffer,
+  }));
+  // Older frontends still send one base64 file as JSON.
+  const { filename, mimeType, data } = (request.is("application/json") ? request.body : {}) as { filename?: string; mimeType?: string; data?: string };
+  const files = multipartFiles.length > 0
+    ? multipartFiles
+    : filename && data ? [{ fileName: filename, mimeType: mimeType || "application/octet-stream", buffer: Buffer.from(data, "base64") }] : [];
+  if (files.length === 0) {
+    response.status(400).json({ message: "No file was received." });
     return;
   }
+
   try {
     const session = await keywordMcpService.getSession(request.user.sub, sessionId);
-    if (!session) { response.status(404).json({ message: "Session not found" }); return; }
-    const buffer = Buffer.from(data, "base64");
-    const attachment = await saveChatAttachment(request.user.sub, sessionId, filename, mimeType || "application/octet-stream", buffer);
-    response.json({ attachment });
+    if (!session) { response.status(404).json({ message: "This chat was not saved on the server. Start a new chat and try again." }); return; }
+    const attachments: ChatAttachment[] = [];
+    const errors: string[] = [];
+    for (const file of files) {
+      try {
+        attachments.push(await saveChatAttachment(request.user.sub, sessionId, file.fileName, file.mimeType, file.buffer));
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : `Could not upload ${file.fileName}`);
+      }
+    }
+    if (attachments.length === 0) {
+      response.status(400).json({ message: errors.join(" ") || "Upload failed" });
+      return;
+    }
+    response.json({ attachment: attachments[0], attachments, errors });
   } catch (err) {
     response.status(400).json({ message: err instanceof Error ? err.message : "Upload failed" });
   }
