@@ -3045,16 +3045,16 @@ async function executeAnalyzeSeo(args: Record<string, unknown>, userId: string):
                 "Content-Type": "application/json",
                 ...(config.provider === "openrouter" ? { "HTTP-Referer": env.APP_URL, "X-Title": "Quasar AI SEO" } : {}),
               },
-              body: JSON.stringify({
+              body: JSON.stringify(buildChatRequestBody({
                 model: config.defaultModel,
                 messages: [
                   { role: "system", content: "You are an SEO expert. Return JSON only." },
                   { role: "user", content: aiPrompt },
                 ],
                 temperature: 0.2,
-                max_tokens: 1500,
-                response_format: { type: "json_object" },
-              }),
+                maxTokens: 1500,
+                responseFormat: { type: "json_object" },
+              })),
             },
           );
 
@@ -3164,16 +3164,16 @@ async function executeFixSeo(args: Record<string, unknown>, userId: string): Pro
           "Content-Type": "application/json",
           ...(config.provider === "openrouter" ? { "HTTP-Referer": env.APP_URL, "X-Title": "Quasar AI SEO" } : {}),
         },
-        body: JSON.stringify({
+        body: JSON.stringify(buildChatRequestBody({
           model: config.defaultModel,
           messages: [
             { role: "system", content: "You are an SEO expert. Return JSON only." },
             { role: "user", content: aiPrompt },
           ],
           temperature: 0.2,
-          max_tokens: 800,
-          response_format: { type: "json_object" },
-        }),
+          maxTokens: 800,
+          responseFormat: { type: "json_object" },
+        })),
       },
     );
 
@@ -3293,16 +3293,16 @@ async function executeGenerateSchema(args: Record<string, unknown>, userId: stri
               "Content-Type": "application/json",
               ...(config.provider === "openrouter" ? { "HTTP-Referer": env.APP_URL, "X-Title": "Quasar AI SEO" } : {}),
             },
-            body: JSON.stringify({
+            body: JSON.stringify(buildChatRequestBody({
               model: config.defaultModel,
               messages: [
                 { role: "system", content: "You are a schema.org expert. Return valid JSON-LD only, no markdown, no explanation." },
                 { role: "user", content: prompt },
               ],
               temperature: 0.3,
-              max_tokens: 1000,
-              response_format: { type: "json_object" },
-            }),
+              maxTokens: 1000,
+              responseFormat: { type: "json_object" },
+            })),
           },
         );
 

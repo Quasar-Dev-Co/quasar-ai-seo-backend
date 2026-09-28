@@ -11,6 +11,7 @@ import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
 import { imageGenerationQueue } from "../../queues/image-generation.queue.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
+import { generateOpenAiImage, logoAsPng } from "../../lib/openai-image.js";
 import { compressBlogImage } from "../../lib/compress-blog-image.js";
 import { normalizeScheduledDate } from "../../lib/schedule-date.js";
 
@@ -1718,6 +1719,9 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
           imagePrompts: parsed.imagePrompts || [],
           wordCount,
           readingTime: Math.max(1, Math.round(wordCount / 200)),
+          // "pending" until the image worker records done / partial / failed.
+          imageStatus: (parsed.imagePrompts || []).length > 0 ? "pending" : "none",
+          imageError: null as string | null,
         };
 
         await prisma.generationJob.update({
@@ -1731,13 +1735,22 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 
         // Enqueue image generation to Redis queue (runs server-side, survives browser disconnect)
         if (result.imagePrompts && result.imagePrompts.length > 0) {
-          await imageGenerationQueue.add("generate-images", {
-            jobId,
-            imagePrompts: result.imagePrompts,
-            brandingId,
-            userId,
-          });
-          logger.info({ jobId, promptCount: result.imagePrompts.length }, "Image generation job enqueued");
+          try {
+            await imageGenerationQueue.add("generate-images", {
+              jobId,
+              imagePrompts: result.imagePrompts,
+              brandingId,
+              userId,
+            });
+            logger.info({ jobId, promptCount: result.imagePrompts.length }, "Image generation job enqueued");
+          } catch (queueError) {
+            // The post itself is fine; just tell the page images won't come.
+            logger.error({ jobId, error: queueError }, "Could not queue image generation");
+            await prisma.generationJob.update({
+              where: { id: jobId },
+              data: { result: { ...result, imageStatus: "failed", imageError: "The image queue (Redis) is not reachable on the server." } as unknown as import("@prisma/client").Prisma.JsonObject },
+            });
+          }
         }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
@@ -1818,14 +1831,9 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
    * Uses the user's OpenAI key if configured, otherwise server key.
    */
   async generateImages(userId: string, imagePrompts: Array<{ placement: string; prompt: string }>, brandingId?: string, title?: string, headings?: string[]) {
-    // Try user's OpenAI key first, fall back to server key
-    let imageApiKey = env.OPENAI_API_KEY;
-    try {
-      const providerConfig = await aiProviderService.getUserProvider(userId);
-      if (providerConfig?.provider === "openai" && providerConfig.apiKey) {
-        imageApiKey = providerConfig.apiKey;
-      }
-    } catch { /* fall back to server key */ }
+    // Images always use OpenAI: the saved OpenAI key works even when OpenRouter
+    // is the active chat provider; otherwise the server key.
+    const imageApiKey = await aiProviderService.getOpenAiApiKey(userId).catch(() => env.OPENAI_API_KEY || null);
 
     if (!imageApiKey) {
       throw new WordPressServiceError("OpenAI API key required for image generation. Configure it in Settings → AI Provider.", 400);
@@ -1853,7 +1861,6 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     // Fetch brand info for image styling
     let brandContext = "";
     let logoBuffer: Buffer | null = null;
-    let logoExt = "png";
     if (brandingId) {
       try {
         const brand = await prisma.branding.findUnique({ where: { id: brandingId } });
@@ -1880,7 +1887,6 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                 if (logoResp.Body) {
                   const logoBytes = await logoResp.Body.transformToByteArray();
                   logoBuffer = Buffer.from(logoBytes);
-                  logoExt = logoFilename.split(".").pop()?.toLowerCase() || "png";
                   logger.info({ brandingId, logoS3Key, size: logoBuffer.length }, "Brand logo fetched from S3 for image generation");
                 }
               }
@@ -1894,6 +1900,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       }
     }
 
+    const logoPng = logoBuffer ? await logoAsPng(logoBuffer) : null;
     const results: Array<{ placement: string; prompt: string; url: string; filename: string }> = [];
 
     for (const imgPrompt of imagePrompts) {
@@ -1903,73 +1910,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       const fullPrompt = imgPrompt.prompt + brandContext + buildTextOverlaySuffix(headingText);
 
       try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 120000);
-
-        let response: Response;
-
-        if (logoBuffer) {
-          // Use edits endpoint with logo as reference image
-          const formData = new FormData();
-          formData.append("model", env.OPENAI_IMAGE_MODEL);
-          formData.append("prompt", fullPrompt);
-          formData.append("size", size);
-          formData.append("quality", env.OPENAI_IMAGE_QUALITY);
-          formData.append("n", "1");
-          const logoBlob = new Blob([new Uint8Array(logoBuffer)], { type: `image/${logoExt}` });
-          formData.append("image", logoBlob, `logo.${logoExt}`);
-
-          response = await fetch("https://api.openai.com/v1/images/edits", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${imageApiKey}`,
-            },
-            body: formData,
-            signal: controller.signal,
-          });
-        } else {
-          // No logo — use generations endpoint
-          response = await fetch("https://api.openai.com/v1/images/generations", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${imageApiKey}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              model: env.OPENAI_IMAGE_MODEL,
-              prompt: fullPrompt,
-              size,
-              quality: env.OPENAI_IMAGE_QUALITY,
-              n: 1,
-            }),
-            signal: controller.signal,
-          });
-        }
-
-        clearTimeout(timeout);
-
-        if (!response.ok) {
-          const errText = await response.text();
-          logger.error({ errText, status: response.status }, "OpenAI image generation failed");
-          continue;
-        }
-
-        const data = await response.json() as {
-          data: Array<{ b64_json?: string; url?: string }>;
-        };
-
-        const imageItem = data.data?.[0];
-        if (!imageItem) continue;
-
-        let raw: Buffer;
-        if (imageItem.b64_json) {
-          raw = Buffer.from(imageItem.b64_json, "base64");
-        } else if (imageItem.url) {
-          const imgResp = await fetch(imageItem.url);
-          raw = Buffer.from(await imgResp.arrayBuffer());
-        } else {
-          continue;
-        }
+        const raw = await generateOpenAiImage({ apiKey: imageApiKey, prompt: fullPrompt, size, logoPng });
 
         const compressed = await compressBlogImage(raw);
         const timestamp = Date.now();

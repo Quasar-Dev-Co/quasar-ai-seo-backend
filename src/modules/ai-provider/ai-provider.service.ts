@@ -88,12 +88,10 @@ export function buildChatRequestBody(opts: {
     }
   }
 
-  // Temperature: o-series reasoning models (o1, o3, o4) don't support
-  // temperature well — they use a fixed temperature of 1.
-  // GPT-5.x models DO support temperature.
-  const m = model.toLowerCase();
-  const isReasoningModel = /^o[134]-?/.test(m) || /\/o[134]-?/.test(m);
-  if (temperature !== undefined && !isReasoningModel) {
+  // Temperature: GPT-5.x and o-series models reject any value except the
+  // default (1) — e.g. gpt-5.6-luna: "temperature does not support 0.2 with
+  // this model". Leave it out for them; older models still get it.
+  if (temperature !== undefined && !newStyle) {
     body.temperature = temperature;
   }
 
@@ -104,6 +102,16 @@ export function buildChatRequestBody(opts: {
     if (newStyle) {
       body.reasoning_effort = "none";
     }
+  }
+
+  // Without tools, direct OpenAI GPT-5.x calls would otherwise spend part of
+  // max_completion_tokens on hidden reasoning and can come back empty on small
+  // budgets. Turn reasoning off (5.1+ accept "none"; the original gpt-5 line
+  // only goes down to "minimal"), matching how gpt-4o behaved before.
+  const m = model.toLowerCase();
+  if (newStyle && body.reasoning_effort === undefined && !m.includes("/")) {
+    if (/^gpt-5\.\d/.test(m)) body.reasoning_effort = "none";
+    else if (/^gpt-5/.test(m)) body.reasoning_effort = "minimal";
   }
 
   if (responseFormat) {
