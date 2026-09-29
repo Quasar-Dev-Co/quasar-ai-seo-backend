@@ -26,6 +26,7 @@ import { webBuilderRouter } from "./modules/web-builder/web-builder.routes.js";
 import { cronRouter } from "./modules/cron/cron.routes.js";
 import { workspaceRouter } from "./modules/workspace/workspace.routes.js";
 import { costsRouter } from "./modules/costs/costs.routes.js";
+import { insightsRouter } from "./modules/insights/insights.routes.js";
 import { featureForPath, runWithUsageContext } from "./lib/ai-usage.js";
 
 const require = createRequire(import.meta.url);
@@ -109,6 +110,7 @@ export function createApp() {
   app.use("/api/cron", cronRouter);
   app.use("/api/workspace", workspaceRouter);
   app.use("/api/costs", costsRouter);
+  app.use("/api/insights", insightsRouter);
 
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (error instanceof AuthError) {

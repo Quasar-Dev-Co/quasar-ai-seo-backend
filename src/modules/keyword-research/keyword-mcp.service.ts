@@ -16,6 +16,7 @@ import { buildKeywordPdfHtml } from "./build-pdf-html.js";
 import { webBuilderService } from "../web-builder/web-builder.service.js";
 import { mcpCallTool, mcpListTools } from "../mcp-connections/mcp-client.js";
 import { attachmentImageDataUrl } from "../../lib/mcp-chat-attachments.js";
+import { setUsageSession } from "../../lib/ai-usage.js";
 import * as cheerio from "cheerio";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -5258,6 +5259,7 @@ export const keywordMcpService = {
     report?: Record<string, unknown>;
   }> {
     const session = await this.getSession(userId, sessionId);
+    setUsageSession(sessionId);
     if (!session) throw new Error("Session not found");
 
     // Load conversation history

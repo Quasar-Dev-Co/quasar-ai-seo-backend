@@ -14,7 +14,7 @@ import { prisma } from "./prisma.js";
 // Tables are created with raw SQL on startup, so deploying needs no Prisma
 // migration or client regeneration.
 
-type UsageContext = { req?: Request; userId?: string; feature: string };
+type UsageContext = { req?: Request; userId?: string; feature: string; sessionId?: string };
 
 export const usageContext = new AsyncLocalStorage<UsageContext>();
 
@@ -38,10 +38,16 @@ export function featureForPath(path: string): string {
   return FEATURE_BY_PREFIX.find(([prefix]) => path.startsWith(prefix))?.[1] ?? "Other";
 }
 
-function currentAttribution(): { userId: string | null; feature: string } {
+function currentAttribution(): { userId: string | null; feature: string; sessionId: string | null } {
   const ctx = usageContext.getStore();
   const userId = ctx?.userId ?? ctx?.req?.user?.sub ?? null;
-  return { userId, feature: ctx?.feature ?? "Background" };
+  return { userId, feature: ctx?.feature ?? "Background", sessionId: ctx?.sessionId ?? null };
+}
+
+/** Ties API calls made from here on in this request to one MCP chat thread. */
+export function setUsageSession(sessionId: string): void {
+  const ctx = usageContext.getStore();
+  if (ctx) ctx.sessionId = sessionId;
 }
 
 // ─── Tables ───
@@ -63,6 +69,8 @@ export async function ensureUsageTables(): Promise<void> {
       "costUsd" DOUBLE PRECISION NOT NULL DEFAULT 0,
       "costSource" TEXT NOT NULL
     )`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE "AiUsageLog" ADD COLUMN IF NOT EXISTS "sessionId" TEXT`);
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "AiUsageLog_user_idx" ON "AiUsageLog" ("userId", "createdAt")`);
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "AiUsageLog_createdAt_idx" ON "AiUsageLog" ("createdAt")`);
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "AiUsageLog_model_idx" ON "AiUsageLog" ("model")`);
   await prisma.$executeRawUnsafe(`
@@ -141,7 +149,7 @@ export function costFromPrice(t: Tokens, p: ModelPrice): number {
 async function record(entry: {
   provider: string; model: string; kind: string; tokens: Tokens; providerCost?: number | null;
 }) {
-  const { userId, feature } = currentAttribution();
+  const { userId, feature, sessionId } = currentAttribution();
   let costUsd = 0;
   let costSource = "unpriced";
   if (typeof entry.providerCost === "number" && Number.isFinite(entry.providerCost)) {
@@ -155,11 +163,11 @@ async function record(entry: {
     }
   }
   await prisma.$executeRawUnsafe(
-    `INSERT INTO "AiUsageLog" ("id","userId","feature","provider","model","kind","inputTokens","cachedTokens","outputTokens","reasoningTokens","costUsd","costSource")
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    `INSERT INTO "AiUsageLog" ("id","userId","feature","provider","model","kind","inputTokens","cachedTokens","outputTokens","reasoningTokens","costUsd","costSource","sessionId")
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
     randomUUID(), userId, feature, entry.provider, entry.model, entry.kind,
     entry.tokens.inputTokens, entry.tokens.cachedTokens, entry.tokens.outputTokens, entry.tokens.reasoningTokens,
-    costUsd, costSource,
+    costUsd, costSource, sessionId,
   );
 }
 
