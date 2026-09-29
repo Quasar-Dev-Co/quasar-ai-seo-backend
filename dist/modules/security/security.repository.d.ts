@@ -34,6 +34,25 @@ export declare const securityRepository: {
         lastActive: Date;
         isCurrent: boolean;
     }[]>;
+    touchDevice(data: {
+        userId: string;
+        deviceName: string;
+        deviceType: string;
+        location: string;
+        ip: string;
+        userAgent?: string;
+    }): Promise<{
+        id: string;
+        createdAt: Date;
+        userId: string;
+        deviceName: string;
+        deviceType: string;
+        location: string;
+        ip: string;
+        userAgent: string | null;
+        lastActive: Date;
+        isCurrent: boolean;
+    }>;
     addDevice(data: {
         userId: string;
         deviceName: string;

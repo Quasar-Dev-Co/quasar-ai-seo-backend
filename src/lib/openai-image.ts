@@ -68,6 +68,18 @@ async function callOpenAi(url: string, apiKey: string, body: FormData | string):
   }
 }
 
+// OpenAI rejects prompts over 32,000 characters. Image prompts should be short
+// anyway: long ones (e.g. a scraped brand description) only add noise.
+const MAX_PROMPT_CHARS = 4000;
+const KEEP_TAIL_CHARS = 900;
+
+/** Shortens an over-long prompt, keeping its start and the style rules at the end. */
+export function clampPrompt(prompt: string, max = MAX_PROMPT_CHARS): string {
+  if (prompt.length <= max) return prompt;
+  const tail = prompt.slice(-KEEP_TAIL_CHARS);
+  return `${prompt.slice(0, max - KEEP_TAIL_CHARS - 1).trimEnd()} ${tail.trimStart()}`;
+}
+
 /**
  * Generates one image. With a logo it uses the edits endpoint (logo as
  * reference); if OpenAI rejects that request it retries once without the logo
@@ -79,7 +91,8 @@ export async function generateOpenAiImage(opts: {
   size: string;
   logoPng?: Buffer | null;
 }): Promise<Buffer> {
-  const { apiKey, prompt, size, logoPng } = opts;
+  const { apiKey, size, logoPng } = opts;
+  const prompt = clampPrompt(opts.prompt);
   if (logoPng) {
     const form = new FormData();
     form.append("model", env.OPENAI_IMAGE_MODEL);

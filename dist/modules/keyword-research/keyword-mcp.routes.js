@@ -3,7 +3,15 @@ import { requireAuth } from "../auth/auth.middleware.js";
 import { keywordMcpService } from "./keyword-mcp.service.js";
 import { aiProviderService } from "../ai-provider/ai-provider.service.js";
 import fs from "fs";
+import multer from "multer";
+import { MAX_ATTACHMENT_BYTES, attachmentText, loadOwnedAttachment, publicAttachmentUrl, readChatAttachment, saveChatAttachment, } from "../../lib/mcp-chat-attachments.js";
 export const keywordMcpRouter = Router();
+// Chat files arrive as multipart form data (much smaller on the wire than base64
+// JSON, which pushed sheets and PDFs over proxy body limits).
+const attachmentUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 8 },
+});
 // List available models for the user's configured provider
 keywordMcpRouter.get("/models", requireAuth, async (request, response) => {
     if (!request.user) {
@@ -53,13 +61,46 @@ keywordMcpRouter.post("/session", requireAuth, async (request, response) => {
         return;
     }
     try {
-        const session = await keywordMcpService.createNewSession(request.user.sub);
+        const { websiteName, websiteUrl, websiteLogoUrl, additionalInstructions, mcpConnectionId, skillIds } = request.body || {};
+        const session = await keywordMcpService.createNewSession(request.user.sub, {
+            websiteName,
+            websiteUrl,
+            websiteLogoUrl,
+            additionalInstructions,
+            mcpConnectionId,
+            skillIds,
+        });
         response.json({ session });
     }
     catch (err) {
         response.status(500).json({ message: err instanceof Error ? err.message : "Failed to create session" });
     }
 });
+// Update session metadata (website info, additional instructions, mcp server)
+const handleSessionUpdate = async (request, response) => {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    try {
+        const { websiteName, websiteUrl, websiteLogoUrl, additionalInstructions, mcpConnectionId, skillIds } = request.body || {};
+        const session = await keywordMcpService.updateSession(request.user.sub, String(request.params.sessionId), {
+            websiteName,
+            websiteUrl,
+            websiteLogoUrl,
+            additionalInstructions,
+            mcpConnectionId,
+            skillIds: Array.isArray(skillIds) ? skillIds : undefined,
+        });
+        response.json({ session });
+    }
+    catch (err) {
+        response.status(500).json({ message: err instanceof Error ? err.message : "Failed to update session" });
+    }
+};
+keywordMcpRouter.patch("/session/:sessionId", requireAuth, handleSessionUpdate);
+keywordMcpRouter.post("/session/:sessionId/settings", requireAuth, handleSessionUpdate);
+keywordMcpRouter.post("/session/:sessionId", requireAuth, handleSessionUpdate);
 // Get specific session
 keywordMcpRouter.get("/session/:sessionId", requireAuth, async (request, response) => {
     if (!request.user) {
@@ -84,8 +125,9 @@ keywordMcpRouter.post("/chat", requireAuth, async (request, response) => {
         response.status(401).json({ message: "Not authenticated." });
         return;
     }
-    const { sessionId, message, model, mode } = request.body;
-    if (!message || typeof message !== "string") {
+    const { sessionId, message, model, mode, websiteName, websiteUrl, websiteLogoUrl, additionalInstructions, mcpConnectionId, attachments, } = request.body;
+    const hasAttachments = Array.isArray(attachments) && attachments.length > 0;
+    if ((!message || typeof message !== "string" || !message.trim()) && !hasAttachments) {
         response.status(400).json({ message: "Message is required" });
         return;
     }
@@ -96,7 +138,35 @@ keywordMcpRouter.post("/chat", requireAuth, async (request, response) => {
             const session = await keywordMcpService.getOrCreateSession(request.user.sub);
             sid = session.id;
         }
-        const result = await keywordMcpService.sendMessage(request.user.sub, sid, message, model, mode);
+        const resolvedAttachments = [];
+        for (const item of (attachments || []).slice(0, 8)) {
+            if (item.source === "upload") {
+                const owned = loadOwnedAttachment(request.user.sub, sid, item.id);
+                if (!owned)
+                    continue;
+                const text = attachmentText(item.id);
+                resolvedAttachments.push({ ...owned, url: publicAttachmentUrl(owned.id), excerpt: text || owned.excerpt });
+            }
+            else if (item.source === "website" && item.url) {
+                resolvedAttachments.push({
+                    id: `media-${item.mediaId || resolvedAttachments.length}`,
+                    fileName: item.title || "Website image",
+                    mimeType: "image/*",
+                    kind: "image",
+                    size: 0,
+                    url: item.url,
+                    mediaId: Number(item.mediaId) || undefined,
+                    excerpt: item.alt || undefined,
+                });
+            }
+        }
+        const result = await keywordMcpService.sendMessage(request.user.sub, sid, (message || "").trim() || "Use the attached files.", model, mode, {
+            websiteName,
+            websiteUrl,
+            websiteLogoUrl,
+            additionalInstructions,
+            mcpConnectionId,
+        }, resolvedAttachments);
         response.json(result);
     }
     catch (err) {
@@ -116,6 +186,96 @@ keywordMcpRouter.delete("/session/:sessionId", requireAuth, async (request, resp
     catch {
         response.status(500).json({ message: "Failed to clear session" });
     }
+});
+keywordMcpRouter.post("/session/:sessionId/attachments", requireAuth, (request, response, next) => {
+    if (!request.is("multipart/form-data")) {
+        next();
+        return;
+    }
+    attachmentUpload.array("files", 8)(request, response, (err) => {
+        if (err instanceof multer.MulterError) {
+            const message = err.code === "LIMIT_FILE_SIZE"
+                ? `Each file must be ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB or smaller.`
+                : err.code === "LIMIT_FILE_COUNT" ? "Attach up to 8 files at a time." : err.message;
+            response.status(413).json({ message });
+            return;
+        }
+        if (err) {
+            next(err);
+            return;
+        }
+        next();
+    });
+}, async (request, response) => {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    const sessionId = String(request.params.sessionId);
+    // Multer decodes names as latin1; restore UTF-8 so non-English names survive.
+    const multipartFiles = (request.files || []).map((file) => ({
+        fileName: Buffer.from(file.originalname, "latin1").toString("utf8"),
+        mimeType: file.mimetype || "application/octet-stream",
+        buffer: file.buffer,
+    }));
+    // Older frontends still send one base64 file as JSON.
+    const { filename, mimeType, data } = (request.is("application/json") ? request.body : {});
+    const files = multipartFiles.length > 0
+        ? multipartFiles
+        : filename && data ? [{ fileName: filename, mimeType: mimeType || "application/octet-stream", buffer: Buffer.from(data, "base64") }] : [];
+    if (files.length === 0) {
+        response.status(400).json({ message: "No file was received." });
+        return;
+    }
+    try {
+        const session = await keywordMcpService.getSession(request.user.sub, sessionId);
+        if (!session) {
+            response.status(404).json({ message: "This chat was not saved on the server. Start a new chat and try again." });
+            return;
+        }
+        const attachments = [];
+        const errors = [];
+        for (const file of files) {
+            try {
+                attachments.push(await saveChatAttachment(request.user.sub, sessionId, file.fileName, file.mimeType, file.buffer));
+            }
+            catch (err) {
+                errors.push(err instanceof Error ? err.message : `Could not upload ${file.fileName}`);
+            }
+        }
+        if (attachments.length === 0) {
+            response.status(400).json({ message: errors.join(" ") || "Upload failed" });
+            return;
+        }
+        response.json({ attachment: attachments[0], attachments, errors });
+    }
+    catch (err) {
+        response.status(400).json({ message: err instanceof Error ? err.message : "Upload failed" });
+    }
+});
+keywordMcpRouter.get("/session/:sessionId/website-media", requireAuth, async (request, response) => {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    try {
+        const media = await keywordMcpService.listWebsiteMedia(request.user.sub, String(request.params.sessionId));
+        response.json(media);
+    }
+    catch (err) {
+        response.status(400).json({ message: err instanceof Error ? err.message : "Failed to load website images" });
+    }
+});
+keywordMcpRouter.get("/attachments/:fileId", async (request, response) => {
+    const stored = readChatAttachment(String(request.params.fileId));
+    if (!stored || !fs.existsSync(stored.filePath)) {
+        response.status(404).json({ message: "File not found" });
+        return;
+    }
+    response.setHeader("Content-Type", stored.mimeType);
+    response.setHeader("Cache-Control", "private, max-age=86400");
+    response.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    fs.createReadStream(stored.filePath).pipe(response);
 });
 // Download generated file
 keywordMcpRouter.get("/files/:fileId", requireAuth, async (request, response) => {

@@ -22,6 +22,10 @@ import { keywordMcpRouter } from "./modules/keyword-research/keyword-mcp.routes.
 import { mcpConnectionsRouter } from "./modules/mcp-connections/mcp-connections.routes.js";
 import { webBuilderRouter } from "./modules/web-builder/web-builder.routes.js";
 import { cronRouter } from "./modules/cron/cron.routes.js";
+import { workspaceRouter } from "./modules/workspace/workspace.routes.js";
+import { costsRouter } from "./modules/costs/costs.routes.js";
+import { insightsRouter } from "./modules/insights/insights.routes.js";
+import { featureForPath, runWithUsageContext } from "./lib/ai-usage.js";
 const require = createRequire(import.meta.url);
 const pinoHttp = require("pino-http");
 const allowedOrigins = [
@@ -59,6 +63,10 @@ export function createApp() {
     app.use(pinoHttp({
         logger,
     }));
+    // Tag every request so API costs it causes are attributed to its user and feature.
+    app.use((request, _response, next) => {
+        runWithUsageContext({ req: request, feature: featureForPath(request.path) }, next);
+    });
     app.get("/", (_request, response) => {
         response.json({
             name: env.APP_NAME,
@@ -86,6 +94,9 @@ export function createApp() {
     app.use("/api/mcp-connections", mcpConnectionsRouter);
     app.use("/api/web-builder", webBuilderRouter);
     app.use("/api/cron", cronRouter);
+    app.use("/api/workspace", workspaceRouter);
+    app.use("/api/costs", costsRouter);
+    app.use("/api/insights", insightsRouter);
     app.use((error, _request, response, _next) => {
         if (error instanceof AuthError) {
             response.status(error.statusCode).json({ message: error.message });

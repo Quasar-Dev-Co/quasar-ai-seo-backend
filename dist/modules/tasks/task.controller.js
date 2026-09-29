@@ -23,7 +23,7 @@ export async function getTaskController(request, response) {
         return;
     }
     try {
-        const task = await taskService.getTask(request.user.sub, String(request.params.id));
+        const task = await taskService.getTask(String(request.params.id), request.user.sub);
         response.json({ task });
     }
     catch (error) {
@@ -57,7 +57,7 @@ export async function updateTaskController(request, response) {
         return;
     }
     try {
-        const task = await taskService.updateTask(request.user.sub, String(request.params.id), request.body);
+        const task = await taskService.updateTask(String(request.params.id), request.body);
         response.json({ task });
     }
     catch (error) {
@@ -74,7 +74,7 @@ export async function deleteTaskController(request, response) {
         return;
     }
     try {
-        const result = await taskService.deleteTask(request.user.sub, String(request.params.id));
+        const result = await taskService.deleteTask(String(request.params.id));
         response.json(result);
     }
     catch (error) {
@@ -96,7 +96,7 @@ export async function addCommentController(request, response) {
         return;
     }
     try {
-        const comment = await taskService.addComment(request.user.sub, String(request.params.id), author, message ?? "");
+        const comment = await taskService.addComment(String(request.params.id), author, message ?? "");
         response.status(201).json({ comment });
     }
     catch (error) {

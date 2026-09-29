@@ -30,10 +30,33 @@ export declare function buildChatRequestBody(opts: {
     stream?: boolean;
     responseFormat?: unknown;
 }): Record<string, unknown>;
+export declare const CURATED_OPENAI_MODELS: Array<{
+    id: string;
+    label: string;
+}>;
+export declare const CURATED_OPENROUTER_MODELS: Array<{
+    id: string;
+    label: string;
+}>;
 export declare const aiProviderService: {
     /**
-     * Get the user's saved AI provider settings (with decrypted API key).
-     * Falls back to server-level env vars if no per-user setting exists.
+     * Every AI call uses the super user's saved provider.
+     * Falls back to the caller only when no super user exists yet.
+     */
+    isSuperUser(userId: string): Promise<boolean>;
+    /**
+     * The model an AI call should use. Only the super user may pick a model per
+     * request; everyone else always gets the fixed model set in Settings.
+     */
+    resolveModel(userId: string | undefined, requested: string | undefined, fixedModel: string): Promise<string>;
+    /**
+     * Set the fixed model for the active (or given) provider. Super user only.
+     */
+    setFixedModel(userId: string, model: string, provider?: "openai" | "openrouter"): Promise<void>;
+    sharedProviderUserId(userId: string): Promise<string>;
+    /**
+     * Get the shared AI provider settings (with decrypted API key).
+     * Falls back to server-level env vars if no setting exists.
      */
     getUserProvider(userId: string): Promise<AiProviderConfig | null>;
     /**

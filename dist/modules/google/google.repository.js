@@ -9,14 +9,38 @@ function mapConnection(conn) {
         updatedAt: conn.updatedAt.toISOString(),
     };
 }
+async function getSharedUserId() {
+    const superUser = await prisma.user.findFirst({
+        where: { role: "super" },
+        orderBy: { createdAt: "asc" },
+        select: { id: true },
+    });
+    return superUser?.id ?? null;
+}
 export const googleRepository = {
-    async getConnection(userId) {
-        return prisma.googleConnection.findUnique({ where: { userId } });
+    async getConnection(_userId) {
+        const sharedId = await getSharedUserId();
+        if (!sharedId)
+            return null;
+        return prisma.googleConnection.findUnique({ where: { userId: sharedId } });
+    },
+    async getSharedConnection() {
+        const sharedId = await getSharedUserId();
+        if (!sharedId)
+            return null;
+        return prisma.googleConnection.findUnique({ where: { userId: sharedId } });
+    },
+    async getSharedUserId() {
+        return getSharedUserId();
     },
     async upsertConnection(data) {
+        const sharedId = (await getSharedUserId()) ?? data.userId;
         const conn = await prisma.googleConnection.upsert({
-            where: { userId: data.userId },
-            create: data,
+            where: { userId: sharedId },
+            create: {
+                ...data,
+                userId: sharedId,
+            },
             update: {
                 email: data.email,
                 accessToken: data.accessToken,
@@ -36,19 +60,30 @@ export const googleRepository = {
             return false;
         }
     },
-    async createSheetRecord(data) {
-        return prisma.googleSheetRecord.create({ data });
+    async deleteAllConnections() {
+        const result = await prisma.googleConnection.deleteMany({});
+        return result.count > 0;
     },
-    async getSheetRecords(userId) {
+    async createSheetRecord(data) {
+        const sharedId = (await getSharedUserId()) ?? data.userId;
+        return prisma.googleSheetRecord.create({ data: { ...data, userId: sharedId } });
+    },
+    async getSheetRecords(_userId) {
+        const sharedId = await getSharedUserId();
+        if (!sharedId)
+            return [];
         return prisma.googleSheetRecord.findMany({
-            where: { userId },
+            where: { userId: sharedId },
             orderBy: { createdAt: "desc" },
         });
     },
-    async deleteSheetRecord(userId, spreadsheetId) {
+    async deleteSheetRecord(_userId, spreadsheetId) {
+        const sharedId = await getSharedUserId();
+        if (!sharedId)
+            return false;
         try {
             await prisma.googleSheetRecord.deleteMany({
-                where: { userId, spreadsheetId },
+                where: { userId: sharedId, spreadsheetId },
             });
             return true;
         }

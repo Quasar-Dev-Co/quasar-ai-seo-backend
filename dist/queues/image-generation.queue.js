@@ -4,6 +4,10 @@ import { prisma } from "../lib/prisma.js";
 import { logger } from "../config/logger.js";
 import { env } from "../config/env.js";
 import { aiProviderService } from "../modules/ai-provider/ai-provider.service.js";
+import { compressBlogImage } from "../lib/compress-blog-image.js";
+import { insertImagesIntoBody } from "../lib/insert-blog-images.js";
+import { runWithUsageContext } from "../lib/ai-usage.js";
+import { generateOpenAiImage, logoAsPng, mapWithLimit } from "../lib/openai-image.js";
 const connection = { url: env.REDIS_URL };
 export const imageGenerationQueue = new Queue("image-generation", {
     connection,
@@ -40,69 +44,8 @@ function getHeadingTextForPlacement(placement, title, headings) {
     }
     return null;
 }
-function insertImagesIntoBody(body, images) {
-    let updatedBody = body;
-    for (const img of images) {
-        const fullUrl = img.url;
-        const imgTag = `<figure class="wp-block-image"><img src="${fullUrl}" alt="" class="wp-image-generated" /></figure>`;
-        if (img.placement === "featured") {
-            const firstH1 = updatedBody.indexOf("</h1>");
-            const firstH2 = updatedBody.indexOf("</h2>");
-            let insertPos = -1;
-            if (firstH1 !== -1)
-                insertPos = firstH1 + 5;
-            else if (firstH2 !== -1)
-                insertPos = firstH2 + 5;
-            else {
-                const firstP = updatedBody.indexOf("</p>");
-                if (firstP !== -1)
-                    insertPos = firstP + 4;
-            }
-            if (insertPos !== -1) {
-                updatedBody = updatedBody.slice(0, insertPos) + "\n" + imgTag + updatedBody.slice(insertPos);
-            }
-            else {
-                updatedBody = imgTag + "\n" + updatedBody;
-            }
-        }
-        else if (img.placement === "after-intro") {
-            const firstP = updatedBody.indexOf("</p>");
-            if (firstP !== -1) {
-                updatedBody = updatedBody.slice(0, firstP + 4) + "\n" + imgTag + updatedBody.slice(firstP + 4);
-            }
-        }
-        else {
-            const sectionMatch = img.placement.match(/after-section-(\d+)/);
-            if (sectionMatch) {
-                const sectionNum = parseInt(sectionMatch[1], 10);
-                let h2Count = 0;
-                let insertPos = -1;
-                let searchStart = 0;
-                while (true) {
-                    const h2Start = updatedBody.indexOf("<h2", searchStart);
-                    if (h2Start === -1)
-                        break;
-                    const h2End = updatedBody.indexOf("</h2>", h2Start);
-                    if (h2End === -1)
-                        break;
-                    h2Count++;
-                    if (h2Count === sectionNum) {
-                        insertPos = h2End + 5;
-                        break;
-                    }
-                    searchStart = h2End + 5;
-                }
-                if (insertPos === -1) {
-                    insertPos = updatedBody.length;
-                }
-                updatedBody = updatedBody.slice(0, insertPos) + "\n" + imgTag + updatedBody.slice(insertPos);
-            }
-        }
-    }
-    return updatedBody;
-}
 export function startImageGenerationWorker() {
-    const worker = new Worker("image-generation", async (job) => {
+    const worker = new Worker("image-generation", (job) => runWithUsageContext({ userId: job.data.userId, feature: "Post images" }, async () => {
         const { jobId, imagePrompts, brandingId, userId } = job.data;
         logger.info({ jobId, promptCount: imagePrompts.length }, "Processing image generation job");
         const generationJob = await prisma.generationJob.findUnique({ where: { id: jobId } });
@@ -111,38 +54,35 @@ export function startImageGenerationWorker() {
             return;
         }
         const result = generationJob.result;
-        // ─── Resolve the OpenAI API key ───
-        // Priority: user's saved OpenAI key from Settings → server-level env key
-        let openaiApiKey = null;
-        if (userId) {
-            try {
-                openaiApiKey = await aiProviderService.getOpenAiApiKey(userId);
-                if (openaiApiKey) {
-                    logger.info({ jobId, userId }, "Using user's saved OpenAI key for image generation");
-                }
-            }
-            catch (err) {
-                logger.warn({ jobId, userId, error: err }, "Failed to fetch user's OpenAI key — falling back to server key");
-                openaiApiKey = env.OPENAI_API_KEY || null;
-            }
-        }
-        else {
-            openaiApiKey = env.OPENAI_API_KEY || null;
-        }
-        if (!openaiApiKey) {
-            logger.error({ jobId }, "No OpenAI API key available for image generation — neither user key nor server key configured");
+        // Always leave a final status on the job so the post page stops waiting,
+        // whether images were made or not.
+        const finish = async (images, errors) => {
+            const latest = await prisma.generationJob.findUnique({ where: { id: jobId } });
+            const current = latest?.result ?? result;
+            const imageStatus = images.length === 0 ? "failed" : errors.length > 0 ? "partial" : "done";
+            const imageError = errors.length > 0 ? [...new Set(errors)].slice(0, 3).join(" ") : null;
             await prisma.generationJob.update({
                 where: { id: jobId },
                 data: {
-                    status: "failed",
-                    errorMessage: "No OpenAI API key configured. Save your OpenAI key in Settings → AI Provider.",
-                    completedAt: new Date(),
+                    result: {
+                        ...current,
+                        body: images.length > 0 ? insertImagesIntoBody(current.body, images) : current.body,
+                        imageStatus,
+                        imageError,
+                    },
                 },
             });
+            logger.info({ jobId, imageCount: images.length, imageStatus, imageError }, "Image generation job finished");
+        };
+        const openaiApiKey = userId
+            ? await aiProviderService.getOpenAiApiKey(userId).catch(() => env.OPENAI_API_KEY || null)
+            : env.OPENAI_API_KEY || null;
+        if (!openaiApiKey) {
+            await finish([], ["No OpenAI API key is saved. Add it in Settings → AI Provider (images always use OpenAI)."]);
             return;
         }
         if (!env.AWS_S3_BUCKET || !env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) {
-            logger.error({ jobId }, "AWS S3 not configured for image storage");
+            await finish([], ["Image storage (AWS S3) is not configured on the server."]);
             return;
         }
         const s3Client = new S3Client({
@@ -154,10 +94,9 @@ export function startImageGenerationWorker() {
         });
         const s3Prefix = env.AWS_S3_IMAGES_PREFIX || "generated-images/";
         const bucket = env.AWS_S3_BUCKET;
-        // Fetch brand info for image styling
+        // Brand info for image styling; the logo (any format) is rasterised to PNG.
         let brandContext = "";
-        let logoBuffer = null;
-        let logoExt = "png";
+        let logoPng = null;
         if (brandingId) {
             try {
                 const brand = await prisma.branding.findUnique({ where: { id: brandingId } });
@@ -172,27 +111,16 @@ export function startImageGenerationWorker() {
                     if (brand.tagline)
                         parts.push("Tagline: " + brand.tagline);
                     if (brand.description)
-                        parts.push("Description: " + brand.description);
+                        parts.push("Description: " + brand.description.replace(/\s+/g, " ").trim().slice(0, 300));
                     if (parts.length > 0) {
                         brandContext = "\n\nBrand context: " + parts.join(", ") + ". Use the brand color " + brand.defaultColor + " as the dominant color in the image. Match the brand industry visual style. The provided logo image is the brand logo — incorporate it naturally into the generated image (e.g. as a watermark, on a product, on signage, or integrated into the design).";
                     }
-                    // Fetch logo from S3 if available
-                    if (brand.logoUrl) {
+                    const logoFilename = brand.logoUrl?.split("/").pop() || "";
+                    if (logoFilename) {
                         try {
-                            const logoFilename = brand.logoUrl.split("/").pop() || "";
-                            if (logoFilename) {
-                                const logoS3Key = `${env.AWS_S3_LOGOS_PREFIX}${logoFilename}`;
-                                const logoResp = await s3Client.send(new GetObjectCommand({
-                                    Bucket: bucket,
-                                    Key: logoS3Key,
-                                }));
-                                if (logoResp.Body) {
-                                    const logoBytes = await logoResp.Body.transformToByteArray();
-                                    logoBuffer = Buffer.from(logoBytes);
-                                    logoExt = logoFilename.split(".").pop()?.toLowerCase() || "png";
-                                    logger.info({ brandingId, logoS3Key, size: logoBuffer.length }, "Brand logo fetched from S3 for image generation");
-                                }
-                            }
+                            const logoResp = await s3Client.send(new GetObjectCommand({ Bucket: bucket, Key: `${env.AWS_S3_LOGOS_PREFIX}${logoFilename}` }));
+                            if (logoResp.Body)
+                                logoPng = await logoAsPng(Buffer.from(await logoResp.Body.transformToByteArray()));
                         }
                         catch (logoErr) {
                             logger.warn({ brandingId, logoUrl: brand.logoUrl, error: logoErr }, "Failed to fetch brand logo from S3");
@@ -204,102 +132,44 @@ export function startImageGenerationWorker() {
                 logger.warn({ brandingId, error: e }, "Failed to fetch branding for image generation");
             }
         }
-        const generatedImages = [];
-        for (const imgPrompt of imagePrompts) {
-            const size = "1536x1024";
+        // The model sometimes repeats a placement; generating both would waste a paid
+        // image and only one of them can be placed.
+        const seenPlacements = new Set();
+        const uniquePrompts = imagePrompts.filter((p) => {
+            if (!p?.placement || !p.prompt || seenPlacements.has(p.placement))
+                return false;
+            seenPlacements.add(p.placement);
+            return true;
+        });
+        const errors = [];
+        // Two at a time: much faster than one-by-one without tripping image rate limits.
+        const outcomes = await mapWithLimit(uniquePrompts, 2, async (imgPrompt) => {
             const headingText = getHeadingTextForPlacement(imgPrompt.placement, result.title, result.headings);
             const fullPrompt = `${imgPrompt.prompt}${brandContext} — 16:9 aspect ratio, wide landscape format.${buildTextOverlaySuffix(headingText)}`;
             try {
-                const controller = new AbortController();
-                const timeout = setTimeout(() => controller.abort(), 120000);
-                let response;
-                if (logoBuffer) {
-                    // Use edits endpoint with logo as reference image
-                    const formData = new FormData();
-                    formData.append("model", env.OPENAI_IMAGE_MODEL);
-                    formData.append("prompt", fullPrompt);
-                    formData.append("size", size);
-                    formData.append("quality", env.OPENAI_IMAGE_QUALITY);
-                    formData.append("n", "1");
-                    const logoBlob = new Blob([new Uint8Array(logoBuffer)], { type: `image/${logoExt}` });
-                    formData.append("image", logoBlob, `logo.${logoExt}`);
-                    response = await fetch("https://api.openai.com/v1/images/edits", {
-                        method: "POST",
-                        headers: {
-                            Authorization: `Bearer ${openaiApiKey}`,
-                        },
-                        body: formData,
-                        signal: controller.signal,
-                    });
-                }
-                else {
-                    // No logo — use generations endpoint
-                    response = await fetch("https://api.openai.com/v1/images/generations", {
-                        method: "POST",
-                        headers: {
-                            Authorization: `Bearer ${openaiApiKey}`,
-                            "Content-Type": "application/json",
-                        },
-                        body: JSON.stringify({
-                            model: env.OPENAI_IMAGE_MODEL,
-                            prompt: fullPrompt,
-                            size,
-                            quality: env.OPENAI_IMAGE_QUALITY,
-                            n: 1,
-                        }),
-                        signal: controller.signal,
-                    });
-                }
-                clearTimeout(timeout);
-                if (!response.ok) {
-                    const errText = await response.text();
-                    logger.error({ errText, status: response.status, placement: imgPrompt.placement }, "OpenAI image generation failed");
-                    continue;
-                }
-                const data = await response.json();
-                const imageItem = data.data?.[0];
-                if (!imageItem)
-                    continue;
-                const timestamp = Date.now();
-                const filename = `${timestamp}-${imgPrompt.placement.replace(/[^a-z0-9]/gi, "-")}.png`;
+                const raw = await generateOpenAiImage({ apiKey: openaiApiKey, prompt: fullPrompt, size: "1536x1024", logoPng });
+                const compressed = await compressBlogImage(raw);
+                const filename = `${Date.now()}-${imgPrompt.placement.replace(/[^a-z0-9]/gi, "-")}.${compressed.extension}`;
                 const s3Key = `${s3Prefix}${filename}`;
-                let buffer;
-                if (imageItem.b64_json) {
-                    buffer = Buffer.from(imageItem.b64_json, "base64");
-                }
-                else if (imageItem.url) {
-                    const imgResp = await fetch(imageItem.url);
-                    buffer = Buffer.from(await imgResp.arrayBuffer());
-                }
-                else {
-                    continue;
-                }
                 await s3Client.send(new PutObjectCommand({
                     Bucket: bucket,
                     Key: s3Key,
-                    Body: buffer,
-                    ContentType: "image/png",
+                    Body: compressed.buffer,
+                    ContentType: compressed.contentType,
+                    CacheControl: "public, max-age=31536000",
                 }));
-                const proxyUrl = `${env.APP_URL}/api/wordpress/images/${filename}`;
-                generatedImages.push({ placement: imgPrompt.placement, url: proxyUrl });
-                logger.info({ jobId, placement: imgPrompt.placement, s3Key }, "Image generated and uploaded to S3");
+                logger.info({ jobId, placement: imgPrompt.placement, s3Key, originalBytes: raw.length, compressedBytes: compressed.buffer.length }, "Image generated, compressed, and uploaded to S3");
+                return { placement: imgPrompt.placement, url: `${env.APP_URL}/api/wordpress/images/${filename}` };
             }
             catch (error) {
-                logger.error({ error, placement: imgPrompt.placement, jobId }, "Image generation error for placement");
+                const message = error instanceof Error ? error.message : "Image generation failed.";
+                logger.error({ error: message, placement: imgPrompt.placement, jobId }, "Image generation error for placement");
+                errors.push(message);
+                return null;
             }
-        }
-        if (generatedImages.length === 0) {
-            logger.warn({ jobId }, "No images were generated");
-            return;
-        }
-        const updatedBody = insertImagesIntoBody(result.body, generatedImages);
-        const updatedResult = { ...result, body: updatedBody };
-        await prisma.generationJob.update({
-            where: { id: jobId },
-            data: { result: updatedResult },
         });
-        logger.info({ jobId, imageCount: generatedImages.length }, "Image generation job completed — body updated with images");
-    }, {
+        await finish(outcomes.filter((o) => o !== null), errors);
+    }), {
         connection,
         concurrency: 1,
     });
@@ -308,6 +178,18 @@ export function startImageGenerationWorker() {
     });
     worker.on("failed", (job, err) => {
         logger.error({ jobId: job?.data.jobId, error: err.message }, "Image generation worker: job failed");
+        // Once retries are used up, record the failure so the post page stops waiting.
+        if (!job || job.attemptsMade < (job.opts.attempts ?? 1))
+            return;
+        void (async () => {
+            const gen = await prisma.generationJob.findUnique({ where: { id: job.data.jobId } });
+            if (!gen?.result)
+                return;
+            await prisma.generationJob.update({
+                where: { id: job.data.jobId },
+                data: { result: { ...gen.result, imageStatus: "failed", imageError: `Image generation crashed: ${err.message}` } },
+            });
+        })().catch(() => undefined);
     });
     logger.info("Image generation worker started");
     return worker;

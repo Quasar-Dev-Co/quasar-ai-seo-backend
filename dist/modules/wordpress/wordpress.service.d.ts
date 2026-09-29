@@ -145,12 +145,16 @@ export declare const wordpressService: {
         tags?: string[];
         featuredImage?: string;
         scheduledDate?: string;
+        slug?: string;
+        postType?: "post" | "page";
     }): Promise<{
         id: string;
         wpPostId: number;
         title: string;
         status: import("@prisma/client").$Enums.WordPressPostStatus;
         permalink: string;
+        slug: string;
+        permalinkCheck: import("../../lib/permalink.js").PermalinkCheck;
     }>;
     /**
      * Get posts for a WordPress site (from our database).
@@ -202,6 +206,15 @@ export declare const wordpressService: {
         fileCount: number;
         mainFile: string;
     }>;
+    /**
+     * Main-file text of the given skills (owned by the user), trimmed so several
+     * skills fit in one prompt. Unknown or deleted ids are skipped.
+     */
+    loadSkillsContent(userId: string, skillIds: string[] | undefined): Promise<Array<{
+        id: string;
+        name: string;
+        content: string;
+    }>>;
     listPostSkills(userId: string): Promise<{
         name: string;
         id: string;

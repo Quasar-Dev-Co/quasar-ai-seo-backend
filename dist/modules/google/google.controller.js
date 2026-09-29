@@ -89,13 +89,13 @@ export async function searchConsoleAnalyticsController(request, response) {
         response.status(401).json({ message: "Not authenticated." });
         return;
     }
-    const { siteUrl, startDate, endDate } = request.query;
+    const { siteUrl, startDate, endDate, searchType } = request.query;
     if (!siteUrl || !startDate || !endDate) {
         response.status(400).json({ message: "siteUrl, startDate, and endDate are required." });
         return;
     }
     try {
-        const rows = await googleService.getSearchConsoleAnalytics(request.user.sub, siteUrl, startDate, endDate);
+        const rows = await googleService.getSearchConsoleAnalytics(request.user.sub, siteUrl, startDate, endDate, searchType);
         response.json({ rows });
     }
     catch (error) {
@@ -111,13 +111,13 @@ export async function searchConsoleDailyController(request, response) {
         response.status(401).json({ message: "Not authenticated." });
         return;
     }
-    const { siteUrl, startDate, endDate } = request.query;
+    const { siteUrl, startDate, endDate, searchType } = request.query;
     if (!siteUrl || !startDate || !endDate) {
         response.status(400).json({ message: "siteUrl, startDate, and endDate are required." });
         return;
     }
     try {
-        const rows = await googleService.getSearchConsoleDaily(request.user.sub, siteUrl, startDate, endDate);
+        const rows = await googleService.getSearchConsoleDaily(request.user.sub, siteUrl, startDate, endDate, searchType);
         response.json({ rows });
     }
     catch (error) {

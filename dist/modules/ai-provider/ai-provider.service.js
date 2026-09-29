@@ -71,12 +71,10 @@ export function buildChatRequestBody(opts) {
             body.max_tokens = maxTokens;
         }
     }
-    // Temperature: o-series reasoning models (o1, o3, o4) don't support
-    // temperature well — they use a fixed temperature of 1.
-    // GPT-5.x models DO support temperature.
-    const m = model.toLowerCase();
-    const isReasoningModel = /^o[134]-?/.test(m) || /\/o[134]-?/.test(m);
-    if (temperature !== undefined && !isReasoningModel) {
+    // Temperature: GPT-5.x and o-series models reject any value except the
+    // default (1) — e.g. gpt-5.6-luna: "temperature does not support 0.2 with
+    // this model". Leave it out for them; older models still get it.
+    if (temperature !== undefined && !newStyle) {
         body.temperature = temperature;
     }
     if (tools && tools.length > 0) {
@@ -87,6 +85,17 @@ export function buildChatRequestBody(opts) {
             body.reasoning_effort = "none";
         }
     }
+    // Without tools, direct OpenAI GPT-5.x calls would otherwise spend part of
+    // max_completion_tokens on hidden reasoning and can come back empty on small
+    // budgets. Turn reasoning off (5.1+ accept "none"; the original gpt-5 line
+    // only goes down to "minimal"), matching how gpt-4o behaved before.
+    const m = model.toLowerCase();
+    if (newStyle && body.reasoning_effort === undefined && !m.includes("/")) {
+        if (/^gpt-5\.\d/.test(m))
+            body.reasoning_effort = "none";
+        else if (/^gpt-5/.test(m))
+            body.reasoning_effort = "minimal";
+    }
     if (responseFormat) {
         body.response_format = responseFormat;
     }
@@ -94,12 +103,12 @@ export function buildChatRequestBody(opts) {
 }
 const PROVIDER_DEFAULTS = {
     openai: {
-        model: "gpt-4o",
+        model: "gpt-5.6-luna",
         url: "https://api.openai.com/v1",
         label: "OpenAI",
     },
     openrouter: {
-        model: "anthropic/claude-3.5-sonnet",
+        model: "openai/gpt-5.6-luna",
         url: "https://openrouter.ai/api/v1",
         label: "OpenRouter",
     },
@@ -214,7 +223,7 @@ function getModelVersionScore(modelId) {
 }
 // Curated OpenAI models — latest models with pricing (per 1M tokens)
 // Prices verified from OpenAI API pricing page on 2025-08-22
-const CURATED_OPENAI_MODELS = [
+export const CURATED_OPENAI_MODELS = [
     // ─── GPT-5.6 (latest generation) ───
     { id: "gpt-5.6-sol", label: "GPT-5.6 Sol ($4/$20 per 1M — most powerful, 1M ctx)" },
     { id: "gpt-5.6-terra", label: "GPT-5.6 Terra ($2/$12 per 1M — balanced, 1M ctx)" },
@@ -254,7 +263,7 @@ const CURATED_OPENAI_MODELS = [
 // Curated OpenRouter models — hand-picked from 421 available models
 // Organized by provider, with pricing info (per 1M tokens)
 // Prices verified from OpenRouter API on 2025-08-22
-const CURATED_OPENROUTER_MODELS = [
+export const CURATED_OPENROUTER_MODELS = [
     // ─── FREE MODELS (cost: $0) ───
     { id: "z-ai/glm-5.2:free", label: "GLM-5.2 FREE ($0, 256K ctx)" },
     { id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "NVIDIA Nemotron 3 Ultra FREE (550B — $0, 1M ctx)" },
@@ -342,12 +351,53 @@ const CURATED_OPENROUTER_MODELS = [
 ];
 export const aiProviderService = {
     /**
-     * Get the user's saved AI provider settings (with decrypted API key).
-     * Falls back to server-level env vars if no per-user setting exists.
+     * Every AI call uses the super user's saved provider.
+     * Falls back to the caller only when no super user exists yet.
+     */
+    async isSuperUser(userId) {
+        const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+        return user?.role === "super";
+    },
+    /**
+     * The model an AI call should use. Only the super user may pick a model per
+     * request; everyone else always gets the fixed model set in Settings.
+     */
+    async resolveModel(userId, requested, fixedModel) {
+        if (requested && userId && await this.isSuperUser(userId))
+            return requested;
+        return fixedModel;
+    },
+    /**
+     * Set the fixed model for the active (or given) provider. Super user only.
+     */
+    async setFixedModel(userId, model, provider) {
+        const ownerId = await this.sharedProviderUserId(userId);
+        const setting = await prisma.userAiSetting.findUnique({ where: { userId: ownerId } });
+        if (!setting)
+            throw new Error("Save an API key first, then choose the model.");
+        const target = provider || setting.activeProvider;
+        await prisma.userAiSetting.update({
+            where: { userId: ownerId },
+            data: target === "openai" ? { openaiDefaultModel: model } : { openrouterDefaultModel: model },
+        });
+        logger.info({ userId, provider: target, model }, "Fixed AI model updated");
+    },
+    async sharedProviderUserId(userId) {
+        const main = await prisma.user.findFirst({
+            where: { role: "super" },
+            orderBy: { createdAt: "asc" },
+            select: { id: true },
+        });
+        return main?.id ?? userId;
+    },
+    /**
+     * Get the shared AI provider settings (with decrypted API key).
+     * Falls back to server-level env vars if no setting exists.
      */
     async getUserProvider(userId) {
+        const ownerId = await this.sharedProviderUserId(userId);
         const setting = await prisma.userAiSetting.findUnique({
-            where: { userId },
+            where: { userId: ownerId },
         });
         if (!setting) {
             // Fallback: if server has OPENAI_API_KEY, use that
@@ -628,6 +678,10 @@ export const aiProviderService = {
         if (!config) {
             throw new Error("No AI provider configured. Go to Settings to add your API key.");
         }
+        // Regular users can't choose a model; they only see the fixed one.
+        if (!(await this.isSuperUser(userId))) {
+            return [{ id: config.defaultModel, label: config.defaultModel }];
+        }
         const curated = config.provider === "openrouter"
             ? CURATED_OPENROUTER_MODELS
             : CURATED_OPENAI_MODELS;
@@ -681,7 +735,10 @@ export const aiProviderService = {
                 label: `${name}${m.modelId}${priceInfo}${ctxInfo}`,
             });
         }
-        return merged;
+        // The fixed model goes first so the super user's picker defaults to it.
+        const fixedIndex = merged.findIndex((m) => m.id === config.defaultModel);
+        const fixed = fixedIndex >= 0 ? merged.splice(fixedIndex, 1)[0] : { id: config.defaultModel };
+        return [{ ...fixed, label: `${fixed.label || fixed.id} (fixed for all users)` }, ...merged];
     },
     /**
      * Get the API URL for a provider.
@@ -894,8 +951,9 @@ export const aiProviderService = {
      * Returns null if neither is available.
      */
     async getOpenAiApiKey(userId) {
+        const ownerId = await this.sharedProviderUserId(userId);
         const setting = await prisma.userAiSetting.findUnique({
-            where: { userId },
+            where: { userId: ownerId },
         });
         if (setting?.openaiApiKey) {
             try {

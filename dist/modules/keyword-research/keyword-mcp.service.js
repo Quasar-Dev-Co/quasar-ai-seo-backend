@@ -14,6 +14,9 @@ import { googleService } from "../google/google.service.js";
 import { buildKeywordPdfHtml } from "./build-pdf-html.js";
 import { webBuilderService } from "../web-builder/web-builder.service.js";
 import { mcpCallTool, mcpListTools } from "../mcp-connections/mcp-client.js";
+import { attachmentImageDataUrl } from "../../lib/mcp-chat-attachments.js";
+import { setUsageSession } from "../../lib/ai-usage.js";
+import { applySlugAfterCreate, checkLiveUrl, chooseSlug, inspectPermalink, slugify } from "../../lib/permalink.js";
 import * as cheerio from "cheerio";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = join(__dirname, "skill");
@@ -213,15 +216,37 @@ async function getEnabledMcpConnection(userId) {
 }
 /**
  * Load the enabled MCP connection plus its tool catalog.
- * Uses the catalog stored at connection/test time; falls back to a live
- * tools/list call (and persists it) for connections saved before catalogs
- * were stored.
+ * If specificMcpId is provided, loads that connection specifically.
+ * Can also match by websiteName or URL if specificMcpId wasn't set.
+ * Otherwise loads the user's first enabled connection.
  */
-async function getMcpToolsContext(userId) {
-    const conn = await prisma.mcpConnection.findFirst({
-        where: { userId, enabled: true },
-        orderBy: { createdAt: "asc" },
-    });
+async function getMcpToolsContext(userId, specificMcpId, websiteNameOrUrl) {
+    let conn = null;
+    if (specificMcpId && specificMcpId !== "auto") {
+        conn = await prisma.mcpConnection.findFirst({
+            where: { id: specificMcpId, userId },
+        });
+    }
+    if (!conn && websiteNameOrUrl) {
+        const clean = websiteNameOrUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "").trim();
+        if (clean) {
+            conn = await prisma.mcpConnection.findFirst({
+                where: {
+                    userId,
+                    OR: [
+                        { name: { contains: clean, mode: "insensitive" } },
+                        { url: { contains: clean, mode: "insensitive" } },
+                    ],
+                },
+            });
+        }
+    }
+    if (!conn) {
+        conn = await prisma.mcpConnection.findFirst({
+            where: { userId, enabled: true },
+            orderBy: { createdAt: "asc" },
+        });
+    }
     if (!conn)
         return null;
     let remoteTools = [];
@@ -284,6 +309,23 @@ async function tryRouteThroughMcp(userId, toolName, args, mcpCtx) {
     const result = await mcpCallTool(ctx.connection.url, ctx.connection.token, remoteTool, mappedArgs);
     const prefix = result.ok ? "" : `[MCP ${ctx.connection.name}] `;
     return `${prefix}${result.text}`;
+}
+// ─── Types ───
+function cleanSkillIds(value) {
+    if (!Array.isArray(value))
+        return [];
+    return [...new Set(value.filter((v) => typeof v === "string" && v.length > 0))].slice(0, 10);
+}
+function renderAttachedMessage(content, attachments) {
+    if (!attachments?.length)
+        return content;
+    const blocks = attachments.map((attachment) => {
+        const header = attachment.mediaId
+            ? `Image "${attachment.fileName}" from the website media library. URL: ${attachment.url}. Media ID: ${attachment.mediaId}.`
+            : `File "${attachment.fileName}" (${attachment.kind}). URL: ${attachment.url}.`;
+        return attachment.excerpt ? `${header}\n${attachment.excerpt}` : header;
+    });
+    return `${content}\n\nAttached in this message:\n${blocks.join("\n\n")}`.trim();
 }
 // ─── Tools ───
 const TOOLS = [
@@ -865,6 +907,7 @@ const TOOLS = [
                     postType: { type: "string", enum: ["post", "page"], description: "Post type — 'post' or 'page'. Default: post." },
                     status: { type: "string", enum: ["draft", "publish", "pending", "private"], description: "Post status. Default: draft." },
                     excerpt: { type: "string", description: "Post excerpt" },
+                    slug: { type: "string", description: "URL slug: short, lowercase, hyphenated, built from the title's main keywords (optional — built from the title if omitted)" },
                 },
                 required: ["title", "content"],
             },
@@ -1520,21 +1563,7 @@ async function executeSendToPostCreate(args, userId) {
 }
 async function executeGetSiteSettings(args, userId) {
     const siteUrlFilter = String(args.siteUrl || "").trim();
-    // Find the user's connected WordPress site
-    let site = null;
-    if (siteUrlFilter) {
-        const normalized = siteUrlFilter.replace(/\/+$/, "");
-        site = await prisma.wordPressSite.findFirst({
-            where: { userId, siteUrl: normalized, connected: true },
-        });
-    }
-    if (!site) {
-        // Fall back to first connected site
-        site = await prisma.wordPressSite.findFirst({
-            where: { userId, connected: true },
-            orderBy: { createdAt: "desc" },
-        });
-    }
+    const site = await findConnectedSite(userId, siteUrlFilter);
     if (!site) {
         return "No connected WordPress site found. The user needs to connect a WordPress site first in the WordPress page.";
     }
@@ -1568,20 +1597,7 @@ async function executeGetSiteSettings(args, userId) {
 }
 async function executeUpdateSiteSettings(args, userId) {
     const siteUrlFilter = String(args.siteUrl || "").trim();
-    // Find the user's connected WordPress site
-    let site = null;
-    if (siteUrlFilter) {
-        const normalized = siteUrlFilter.replace(/\/+$/, "");
-        site = await prisma.wordPressSite.findFirst({
-            where: { userId, siteUrl: normalized, connected: true },
-        });
-    }
-    if (!site) {
-        site = await prisma.wordPressSite.findFirst({
-            where: { userId, connected: true },
-            orderBy: { createdAt: "desc" },
-        });
-    }
+    const site = await findConnectedSite(userId, siteUrlFilter);
     if (!site) {
         return "No connected WordPress site found. The user needs to connect a WordPress site first.";
     }
@@ -1618,11 +1634,31 @@ async function executeUpdateSiteSettings(args, userId) {
     }
 }
 // Helper: find the user's connected WordPress site
-async function findConnectedSite(userId, siteUrlFilter) {
+async function findConnectedSite(userId, siteUrlFilter, websiteName) {
     if (siteUrlFilter) {
         const normalized = siteUrlFilter.replace(/\/+$/, "");
+        const cleanHost = normalized.replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
         const site = await prisma.wordPressSite.findFirst({
-            where: { userId, siteUrl: normalized, connected: true },
+            where: {
+                userId,
+                connected: true,
+                OR: [
+                    { siteUrl: normalized },
+                    { siteUrl: { contains: cleanHost, mode: "insensitive" } },
+                    { siteName: { contains: cleanHost, mode: "insensitive" } },
+                ],
+            },
+        });
+        if (site)
+            return site;
+    }
+    if (websiteName && websiteName.trim()) {
+        const site = await prisma.wordPressSite.findFirst({
+            where: {
+                userId,
+                connected: true,
+                siteName: { contains: websiteName.trim(), mode: "insensitive" },
+            },
         });
         if (site)
             return site;
@@ -1760,7 +1796,7 @@ async function executeUpdatePostMeta(args, userId) {
         return `Error updating post metadata: ${err instanceof Error ? err.message : "Unknown error"}`;
     }
 }
-async function executeGetBranding(userId) {
+async function executeGetBranding(userId, targetSiteName, targetSiteUrl) {
     try {
         const brandings = await brandingService.getAllBranding(userId);
         if (!brandings || brandings.length === 0) {
@@ -1793,7 +1829,7 @@ async function executeGetBranding(userId) {
         };
         // Return ALL brandings so the AI can list them, count them, and let the
         // user pick which one to use. The default branding is flagged.
-        const allBrandings = brandings.map((b, i) => ({
+        let allBrandings = brandings.map((b, i) => ({
             id: b.id,
             label: `Branding ${i + 1}`,
             companyName: b.companyName || "",
@@ -1807,7 +1843,21 @@ async function executeGetBranding(userId) {
             defaultColor: b.defaultColor || "",
             isDefault: b.isDefault,
         }));
-        const defaultBranding = brandings.find((b) => b.isDefault) ?? brandings[0];
+        // If a target website is assigned to this chat, sort its branding profile to the top
+        if (targetSiteName || targetSiteUrl) {
+            const cleanUrl = (targetSiteUrl || "").replace(/^https?:\/\//, "").replace(/\/+$/, "").toLowerCase();
+            const cleanName = (targetSiteName || "").toLowerCase().trim();
+            allBrandings.sort((a, b) => {
+                const aMatches = (cleanName && a.companyName.toLowerCase().includes(cleanName)) || (cleanUrl && a.website.toLowerCase().includes(cleanUrl));
+                const bMatches = (cleanName && b.companyName.toLowerCase().includes(cleanName)) || (cleanUrl && b.website.toLowerCase().includes(cleanUrl));
+                if (aMatches && !bMatches)
+                    return -1;
+                if (!aMatches && bMatches)
+                    return 1;
+                return 0;
+            });
+        }
+        const defaultBranding = allBrandings[0];
         const payload = {
             totalBrandings: brandings.length,
             defaultBrandingId: defaultBranding.id,
@@ -2266,7 +2316,7 @@ async function executeGetAnalyticsProperties(userId) {
         if (properties.length === 0) {
             return "No Google Analytics 4 properties found. The user needs to connect their Google account and have a GA4 property set up.";
         }
-        const lines = properties.map(p => `  • ${p.displayName} (ID: ${p.propertyId})`);
+        const lines = properties.map(p => `  • ${p.displayName} (ID: ${p.propertyId})${p.websiteUrls?.length ? ` — ${p.websiteUrls.join(", ")}` : ""}`);
         return `Found ${properties.length} GA4 propert(y/ies):\n${lines.join("\n")}\n\nUse the propertyId when calling get_analytics_data.`;
     }
     catch (err) {
@@ -2857,16 +2907,16 @@ async function executeAnalyzeSeo(args, userId) {
                             "Content-Type": "application/json",
                             ...(config.provider === "openrouter" ? { "HTTP-Referer": env.APP_URL, "X-Title": "Quasar AI SEO" } : {}),
                         },
-                        body: JSON.stringify({
+                        body: JSON.stringify(buildChatRequestBody({
                             model: config.defaultModel,
                             messages: [
                                 { role: "system", content: "You are an SEO expert. Return JSON only." },
                                 { role: "user", content: aiPrompt },
                             ],
                             temperature: 0.2,
-                            max_tokens: 1500,
-                            response_format: { type: "json_object" },
-                        }),
+                            maxTokens: 1500,
+                            responseFormat: { type: "json_object" },
+                        })),
                     });
                     if (aiResponse.ok) {
                         const aiData = await aiResponse.json();
@@ -2968,16 +3018,16 @@ async function executeFixSeo(args, userId) {
                 "Content-Type": "application/json",
                 ...(config.provider === "openrouter" ? { "HTTP-Referer": env.APP_URL, "X-Title": "Quasar AI SEO" } : {}),
             },
-            body: JSON.stringify({
+            body: JSON.stringify(buildChatRequestBody({
                 model: config.defaultModel,
                 messages: [
                     { role: "system", content: "You are an SEO expert. Return JSON only." },
                     { role: "user", content: aiPrompt },
                 ],
                 temperature: 0.2,
-                max_tokens: 800,
-                response_format: { type: "json_object" },
-            }),
+                maxTokens: 800,
+                responseFormat: { type: "json_object" },
+            })),
         });
         if (!aiResponse.ok) {
             const errText = await aiResponse.text();
@@ -3088,16 +3138,16 @@ async function executeGenerateSchema(args, userId) {
                         "Content-Type": "application/json",
                         ...(config.provider === "openrouter" ? { "HTTP-Referer": env.APP_URL, "X-Title": "Quasar AI SEO" } : {}),
                     },
-                    body: JSON.stringify({
+                    body: JSON.stringify(buildChatRequestBody({
                         model: config.defaultModel,
                         messages: [
                             { role: "system", content: "You are a schema.org expert. Return valid JSON-LD only, no markdown, no explanation." },
                             { role: "user", content: prompt },
                         ],
                         temperature: 0.3,
-                        max_tokens: 1000,
-                        response_format: { type: "json_object" },
-                    }),
+                        maxTokens: 1000,
+                        responseFormat: { type: "json_object" },
+                    })),
                 });
                 if (aiResponse.ok) {
                     const aiData = await aiResponse.json();
@@ -3304,8 +3354,10 @@ async function executeCreatePost(args, userId) {
         }
         if (!site)
             return "No connected WordPress site found. Please connect a WordPress site first.";
+        const slugChoice = chooseSlug(title, args.slug ? String(args.slug) : undefined);
         const body = {
             title,
+            slug: slugChoice.slug,
             content,
             status,
             post_type: postType === "page" ? "page" : "post",
@@ -3326,7 +3378,25 @@ async function executeCreatePost(args, userId) {
         }
         const data = await res.json();
         const post = data.post || data;
-        return `Successfully created ${postType} "${title}" (ID: ${post.id}). Status: ${post.status}. URL: ${post.permalink || "N/A"}`;
+        const slugSet = await applySlugAfterCreate({
+            siteUrl: site.siteUrl,
+            token: site.token,
+            postId: Number(post.id || data.post_id),
+            slug: slugChoice.slug,
+            created: post,
+        });
+        const check = inspectPermalink({
+            permalink: String(slugSet.permalink || post.permalink || ""),
+            finalUrl: slugSet.finalPermalink,
+            expectedSlug: slugChoice.slug,
+            title,
+            status: String(post.status || status),
+        });
+        const url = slugSet.finalPermalink || slugSet.permalink || post.permalink || "N/A";
+        const linkReport = check.ok
+            ? `Link check: OK — the address matches the title.`
+            : `Link check: PROBLEM — ${check.problems.join(" ")} Tell the user and suggest a fix.`;
+        return `Successfully created ${postType} "${title}" (ID: ${post.id}). Status: ${post.status}. URL: ${url}. ${linkReport}${check.notes.length ? " " + check.notes.join(" ") : ""}`;
     }
     catch (err) {
         return `Create ${postType} error: ${err instanceof Error ? err.message : "Unknown error"}`;
@@ -3545,7 +3615,23 @@ async function executePublishContent(args, userId) {
             return `Failed to publish post (HTTP ${res.status}): ${errText.slice(0, 200)}`;
         }
         const data = await res.json();
-        return `Post ${postId} published successfully.\nURL: ${data.url || ""}\nStatus: ${data.status || "publish"}`;
+        let linkReport = "";
+        if (data.url) {
+            // A published link should be a real page name that loads, not ?p=123.
+            const urlSlug = (() => { try {
+                return decodeURIComponent(new URL(String(data.url)).pathname.split("/").filter(Boolean).pop() || "");
+            }
+            catch {
+                return "";
+            } })();
+            const title = String(data.title || "");
+            // Without a title from the site, only check the link format and that it loads.
+            const check = inspectPermalink({ permalink: String(data.url), expectedSlug: title ? slugify(title) : urlSlug, title: title || urlSlug, status: "publish" });
+            const live = await checkLiveUrl(String(data.url));
+            const problems = [...check.problems, ...(live.ok ? [] : [live.status ? `the page returned HTTP ${live.status}` : "the page could not be reached"])];
+            linkReport = problems.length ? `\nLink check: PROBLEM — ${problems.join("; ")}. Tell the user.` : `\nLink check: OK`;
+        }
+        return `Post ${postId} published successfully.\nURL: ${data.url || ""}\nStatus: ${data.status || "publish"}${linkReport}`;
     }
     catch (err) {
         return `Publish error: ${err instanceof Error ? err.message : "Unknown error"}`;
@@ -4881,10 +4967,82 @@ export const keywordMcpService = {
         }
         return session;
     },
-    async createNewSession(userId) {
-        return prisma.keywordChatSession.create({
-            data: { userId, messages: [] },
-        });
+    async createNewSession(userId, siteData) {
+        const siteProfile = {
+            skillIds: cleanSkillIds(siteData?.skillIds),
+            websiteName: siteData?.websiteName || null,
+            websiteUrl: siteData?.websiteUrl || null,
+            websiteLogoUrl: siteData?.websiteLogoUrl || null,
+            additionalInstructions: siteData?.additionalInstructions || null,
+            mcpConnectionId: siteData?.mcpConnectionId || null,
+        };
+        try {
+            return await prisma.keywordChatSession.create({
+                data: {
+                    userId,
+                    messages: [],
+                    websiteName: siteProfile.websiteName,
+                    websiteUrl: siteProfile.websiteUrl,
+                    websiteLogoUrl: siteProfile.websiteLogoUrl,
+                    additionalInstructions: siteProfile.additionalInstructions,
+                    mcpConnectionId: siteProfile.mcpConnectionId,
+                    lastReport: { _siteProfile: siteProfile },
+                },
+            });
+        }
+        catch {
+            const created = await prisma.keywordChatSession.create({
+                data: {
+                    userId,
+                    messages: [],
+                    lastReport: { _siteProfile: siteProfile },
+                },
+            });
+            return {
+                ...created,
+                ...siteProfile,
+            };
+        }
+    },
+    async updateSession(userId, sessionId, data) {
+        const session = await this.getSession(userId, sessionId);
+        if (!session)
+            throw new Error("Session not found");
+        const siteProfile = {
+            skillIds: data.skillIds !== undefined ? cleanSkillIds(data.skillIds) : session.skillIds,
+            websiteName: data.websiteName !== undefined ? data.websiteName : session.websiteName,
+            websiteUrl: data.websiteUrl !== undefined ? data.websiteUrl : session.websiteUrl,
+            websiteLogoUrl: data.websiteLogoUrl !== undefined ? data.websiteLogoUrl : session.websiteLogoUrl,
+            additionalInstructions: data.additionalInstructions !== undefined ? data.additionalInstructions : session.additionalInstructions,
+            mcpConnectionId: data.mcpConnectionId !== undefined ? data.mcpConnectionId : session.mcpConnectionId,
+        };
+        const existingReport = session.lastReport || {};
+        const updatedReport = { ...existingReport, _siteProfile: siteProfile };
+        try {
+            return await prisma.keywordChatSession.update({
+                where: { id: sessionId },
+                data: {
+                    websiteName: siteProfile.websiteName || null,
+                    websiteUrl: siteProfile.websiteUrl || null,
+                    websiteLogoUrl: siteProfile.websiteLogoUrl || null,
+                    additionalInstructions: siteProfile.additionalInstructions || null,
+                    mcpConnectionId: siteProfile.mcpConnectionId || null,
+                    lastReport: updatedReport,
+                },
+            });
+        }
+        catch {
+            const updated = await prisma.keywordChatSession.update({
+                where: { id: sessionId },
+                data: {
+                    lastReport: updatedReport,
+                },
+            });
+            return {
+                ...updated,
+                ...siteProfile,
+            };
+        }
     },
     async listSessions(userId) {
         const sessions = await prisma.keywordChatSession.findMany({
@@ -4896,9 +5054,17 @@ export const keywordMcpService = {
         return sessions.map((s) => {
             const msgs = s.messages || [];
             const firstUserMsg = msgs.find((m) => m.role === "user");
+            const siteProfile = (s.lastReport?._siteProfile) || {};
+            const websiteName = s.websiteName || siteProfile.websiteName || null;
             return {
                 id: s.id,
-                preview: firstUserMsg ? firstUserMsg.content.slice(0, 60) : "New chat",
+                preview: firstUserMsg ? firstUserMsg.content.slice(0, 60) : (websiteName ? `Website: ${websiteName}` : "New chat"),
+                websiteName,
+                websiteUrl: s.websiteUrl || siteProfile.websiteUrl || null,
+                websiteLogoUrl: s.websiteLogoUrl || siteProfile.websiteLogoUrl || null,
+                additionalInstructions: s.additionalInstructions || siteProfile.additionalInstructions || null,
+                mcpConnectionId: s.mcpConnectionId || siteProfile.mcpConnectionId || null,
+                skillIds: cleanSkillIds(siteProfile.skillIds),
                 messageCount: msgs.length,
                 updatedAt: s.updatedAt,
                 createdAt: s.createdAt,
@@ -4906,21 +5072,49 @@ export const keywordMcpService = {
         });
     },
     async getSession(userId, sessionId) {
-        return prisma.keywordChatSession.findFirst({
+        const session = await prisma.keywordChatSession.findFirst({
             where: { id: sessionId, userId },
         });
+        if (!session)
+            return null;
+        const siteProfile = (session.lastReport?._siteProfile) || {};
+        return {
+            ...session,
+            websiteName: session.websiteName || siteProfile.websiteName || null,
+            websiteUrl: session.websiteUrl || siteProfile.websiteUrl || null,
+            websiteLogoUrl: session.websiteLogoUrl || siteProfile.websiteLogoUrl || null,
+            additionalInstructions: session.additionalInstructions || siteProfile.additionalInstructions || null,
+            mcpConnectionId: session.mcpConnectionId || siteProfile.mcpConnectionId || null,
+            skillIds: cleanSkillIds(siteProfile.skillIds),
+        };
     },
     async clearSession(userId, sessionId) {
         await prisma.keywordChatSession.deleteMany({
             where: { id: sessionId, userId },
         });
     },
-    async sendMessage(userId, sessionId, userMessage, selectedModel, mode) {
+    async sendMessage(userId, sessionId, userMessage, selectedModel, mode, siteContext, attachments) {
         const session = await this.getSession(userId, sessionId);
+        setUsageSession(sessionId);
         if (!session)
             throw new Error("Session not found");
         // Load conversation history
         const history = session.messages || [];
+        // Resolve active website context
+        const siteName = siteContext?.websiteName || session.websiteName;
+        const siteUrl = siteContext?.websiteUrl || session.websiteUrl;
+        const siteLogoUrl = siteContext?.websiteLogoUrl || session.websiteLogoUrl;
+        const instructions = siteContext?.additionalInstructions || session.additionalInstructions;
+        const mcpId = siteContext?.mcpConnectionId !== undefined ? siteContext.mcpConnectionId : session.mcpConnectionId;
+        if (siteContext && (siteContext.websiteName || siteContext.websiteUrl || siteContext.additionalInstructions || siteContext.mcpConnectionId !== undefined)) {
+            this.updateSession(userId, sessionId, {
+                websiteName: siteName || undefined,
+                websiteUrl: siteUrl || undefined,
+                websiteLogoUrl: siteLogoUrl || undefined,
+                additionalInstructions: instructions || undefined,
+                mcpConnectionId: mcpId,
+            }).catch(() => { });
+        }
         // Get AI provider
         const providerConfig = await aiProviderService.getUserProvider(userId);
         if (!providerConfig) {
@@ -4928,8 +5122,8 @@ export const keywordMcpService = {
         }
         const apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
         const apiKey = providerConfig.apiKey;
-        // Use the model selected by the user in the UI, fall back to the provider default
-        const model = selectedModel || providerConfig.defaultModel;
+        // Only the super user can pick a model; everyone else uses the fixed one.
+        const model = await aiProviderService.resolveModel(userId, selectedModel, providerConfig.defaultModel);
         const headers = {
             "Content-Type": "application/json",
             Authorization: `Bearer ${apiKey}`,
@@ -4938,12 +5132,54 @@ export const keywordMcpService = {
             headers["HTTP-Referer"] = env.APP_URL;
             headers["X-Title"] = env.APP_NAME;
         }
+        // Resolve matching branding profile if exists
+        let matchingBranding = null;
+        if (siteName || siteUrl) {
+            const cleanHost = (siteUrl || "").replace(/^https?:\/\//, "").replace(/\/+$/, "").trim();
+            matchingBranding = await prisma.branding.findFirst({
+                where: {
+                    userId,
+                    OR: [
+                        ...(siteName ? [{ companyName: { contains: siteName.trim(), mode: "insensitive" } }] : []),
+                        ...(cleanHost ? [{ website: { contains: cleanHost, mode: "insensitive" } }] : []),
+                    ],
+                },
+            });
+        }
         // Use web builder system prompt if in web-builder mode
         let systemPrompt = mode === "web-builder" ? buildWebBuilderSystemPrompt() : buildSystemPrompt();
-        // Additional MCP: if the user has an enabled remote MCP connection, the
-        // remote server's own tool catalog replaces the Quasar-native WordPress
-        // tools — the AI sees the exact same tool names/schemas Cursor would get.
-        const mcpCtx = await getMcpToolsContext(userId).catch(() => null);
+        // Website context & custom instructions specific to this chat
+        if (siteName || siteUrl || matchingBranding) {
+            systemPrompt += `\n\n## TARGET WEBSITE & BRAND PROFILE FOR THIS CHAT\n`;
+            systemPrompt += `- Website Name: ${siteName || matchingBranding?.companyName || "Target Website"}\n`;
+            if (siteUrl || matchingBranding?.website)
+                systemPrompt += `- Website URL: ${siteUrl || matchingBranding?.website}\n`;
+            if (matchingBranding?.industry)
+                systemPrompt += `- Industry: ${matchingBranding.industry}\n`;
+            if (matchingBranding?.description)
+                systemPrompt += `- Brand Description: ${matchingBranding.description}\n`;
+            if (matchingBranding?.tagline)
+                systemPrompt += `- Tagline: ${matchingBranding.tagline}\n`;
+            if (matchingBranding?.defaultColor)
+                systemPrompt += `- Brand Color: ${matchingBranding.defaultColor}\n`;
+            systemPrompt += `This conversation is dedicated exclusively to this specific website profile. All analysis, content, keyword research, recommendations, and actions must focus on and be tailored to this specific client website.\n`;
+            systemPrompt += `Always associate your work with this website. When executing any WordPress or MCP tool calls, use siteUrl: "${siteUrl || matchingBranding?.website || ""}".\n`;
+        }
+        if (instructions && instructions.trim()) {
+            systemPrompt += `\n\n## ADDITIONAL USER INSTRUCTIONS FOR THIS WEBSITE\n${instructions.trim()}\n`;
+        }
+        // Skills chosen for this thread (from the shared skill library).
+        const threadSkills = await wordpressService.loadSkillsContent(userId, session.skillIds);
+        if (threadSkills.length > 0) {
+            systemPrompt += `\n\n## ACTIVE SKILLS FOR THIS CHAT\nThe user selected ${threadSkills.length === 1 ? "this skill" : "these skills"} for this thread. Follow ${threadSkills.length === 1 ? "its" : "their"} instructions for any content, research, or audit work in this chat; where they conflict with the general rules above, the skill wins (the website instructions still win over a skill).\n`;
+            for (const skill of threadSkills) {
+                systemPrompt += `\n### Skill: ${skill.name}\n${skill.content}\n`;
+            }
+        }
+        systemPrompt += `\n\nFiles and website images listed under "Attached in this message" belong to that chat thread. When the user asks to create a post, page, or other content, use that material. Place image URLs in the content, and use a selected website image as the featured image when the user wants that image used.\n`;
+        // Additional MCP: if the user or session has an MCP connection, route WordPress tools through it.
+        // Prioritize the session's specifically configured mcpConnectionId if set, otherwise match by site name or first enabled.
+        const mcpCtx = await getMcpToolsContext(userId, mcpId, siteName || siteUrl).catch(() => null);
         if (mcpCtx) {
             systemPrompt += `\n\n## ADDITIONAL MCP ACTIVE\n\nWordPress tool calls are routed through the remote MCP server "${mcpCtx.connection.name}" (${mcpCtx.connection.url}). The WordPress tools in your tool list ARE the remote server's own tools — use their exact names and argument schemas (e.g. create_content, update_content, update_custom_render with render_html/render_css/render_javascript/render_enabled, header_type/footer_type). Do NOT invent different arg names — call each tool exactly as its schema specifies. When a WordPress tool returns an error mentioning the MCP server, tell the user to check their Additional MCP connection settings.`;
         }
@@ -4969,9 +5205,10 @@ export const keywordMcpService = {
             { role: "system", content: systemPrompt },
         ];
         // Rebuild history with tool responses (AI providers require tool_calls → tool responses)
-        for (const m of history.slice(-20)) {
+        // Keep up to 60 previous turns in context so long conversations retain their full history
+        for (const m of history.slice(-60)) {
             if (m.role === "user" || m.role === "system") {
-                aiMessages.push({ role: m.role, content: m.content });
+                aiMessages.push({ role: m.role, content: m.role === "user" ? renderAttachedMessage(m.content, m.attachments) : m.content });
             }
             else if (m.role === "assistant") {
                 const msg = { role: "assistant", content: m.content || "" };
@@ -4996,8 +5233,24 @@ export const keywordMcpService = {
                 }
             }
         }
-        // Current user message
-        aiMessages.push({ role: "user", content: userMessage });
+        const threadAttachments = (attachments || []).slice(0, 8);
+        const userText = renderAttachedMessage(userMessage, threadAttachments);
+        // Uploaded images go in as image parts so vision models can see them; website
+        // media images are already public URLs the provider can fetch.
+        const imageParts = [];
+        for (const attachment of threadAttachments) {
+            if (attachment.kind !== "image")
+                continue;
+            const url = attachment.mediaId ? attachment.url : await attachmentImageDataUrl(attachment.id);
+            if (url && /^(https?:|data:image\/)/.test(url))
+                imageParts.push({ type: "image_url", image_url: { url } });
+        }
+        const userMessageIndex = aiMessages.length;
+        aiMessages.push({
+            role: "user",
+            content: imageParts.length > 0 ? [{ type: "text", text: userText }, ...imageParts] : userText,
+        });
+        let imagesStripped = imageParts.length === 0;
         const allToolCalls = [];
         const allFiles = [];
         let lastReport = session.lastReport || null;
@@ -5022,6 +5275,17 @@ export const keywordMcpService = {
             clearTimeout(timeout);
             if (!response.ok) {
                 const errText = await response.text();
+                // The selected model may not accept images; retry once with text only.
+                if (!imagesStripped && response.status >= 400 && response.status < 500) {
+                    logger.warn({ sessionId, status: response.status }, "Model rejected image input; retrying without images");
+                    aiMessages[userMessageIndex] = {
+                        role: "user",
+                        content: `${userText}\n\n(The attached images could not be shown to this model; only their names and links are available.)`,
+                    };
+                    imagesStripped = true;
+                    iteration--;
+                    continue;
+                }
                 throw new Error(`AI provider returned ${response.status}: ${errText.slice(0, 200)}`);
             }
             const data = await response.json();
@@ -5054,6 +5318,30 @@ export const keywordMcpService = {
                 let result = "";
                 let file;
                 try {
+                    // Auto-assign the target website from the session to tool calls if omitted
+                    if (siteUrl) {
+                        if (!args.siteUrl && (toolName === "get_site_settings" ||
+                            toolName === "update_site_settings" ||
+                            toolName === "list_wp_posts" ||
+                            toolName === "get_post_meta" ||
+                            toolName === "update_post_meta" ||
+                            toolName === "create_post" ||
+                            toolName === "update_post" ||
+                            toolName === "delete_post" ||
+                            toolName === "publish_content" ||
+                            toolName === "schedule_content" ||
+                            toolName === "search_media" ||
+                            toolName === "get_media")) {
+                            args.siteUrl = siteUrl;
+                        }
+                        if (!args.url && (toolName === "analyze_website" ||
+                            toolName === "analyze_seo" ||
+                            toolName === "get_schema" ||
+                            toolName === "extract_design" ||
+                            toolName === "fix_seo")) {
+                            args.url = siteUrl;
+                        }
+                    }
                     // Additional MCP bridge: route WordPress tools through the user's
                     // enabled remote MCP connection when one exists.
                     const mcpResult = await tryRouteThroughMcp(userId, toolName, args, mcpCtx);
@@ -5067,7 +5355,7 @@ export const keywordMcpService = {
                         result = await executeFetchUrl(args);
                     }
                     else if (toolName === "get_branding") {
-                        result = await executeGetBranding(userId);
+                        result = await executeGetBranding(userId, siteName, siteUrl);
                     }
                     else if (toolName === "save_keyword_report") {
                         // MERGE with existing report instead of overwriting
@@ -5273,7 +5561,17 @@ export const keywordMcpService = {
         // Save conversation history
         const updatedHistory = [
             ...history,
-            { role: "user", content: userMessage, timestamp: Date.now() },
+            {
+                role: "user",
+                content: userMessage,
+                timestamp: Date.now(),
+                attachments: threadAttachments.length > 0
+                    ? threadAttachments.map((attachment) => ({
+                        ...attachment,
+                        excerpt: attachment.excerpt ? attachment.excerpt.slice(0, 4000) : undefined,
+                    }))
+                    : undefined,
+            },
             {
                 role: "assistant",
                 content: assistantResponse,
@@ -5282,6 +5580,12 @@ export const keywordMcpService = {
                 files: allFiles.length > 0 ? allFiles : undefined,
             },
         ];
+        // Thread settings (website, skills) may have changed while the agent ran;
+        // keep the latest saved profile rather than the one read at the start.
+        const latest = await prisma.keywordChatSession.findUnique({ where: { id: sessionId }, select: { lastReport: true } });
+        const latestProfile = latest?.lastReport?._siteProfile;
+        if (latestProfile)
+            lastReport = { ...(lastReport || {}), _siteProfile: latestProfile };
         await prisma.keywordChatSession.update({
             where: { id: sessionId },
             data: {
@@ -5295,6 +5599,34 @@ export const keywordMcpService = {
             files: allFiles.length > 0 ? allFiles : undefined,
             report: lastReport || undefined,
         };
+    },
+    async listWebsiteMedia(userId, sessionId) {
+        const session = await this.getSession(userId, sessionId);
+        if (!session)
+            throw new Error("Session not found");
+        const site = await findConnectedSite(userId, session.websiteUrl || undefined, session.websiteName || undefined);
+        if (!site)
+            return { siteName: null, media: [] };
+        const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/media?per_page=60`, {
+            headers: { "X-Quasar-Token": site.token },
+        });
+        if (!res.ok)
+            throw new Error("Could not load images from the connected website.");
+        const data = await res.json();
+        const media = (data.media || []).flatMap((item) => {
+            const url = String(item.url || "");
+            const mime = String(item.mime_type || "");
+            const isImage = mime.startsWith("image/") || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(url);
+            if (!url || !isImage)
+                return [];
+            return [{
+                    id: Number(item.id),
+                    title: String(item.title || "Image"),
+                    url,
+                    alt: String(item.alt || ""),
+                }];
+        });
+        return { siteName: site.siteName || site.siteUrl, media };
     },
     async getGeneratedFile(userId, fileId) {
         const file = await prisma.generatedFile.findUnique({ where: { id: fileId } });

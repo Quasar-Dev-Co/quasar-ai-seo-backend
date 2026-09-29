@@ -135,7 +135,7 @@ export function startImageGenerationWorker() {
             if (brand.defaultColor) parts.push("Primary brand color: " + brand.defaultColor);
             if (brand.industry) parts.push("Industry: " + brand.industry);
             if (brand.tagline) parts.push("Tagline: " + brand.tagline);
-            if (brand.description) parts.push("Description: " + brand.description);
+            if (brand.description) parts.push("Description: " + brand.description.replace(/\s+/g, " ").trim().slice(0, 300));
             if (parts.length > 0) {
               brandContext = "\n\nBrand context: " + parts.join(", ") + ". Use the brand color " + brand.defaultColor + " as the dominant color in the image. Match the brand industry visual style. The provided logo image is the brand logo — incorporate it naturally into the generated image (e.g. as a watermark, on a product, on signage, or integrated into the design).";
             }

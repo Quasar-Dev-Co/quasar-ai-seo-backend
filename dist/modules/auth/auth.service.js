@@ -88,6 +88,7 @@ export const authService = {
             email: user.email,
             name: user.name,
             company: user.company,
+            role: user.role,
             createdAt: user.createdAt.toISOString(),
             updatedAt: user.updatedAt.toISOString(),
         };
@@ -98,6 +99,47 @@ export const authService = {
             expiresIn: env.JWT_EXPIRES_IN,
         };
     },
+    async updateProfile(userId, payload) {
+        const current = await authRepository.findById(userId);
+        if (!current) {
+            throw new AuthError("User not found.", 404);
+        }
+        const email = payload.email.trim().toLowerCase();
+        if (email !== current.email.toLowerCase()) {
+            const taken = await authRepository.findByEmailInsensitive(email);
+            if (taken && taken.id !== userId) {
+                throw new AuthError("An account with this email already exists.", 409);
+            }
+        }
+        const user = await authRepository.updateProfile(userId, {
+            name: payload.name.trim(),
+            email,
+            company: payload.company?.trim() ? payload.company.trim() : null,
+        });
+        logger.info({ userId }, "Profile updated");
+        return {
+            user,
+            token: signToken(user),
+            expiresIn: env.JWT_EXPIRES_IN,
+        };
+    },
+    async changePassword(userId, payload) {
+        const user = await authRepository.findById(userId);
+        if (!user) {
+            throw new AuthError("User not found.", 404);
+        }
+        const valid = await bcrypt.compare(payload.currentPassword, user.passwordHash);
+        if (!valid) {
+            throw new AuthError("Current password is incorrect.", 401);
+        }
+        if (payload.currentPassword === payload.newPassword) {
+            throw new AuthError("Choose a password that is different from your current one.", 400);
+        }
+        const passwordHash = await bcrypt.hash(payload.newPassword, env.BCRYPT_ROUNDS);
+        await authRepository.updatePassword(userId, passwordHash);
+        logger.info({ userId }, "Password changed");
+        return { success: true };
+    },
     async getUserById(id) {
         const user = await authRepository.findById(id);
         if (!user)
@@ -107,6 +149,7 @@ export const authService = {
             email: user.email,
             name: user.name,
             company: user.company,
+            role: user.role,
             createdAt: user.createdAt.toISOString(),
             updatedAt: user.updatedAt.toISOString(),
         };

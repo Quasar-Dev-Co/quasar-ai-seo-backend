@@ -208,6 +208,51 @@ function buildAuthUrl(state) {
     });
     return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
 }
+async function listAccountSummaries(accessToken) {
+    const accounts = [];
+    let pageToken;
+    do {
+        const url = new URL("https://analyticsadmin.googleapis.com/v1beta/accountSummaries");
+        url.searchParams.set("pageSize", "200");
+        if (pageToken)
+            url.searchParams.set("pageToken", pageToken);
+        const res = await fetch(url, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (!res.ok) {
+            const errText = await res.text();
+            logger.error({ errText }, "Analytics Admin API failed");
+            throw new GoogleServiceError("Failed to fetch Analytics properties.", 502);
+        }
+        const data = (await res.json());
+        accounts.push(...(data.accountSummaries ?? []));
+        pageToken = data.nextPageToken;
+    } while (pageToken);
+    return accounts;
+}
+async function listWebStreamUrls(accessToken, propertyId) {
+    const urls = [];
+    let pageToken;
+    do {
+        const url = new URL(`https://analyticsadmin.googleapis.com/v1beta/properties/${propertyId}/dataStreams`);
+        url.searchParams.set("pageSize", "50");
+        if (pageToken)
+            url.searchParams.set("pageToken", pageToken);
+        const res = await fetch(url, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (!res.ok)
+            return urls;
+        const data = (await res.json());
+        for (const stream of data.dataStreams ?? []) {
+            const uri = stream.webStreamData?.defaultUri?.trim();
+            if (uri && !urls.includes(uri))
+                urls.push(uri);
+        }
+        pageToken = data.nextPageToken;
+    } while (pageToken);
+    return urls;
+}
 export const googleService = {
     getAuthUrl(userId) {
         if (!env.GOOGLE_CLIENT_ID) {
@@ -320,25 +365,32 @@ export const googleService = {
             throw new GoogleServiceError("Failed to fetch Search Console sites.", 502);
         }
         const data = (await res.json());
-        return (data.siteEntry ?? []).map((s) => ({
+        return (data.siteEntry ?? [])
+            .map((s) => ({
             siteUrl: s.siteUrl,
             permissionLevel: s.permissionLevel,
-        }));
+        }))
+            .sort((a, b) => a.siteUrl.localeCompare(b.siteUrl));
     },
-    async getSearchConsoleAnalytics(userId, siteUrl, startDate, endDate) {
+    async getSearchConsoleAnalytics(userId, siteUrl, startDate, endDate, searchType) {
         const accessToken = await getValidAccessToken(userId);
+        const body = {
+            startDate,
+            endDate,
+            dimensions: ["query"],
+            // Query rows are a breakdown, not the property totals. Google omits
+            // anonymized queries, so callers must not sum these for headline metrics.
+            rowLimit: 1000,
+        };
+        if (searchType)
+            body.type = searchType;
         const res = await fetch(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`, {
             method: "POST",
             headers: {
                 Authorization: `Bearer ${accessToken}`,
                 "Content-Type": "application/json",
             },
-            body: JSON.stringify({
-                startDate,
-                endDate,
-                dimensions: ["query"],
-                rowLimit: 50,
-            }),
+            body: JSON.stringify(body),
         });
         if (!res.ok) {
             const errText = await res.text();
@@ -354,20 +406,25 @@ export const googleService = {
             position: r.position,
         }));
     },
-    async getSearchConsoleDaily(userId, siteUrl, startDate, endDate) {
+    async getSearchConsoleDaily(userId, siteUrl, startDate, endDate, searchType) {
         const accessToken = await getValidAccessToken(userId);
+        const body = {
+            startDate,
+            endDate,
+            dimensions: ["date"],
+            rowLimit: 1000,
+        };
+        // Date rows are complete daily totals. Headline clicks, impressions, CTR,
+        // and impression-weighted position must be aggregated from these, not from query rows.
+        if (searchType)
+            body.type = searchType;
         const res = await fetch(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`, {
             method: "POST",
             headers: {
                 Authorization: `Bearer ${accessToken}`,
                 "Content-Type": "application/json",
             },
-            body: JSON.stringify({
-                startDate,
-                endDate,
-                dimensions: ["date"],
-                rowLimit: 1000,
-            }),
+            body: JSON.stringify(body),
         });
         if (!res.ok) {
             const errText = await res.text();
@@ -523,26 +580,28 @@ export const googleService = {
     },
     async getAnalyticsProperties(userId) {
         const accessToken = await getValidAccessToken(userId);
-        const res = await fetch("https://analyticsadmin.googleapis.com/v1beta/accountSummaries", {
-            headers: { Authorization: `Bearer ${accessToken}` },
-        });
-        if (!res.ok) {
-            const errText = await res.text();
-            logger.error({ errText }, "Analytics Admin API failed");
-            throw new GoogleServiceError("Failed to fetch Analytics properties.", 502);
-        }
-        const data = (await res.json());
+        const accounts = await listAccountSummaries(accessToken);
         const properties = [];
-        for (const account of data.accountSummaries ?? []) {
+        for (const account of accounts) {
             for (const p of account.propertySummaries ?? []) {
                 properties.push({
                     propertyId: p.property.replace("properties/", ""),
                     displayName: p.displayName,
                     propertyType: p.propertyType ?? "PROPERTY_TYPE_UNSPECIFIED",
                     industryCategory: null,
+                    websiteUrls: [],
                 });
             }
         }
+        // Each web stream keeps its own URL, including www and non-www variants.
+        const chunkSize = 6;
+        for (let i = 0; i < properties.length; i += chunkSize) {
+            const chunk = properties.slice(i, i + chunkSize);
+            await Promise.all(chunk.map(async (property) => {
+                property.websiteUrls = await listWebStreamUrls(accessToken, property.propertyId);
+            }));
+        }
+        properties.sort((a, b) => a.displayName.localeCompare(b.displayName));
         return properties;
     },
     async getAnalyticsData(userId, propertyId, startDate, endDate) {
@@ -561,9 +620,13 @@ export const googleService = {
                     { name: "screenPageViews" },
                     { name: "averageSessionDuration" },
                     { name: "bounceRate" },
+                    { name: "engagementRate" },
                 ],
                 dimensions: [{ name: "date" }],
                 orderBys: [{ dimension: { dimensionName: "date" } }],
+                // TOTAL is the real period aggregate. Summing daily totalUsers over-counts people.
+                metricAggregations: ["TOTAL"],
+                limit: "10000",
             }),
         });
         if (!res.ok) {
@@ -572,14 +635,17 @@ export const googleService = {
             throw new GoogleServiceError("Failed to fetch Analytics data.", 502);
         }
         const data = (await res.json());
-        const metricNames = ["sessions", "totalUsers", "pageViews", "avgSessionDuration", "bounceRate"];
-        const rows = (data.rows ?? []).map((r) => ({
+        const metricNames = ["sessions", "totalUsers", "pageViews", "avgSessionDuration", "bounceRate", "engagementRate"];
+        const rows = (data.rows ?? [])
+            .filter((r) => !String(r.dimensionValues[0]?.value ?? "").startsWith("RESERVED_"))
+            .map((r) => ({
             date: r.dimensionValues[0]?.value ?? "",
             sessions: Number(r.metricValues[0]?.value ?? 0),
             users: Number(r.metricValues[1]?.value ?? 0),
             pageViews: Number(r.metricValues[2]?.value ?? 0),
             avgSessionDuration: Number(r.metricValues[3]?.value ?? 0),
             bounceRate: Number(r.metricValues[4]?.value ?? 0),
+            engagementRate: Number(r.metricValues[5]?.value ?? 0),
         }));
         const totals = data.totals?.[0]?.metricValues?.map((m, i) => ({
             metric: metricNames[i],
@@ -587,8 +653,9 @@ export const googleService = {
         })) ?? [];
         if (totals.length === 0 && rows.length > 0) {
             const sum = (arr) => arr.reduce((a, b) => a + b, 0);
-            const avg = (arr) => (arr.length ? sum(arr) / arr.length : 0);
-            totals.push({ metric: "sessions", value: sum(rows.map((r) => r.sessions)) }, { metric: "totalUsers", value: sum(rows.map((r) => r.users)) }, { metric: "pageViews", value: sum(rows.map((r) => r.pageViews)) }, { metric: "avgSessionDuration", value: Math.round(avg(rows.map((r) => r.avgSessionDuration))) }, { metric: "bounceRate", value: Math.round(avg(rows.map((r) => r.bounceRate))) });
+            const sessions = sum(rows.map((r) => r.sessions));
+            const weighted = (pick) => sessions > 0 ? rows.reduce((total, row) => total + pick(row) * row.sessions, 0) / sessions : 0;
+            totals.push({ metric: "sessions", value: sessions }, { metric: "totalUsers", value: sum(rows.map((r) => r.users)) }, { metric: "pageViews", value: sum(rows.map((r) => r.pageViews)) }, { metric: "avgSessionDuration", value: weighted((r) => r.avgSessionDuration) }, { metric: "bounceRate", value: weighted((r) => r.bounceRate) }, { metric: "engagementRate", value: weighted((r) => r.engagementRate) });
         }
         return { rows, totals };
     },

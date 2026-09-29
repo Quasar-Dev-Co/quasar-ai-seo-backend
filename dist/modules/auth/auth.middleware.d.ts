@@ -6,4 +6,5 @@ declare module "express-serve-static-core" {
     }
 }
 export declare function requireAuth(request: Request, response: Response, next: NextFunction): Promise<void>;
+export declare function requireSuperUser(request: Request, response: Response, next: NextFunction): Promise<void>;
 export declare function optionalAuth(request: Request, _response: Response, next: NextFunction): void;

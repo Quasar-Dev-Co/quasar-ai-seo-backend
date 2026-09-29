@@ -1,3 +1,4 @@
+import { authRepository } from "./auth.repository.js";
 import { authService } from "./auth.service.js";
 function extractToken(request) {
     const header = request.headers.authorization;
@@ -23,6 +24,18 @@ export async function requireAuth(request, response, next) {
         const message = error instanceof Error ? error.message : "Authentication failed.";
         response.status(401).json({ message });
     }
+}
+export async function requireSuperUser(request, response, next) {
+    if (!request.user) {
+        response.status(401).json({ message: "Not authenticated." });
+        return;
+    }
+    const user = await authRepository.findById(request.user.sub);
+    if (!user || user.role !== "super") {
+        response.status(403).json({ message: "Only the super user can change this." });
+        return;
+    }
+    next();
 }
 export function optionalAuth(request, _response, next) {
     const token = extractToken(request);

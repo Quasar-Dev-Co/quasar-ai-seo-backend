@@ -9,6 +9,10 @@ import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
 import { imageGenerationQueue } from "../../queues/image-generation.queue.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
+import { applySlugAfterCreate, checkLiveUrl, chooseSlug, inspectPermalink } from "../../lib/permalink.js";
+import { generateOpenAiImage, logoAsPng } from "../../lib/openai-image.js";
+import { compressBlogImage } from "../../lib/compress-blog-image.js";
+import { normalizeScheduledDate } from "../../lib/schedule-date.js";
 async function crawlUrl(url) {
     try {
         const res = await fetch(url, {
@@ -621,15 +625,39 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         };
         const { cleanBody, schemaJson } = extractSchema(postData.content);
         logger.info({ hasSchema: !!schemaJson, schemaLength: schemaJson?.length ?? 0, bodyLength: cleanBody.length }, "Schema extraction result");
+        const status = postData.status ?? "draft";
+        let scheduledDate = "";
+        if (status === "future") {
+            const normalized = normalizeScheduledDate(postData.scheduledDate);
+            if (!normalized) {
+                throw new WordPressServiceError("Choose a valid date and time to schedule this post.", 400);
+            }
+            scheduledDate = normalized;
+        }
+        // WordPress themes render the featured image above the post, so keep the same
+        // image out of the body or it shows twice, stacked on top of itself.
+        const featuredUrl = postData.featuredImage ? absolutizeImageUrl(postData.featuredImage) : "";
+        let contentHtml = absolutizeContentImageUrls(cleanBody);
+        if (featuredUrl) {
+            const fileName = featuredUrl.split("/").pop() || "";
+            if (fileName) {
+                const escaped = fileName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                contentHtml = contentHtml.replace(new RegExp(`\\s*<figure[^>]*>\\s*<img[^>]*src=["'][^"']*${escaped}["'][^>]*>\\s*</figure>`, "i"), "");
+            }
+        }
+        // The link: keep a clean slug that matches the title, otherwise build one from it.
+        const slugChoice = chooseSlug(postData.title, postData.slug);
         const wpPostData = {
             title: postData.title,
-            content: absolutizeContentImageUrls(cleanBody),
+            slug: slugChoice.slug,
+            post_type: postData.postType === "page" ? "page" : "post",
+            content: contentHtml,
             excerpt: postData.excerpt ?? "",
-            status: postData.status ?? "draft",
+            status,
             categories: postData.categories ?? [],
             tags: postData.tags ?? [],
-            featured_image: postData.featuredImage ? absolutizeImageUrl(postData.featuredImage) : "",
-            scheduled_date: postData.scheduledDate ?? "",
+            featured_image: featuredUrl,
+            scheduled_date: scheduledDate,
             schema_json: schemaJson ?? "",
         };
         const wpRes = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts`, {
@@ -644,7 +672,38 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         }
         const wpPost = (await wpRes.json());
         const postId = wpPost.post_id;
-        const permalink = wpPost.post.permalink;
+        // Older plugins ignore the slug on create, so set it right after (no plugin update needed).
+        const slugSet = await applySlugAfterCreate({
+            siteUrl: site.siteUrl,
+            token: site.token,
+            postId,
+            slug: slugChoice.slug,
+            created: wpPost.post,
+        });
+        const rawLink = slugSet.permalink || wpPost.post.permalink;
+        const permalink = slugSet.finalPermalink || rawLink;
+        // Verify the link WordPress made: right slug, tied to the title, and (if live) loading.
+        const permalinkCheck = inspectPermalink({
+            permalink: rawLink,
+            finalUrl: slugSet.finalPermalink,
+            expectedSlug: slugChoice.slug,
+            title: postData.title,
+            status,
+        });
+        if (slugChoice.note)
+            permalinkCheck.notes.unshift(slugChoice.note);
+        if (slugSet.error)
+            logger.warn({ siteId, postId, error: slugSet.error }, "Could not set the link after creating the post");
+        let live = null;
+        if (status === "publish" && permalinkCheck.actualSlug) {
+            live = await checkLiveUrl(permalink);
+            if (!live.ok) {
+                permalinkCheck.problems.push(live.status ? `The page returned HTTP ${live.status} when checked.` : "The page could not be reached when checked (it may be cached or still saving).");
+                permalinkCheck.ok = false;
+            }
+        }
+        if (!permalinkCheck.ok)
+            logger.warn({ siteId, permalink, problems: permalinkCheck.problems }, "Published link needs attention");
         // Store the post in our database
         const dbPost = await prisma.wordPressPost.create({
             data: {
@@ -653,11 +712,11 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                 title: postData.title,
                 content: wpPostData.content,
                 excerpt: postData.excerpt ?? "",
-                status: (postData.status ?? "draft"),
+                status: status,
                 categories: postData.categories ?? [],
                 tags: postData.tags ?? [],
                 featuredImage: wpPostData.featured_image || null,
-                scheduledDate: postData.scheduledDate ?? null,
+                scheduledDate: scheduledDate || null,
                 permalink: permalink,
             },
         });
@@ -667,6 +726,8 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             title: dbPost.title,
             status: dbPost.status,
             permalink: permalink,
+            slug: permalinkCheck.actualSlug || slugChoice.slug,
+            permalinkCheck,
         };
     },
     /**
@@ -833,6 +894,32 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             });
             return skill;
         }
+    },
+    /**
+     * Main-file text of the given skills (owned by the user), trimmed so several
+     * skills fit in one prompt. Unknown or deleted ids are skipped.
+     */
+    async loadSkillsContent(userId, skillIds) {
+        if (!skillIds?.length)
+            return [];
+        const skills = await prisma.postSkill.findMany({ where: { userId, id: { in: skillIds } } });
+        const perSkillLimit = Math.max(4000, Math.floor(30000 / skills.length));
+        const out = [];
+        for (const id of skillIds) {
+            const skill = skills.find((sk) => sk.id === id);
+            if (!skill)
+                continue;
+            const mainFilePath = path.join(skill.filePath, skill.mainFile);
+            if (!fs.existsSync(mainFilePath))
+                continue;
+            const raw = fs.readFileSync(mainFilePath, "utf8");
+            out.push({
+                id: skill.id,
+                name: skill.name,
+                content: raw.length > perSkillLimit ? `${raw.slice(0, perSkillLimit)}\n\n... (truncated)` : raw,
+            });
+        }
+        return out;
     },
     async listPostSkills(userId) {
         return prisma.postSkill.findMany({
@@ -1309,10 +1396,10 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             }
             const apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
             const apiKey = providerConfig.apiKey;
-            const defaultModel = providerConfig.defaultModel;
+            const effectiveModel = await aiProviderService.resolveModel(userId, model, providerConfig.defaultModel);
             const url = `${apiUrl}/chat/completions`;
             const body = buildChatRequestBody({
-                model: model || defaultModel,
+                model: effectiveModel,
                 messages,
                 maxTokens: env.AI_MAX_TOKENS,
                 stream: false,
@@ -1466,6 +1553,9 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                 imagePrompts: parsed.imagePrompts || [],
                 wordCount,
                 readingTime: Math.max(1, Math.round(wordCount / 200)),
+                // "pending" until the image worker records done / partial / failed.
+                imageStatus: (parsed.imagePrompts || []).length > 0 ? "pending" : "none",
+                imageError: null,
             };
             await prisma.generationJob.update({
                 where: { id: jobId },
@@ -1477,13 +1567,23 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             });
             // Enqueue image generation to Redis queue (runs server-side, survives browser disconnect)
             if (result.imagePrompts && result.imagePrompts.length > 0) {
-                await imageGenerationQueue.add("generate-images", {
-                    jobId,
-                    imagePrompts: result.imagePrompts,
-                    brandingId,
-                    userId,
-                });
-                logger.info({ jobId, promptCount: result.imagePrompts.length }, "Image generation job enqueued");
+                try {
+                    await imageGenerationQueue.add("generate-images", {
+                        jobId,
+                        imagePrompts: result.imagePrompts,
+                        brandingId,
+                        userId,
+                    });
+                    logger.info({ jobId, promptCount: result.imagePrompts.length }, "Image generation job enqueued");
+                }
+                catch (queueError) {
+                    // The post itself is fine; just tell the page images won't come.
+                    logger.error({ jobId, error: queueError }, "Could not queue image generation");
+                    await prisma.generationJob.update({
+                        where: { id: jobId },
+                        data: { result: { ...result, imageStatus: "failed", imageError: "The image queue (Redis) is not reachable on the server." } },
+                    });
+                }
             }
         }
         catch (error) {
@@ -1559,15 +1659,9 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
      * Uses the user's OpenAI key if configured, otherwise server key.
      */
     async generateImages(userId, imagePrompts, brandingId, title, headings) {
-        // Try user's OpenAI key first, fall back to server key
-        let imageApiKey = env.OPENAI_API_KEY;
-        try {
-            const providerConfig = await aiProviderService.getUserProvider(userId);
-            if (providerConfig?.provider === "openai" && providerConfig.apiKey) {
-                imageApiKey = providerConfig.apiKey;
-            }
-        }
-        catch { /* fall back to server key */ }
+        // Images always use OpenAI: the saved OpenAI key works even when OpenRouter
+        // is the active chat provider; otherwise the server key.
+        const imageApiKey = await aiProviderService.getOpenAiApiKey(userId).catch(() => env.OPENAI_API_KEY || null);
         if (!imageApiKey) {
             throw new WordPressServiceError("OpenAI API key required for image generation. Configure it in Settings → AI Provider.", 400);
         }
@@ -1589,7 +1683,6 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         // Fetch brand info for image styling
         let brandContext = "";
         let logoBuffer = null;
-        let logoExt = "png";
         if (brandingId) {
             try {
                 const brand = await prisma.branding.findUnique({ where: { id: brandingId } });
@@ -1604,7 +1697,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                     if (brand.tagline)
                         parts.push("Tagline: " + brand.tagline);
                     if (brand.description)
-                        parts.push("Description: " + brand.description);
+                        parts.push("Description: " + brand.description.replace(/\s+/g, " ").trim().slice(0, 300));
                     if (parts.length > 0) {
                         brandContext = "\n\nBrand context: " + parts.join(", ") + ". Use the brand color " + brand.defaultColor + " as the dominant color in the image. Match the brand industry visual style. The provided logo image is the brand logo — incorporate it naturally into the generated image (e.g. as a watermark, on a product, on signage, or integrated into the design).";
                     }
@@ -1621,7 +1714,6 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                                 if (logoResp.Body) {
                                     const logoBytes = await logoResp.Body.transformToByteArray();
                                     logoBuffer = Buffer.from(logoBytes);
-                                    logoExt = logoFilename.split(".").pop()?.toLowerCase() || "png";
                                     logger.info({ brandingId, logoS3Key, size: logoBuffer.length }, "Brand logo fetched from S3 for image generation");
                                 }
                             }
@@ -1636,6 +1728,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                 logger.warn({ brandingId, error: e }, "Failed to fetch branding for image generation");
             }
         }
+        const logoPng = logoBuffer ? await logoAsPng(logoBuffer) : null;
         const results = [];
         for (const imgPrompt of imagePrompts) {
             const isFeatured = imgPrompt.placement === "featured";
@@ -1643,75 +1736,17 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
             const headingText = getHeadingTextForPlacement(imgPrompt.placement, title || "", headings || []);
             const fullPrompt = imgPrompt.prompt + brandContext + buildTextOverlaySuffix(headingText);
             try {
-                const controller = new AbortController();
-                const timeout = setTimeout(() => controller.abort(), 120000);
-                let response;
-                if (logoBuffer) {
-                    // Use edits endpoint with logo as reference image
-                    const formData = new FormData();
-                    formData.append("model", env.OPENAI_IMAGE_MODEL);
-                    formData.append("prompt", fullPrompt);
-                    formData.append("size", size);
-                    formData.append("quality", env.OPENAI_IMAGE_QUALITY);
-                    formData.append("n", "1");
-                    const logoBlob = new Blob([new Uint8Array(logoBuffer)], { type: `image/${logoExt}` });
-                    formData.append("image", logoBlob, `logo.${logoExt}`);
-                    response = await fetch("https://api.openai.com/v1/images/edits", {
-                        method: "POST",
-                        headers: {
-                            Authorization: `Bearer ${imageApiKey}`,
-                        },
-                        body: formData,
-                        signal: controller.signal,
-                    });
-                }
-                else {
-                    // No logo — use generations endpoint
-                    response = await fetch("https://api.openai.com/v1/images/generations", {
-                        method: "POST",
-                        headers: {
-                            Authorization: `Bearer ${imageApiKey}`,
-                            "Content-Type": "application/json",
-                        },
-                        body: JSON.stringify({
-                            model: env.OPENAI_IMAGE_MODEL,
-                            prompt: fullPrompt,
-                            size,
-                            quality: env.OPENAI_IMAGE_QUALITY,
-                            n: 1,
-                        }),
-                        signal: controller.signal,
-                    });
-                }
-                clearTimeout(timeout);
-                if (!response.ok) {
-                    const errText = await response.text();
-                    logger.error({ errText, status: response.status }, "OpenAI image generation failed");
-                    continue;
-                }
-                const data = await response.json();
-                const imageItem = data.data?.[0];
-                if (!imageItem)
-                    continue;
+                const raw = await generateOpenAiImage({ apiKey: imageApiKey, prompt: fullPrompt, size, logoPng });
+                const compressed = await compressBlogImage(raw);
                 const timestamp = Date.now();
-                const filename = `${timestamp}-${imgPrompt.placement.replace(/[^a-z0-9]/gi, "-")}.png`;
+                const filename = `${timestamp}-${imgPrompt.placement.replace(/[^a-z0-9]/gi, "-")}.${compressed.extension}`;
                 const s3Key = `${s3Prefix}${filename}`;
-                let buffer;
-                if (imageItem.b64_json) {
-                    buffer = Buffer.from(imageItem.b64_json, "base64");
-                }
-                else if (imageItem.url) {
-                    const imgResp = await fetch(imageItem.url);
-                    buffer = Buffer.from(await imgResp.arrayBuffer());
-                }
-                else {
-                    continue;
-                }
                 await s3Client.send(new PutObjectCommand({
                     Bucket: bucket,
                     Key: s3Key,
-                    Body: buffer,
-                    ContentType: "image/png",
+                    Body: compressed.buffer,
+                    ContentType: compressed.contentType,
+                    CacheControl: "public, max-age=31536000",
                 }));
                 const proxyUrl = `${env.APP_URL}/api/wordpress/images/${filename}`;
                 results.push({
@@ -1720,7 +1755,13 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
                     url: proxyUrl,
                     filename,
                 });
-                logger.info({ placement: imgPrompt.placement, s3Key }, "Image generated and uploaded to S3 successfully");
+                logger.info({
+                    placement: imgPrompt.placement,
+                    s3Key,
+                    originalBytes: raw.length,
+                    compressedBytes: compressed.buffer.length,
+                    contentType: compressed.contentType,
+                }, "Image generated, compressed, and uploaded to S3");
             }
             catch (error) {
                 logger.error({ error, placement: imgPrompt.placement }, "Image generation error for placement");
