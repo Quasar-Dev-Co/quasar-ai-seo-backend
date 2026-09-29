@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 
-import { requireAuth } from "../auth/auth.middleware.js";
+import { requireAuth, requireSuperUser } from "../auth/auth.middleware.js";
 import { prisma } from "../../lib/prisma.js";
 
 // A person's own activity summary for the Overview page: how many AI tokens
@@ -38,15 +38,15 @@ function activeMs(times: number[]): number {
   return total;
 }
 
-insightsRouter.get("/me", async (request: Request, response: Response) => {
-  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
-  const userId = request.user.sub;
-  const days = Math.min(365, Math.max(1, Number(request.query.days) || 30));
+export type Insights = Awaited<ReturnType<typeof computeInsights>>;
+
+export async function computeInsights(userId: string, days: number) {
   const since = new Date(Date.now() - days * 86_400_000);
 
-  try {
     // Tokens (the usage table may not exist yet on a fresh deploy).
     let byFeature: Array<{ feature: string; tokens: number; calls: number }> = [];
+    let costUsd = 0;
+    let lastUsageAt = 0;
     let tokensBySession = new Map<string, number>();
     try {
       const rows = await prisma.$queryRawUnsafe<Array<{ feature: string; tokens: number; calls: number }>>(
@@ -59,6 +59,11 @@ insightsRouter.get("/me", async (request: Request, response: Response) => {
          FROM "AiUsageLog" WHERE "userId" = $1 AND "createdAt" >= $2 AND "sessionId" IS NOT NULL AND "kind" <> 'data'
          GROUP BY 1`, userId, since);
       tokensBySession = new Map(sess.map((r) => [r.sessionId, r.tokens]));
+      const [extra] = await prisma.$queryRawUnsafe<Array<{ cost: number; last: Date | null }>>(
+        `SELECT COALESCE(SUM("costUsd"),0)::float8 AS "cost", MAX("createdAt") AS "last"
+         FROM "AiUsageLog" WHERE "userId" = $1 AND "createdAt" >= $2`, userId, since);
+      costUsd = extra?.cost ?? 0;
+      lastUsageAt = extra?.last ? new Date(extra.last).getTime() : 0;
     } catch { /* tracking not set up yet: show zeros */ }
 
     // Websites and tools come from the person's MCP chat threads.
@@ -106,8 +111,9 @@ insightsRouter.get("/me", async (request: Request, response: Response) => {
 
     const toolList = [...tools.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
     const totalTokens = byFeature.reduce((sum, f) => sum + f.tokens, 0);
+    const lastActiveAt = Math.max(0, ...allTimes, lastUsageAt);
 
-    response.json({
+    return {
       days,
       totals: {
         tokens: Math.round(totalTokens),
@@ -120,8 +126,85 @@ insightsRouter.get("/me", async (request: Request, response: Response) => {
       byFeature: byFeature.map((f) => ({ ...f, tokens: Math.round(f.tokens) })),
       websites: websites.slice(0, 8),
       tools: toolList.slice(0, 8),
-    });
+      lastActiveAt: lastActiveAt ? new Date(lastActiveAt).toISOString() : null,
+      costUsd,
+    };
+}
+
+function parseDays(value: unknown): number {
+  return Math.min(365, Math.max(1, Number(value) || 30));
+}
+
+// A person's own summary. Cost is left out: dollars are an admin view.
+insightsRouter.get("/me", async (request: Request, response: Response) => {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    const { costUsd: _cost, ...mine } = await computeInsights(request.user.sub, parseDays(request.query.days));
+    void _cost;
+    response.json(mine);
   } catch (error) {
     response.status(500).json({ message: error instanceof Error ? error.message : "Could not load your activity." });
+  }
+});
+
+// ─── Admin: everyone's activity ───
+
+// One person's summary, exactly as they see it, plus their cost.
+insightsRouter.get("/users/:userId", requireSuperUser, async (request: Request, response: Response) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: String(request.params.userId) }, select: { id: true, name: true, email: true, role: true } });
+    if (!user) { response.status(404).json({ message: "User not found." }); return; }
+    response.json({ user, ...(await computeInsights(user.id, parseDays(request.query.days))) });
+  } catch (error) {
+    response.status(500).json({ message: error instanceof Error ? error.message : "Could not load this user's activity." });
+  }
+});
+
+insightsRouter.get("/users", requireSuperUser, async (request: Request, response: Response) => {
+  const days = parseDays(request.query.days);
+  try {
+    const users = await prisma.user.findMany({
+      select: { id: true, name: true, email: true, role: true, createdAt: true },
+      orderBy: { createdAt: "asc" },
+      take: 200,
+    });
+    const rows: Array<{ user: (typeof users)[number]; insights: Insights }> = [];
+    for (let i = 0; i < users.length; i += 5) {
+      const chunk = users.slice(i, i + 5);
+      const done = await Promise.all(chunk.map(async (user) => ({ user, insights: await computeInsights(user.id, days) })));
+      rows.push(...done);
+    }
+    const list = rows.map(({ user, insights }) => ({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      lastActiveAt: insights.lastActiveAt,
+      activeMinutes: insights.totals.activeMinutes,
+      tokens: insights.totals.tokens,
+      aiCalls: insights.totals.aiCalls,
+      distinctTools: insights.totals.distinctTools,
+      toolCalls: insights.totals.toolCalls,
+      chats: insights.totals.chats,
+      costUsd: insights.costUsd,
+      topWebsite: insights.websites.find((w) => w.minutes > 0)?.name ?? null,
+      topTool: insights.tools[0]?.name ?? null,
+      topArea: insights.byFeature[0]?.feature ?? null,
+    })).sort((a, b) => b.tokens - a.tokens || b.activeMinutes - a.activeMinutes);
+
+    response.json({
+      days,
+      totals: {
+        users: list.length,
+        activeUsers: list.filter((u) => u.tokens > 0 || u.activeMinutes > 0 || u.toolCalls > 0).length,
+        tokens: list.reduce((s, u) => s + u.tokens, 0),
+        activeMinutes: list.reduce((s, u) => s + u.activeMinutes, 0),
+        toolCalls: list.reduce((s, u) => s + u.toolCalls, 0),
+        costUsd: list.reduce((s, u) => s + u.costUsd, 0),
+      },
+      users: list,
+    });
+  } catch (error) {
+    response.status(500).json({ message: error instanceof Error ? error.message : "Could not load team activity." });
   }
 });

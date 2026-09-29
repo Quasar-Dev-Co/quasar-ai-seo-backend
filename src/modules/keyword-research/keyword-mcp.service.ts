@@ -17,6 +17,7 @@ import { webBuilderService } from "../web-builder/web-builder.service.js";
 import { mcpCallTool, mcpListTools } from "../mcp-connections/mcp-client.js";
 import { attachmentImageDataUrl } from "../../lib/mcp-chat-attachments.js";
 import { setUsageSession } from "../../lib/ai-usage.js";
+import { checkLiveUrl, chooseSlug, inspectPermalink, slugify } from "../../lib/permalink.js";
 import * as cheerio from "cheerio";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -932,6 +933,7 @@ const TOOLS = [
           postType: { type: "string", enum: ["post", "page"], description: "Post type — 'post' or 'page'. Default: post." },
           status: { type: "string", enum: ["draft", "publish", "pending", "private"], description: "Post status. Default: draft." },
           excerpt: { type: "string", description: "Post excerpt" },
+          slug: { type: "string", description: "URL slug: short, lowercase, hyphenated, built from the title's main keywords (optional — built from the title if omitted)" },
         },
         required: ["title", "content"],
       },
@@ -3522,8 +3524,10 @@ async function executeCreatePost(args: Record<string, unknown>, userId: string):
     }
     if (!site) return "No connected WordPress site found. Please connect a WordPress site first.";
 
+    const slugChoice = chooseSlug(title, args.slug ? String(args.slug) : undefined);
     const body: Record<string, unknown> = {
       title,
+      slug: slugChoice.slug,
       content,
       status,
       post_type: postType === "page" ? "page" : "post",
@@ -3546,7 +3550,18 @@ async function executeCreatePost(args: Record<string, unknown>, userId: string):
 
     const data = await res.json() as any;
     const post = data.post || data;
-    return `Successfully created ${postType} "${title}" (ID: ${post.id}). Status: ${post.status}. URL: ${post.permalink || "N/A"}`;
+    const check = inspectPermalink({
+      permalink: String(post.permalink || ""),
+      finalUrl: post.final_permalink,
+      expectedSlug: slugChoice.slug,
+      title,
+      status: String(post.status || status),
+    });
+    const url = post.final_permalink || post.permalink || "N/A";
+    const linkReport = check.ok
+      ? `Link check: OK — the address matches the title.`
+      : `Link check: PROBLEM — ${check.problems.join(" ")} Tell the user and suggest a fix.`;
+    return `Successfully created ${postType} "${title}" (ID: ${post.id}). Status: ${post.status}. URL: ${url}. ${linkReport}${check.notes.length ? " " + check.notes.join(" ") : ""}`;
   } catch (err) {
     return `Create ${postType} error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
@@ -3765,7 +3780,18 @@ async function executePublishContent(args: Record<string, unknown>, userId: stri
     }
 
     const data = await res.json() as any;
-    return `Post ${postId} published successfully.\nURL: ${data.url || ""}\nStatus: ${data.status || "publish"}`;
+    let linkReport = "";
+    if (data.url) {
+      // A published link should be a real page name that loads, not ?p=123.
+      const urlSlug = (() => { try { return decodeURIComponent(new URL(String(data.url)).pathname.split("/").filter(Boolean).pop() || ""); } catch { return ""; } })();
+      const title = String(data.title || "");
+      // Without a title from the site, only check the link format and that it loads.
+      const check = inspectPermalink({ permalink: String(data.url), expectedSlug: title ? slugify(title) : urlSlug, title: title || urlSlug, status: "publish" });
+      const live = await checkLiveUrl(String(data.url));
+      const problems = [...check.problems, ...(live.ok ? [] : [live.status ? `the page returned HTTP ${live.status}` : "the page could not be reached"])];
+      linkReport = problems.length ? `\nLink check: PROBLEM — ${problems.join("; ")}. Tell the user.` : `\nLink check: OK`;
+    }
+    return `Post ${postId} published successfully.\nURL: ${data.url || ""}\nStatus: ${data.status || "publish"}${linkReport}`;
   } catch (err) {
     return `Publish error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }

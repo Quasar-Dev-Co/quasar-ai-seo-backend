@@ -149,6 +149,8 @@ export async function publishPostController(request: Request, response: Response
     tags?: string[];
     featuredImage?: string;
     scheduledDate?: string;
+    slug?: string;
+    postType?: "post" | "page";
   };
 
   if (!body.title || !body.content) {
@@ -166,6 +168,8 @@ export async function publishPostController(request: Request, response: Response
       tags: body.tags,
       featuredImage: body.featuredImage,
       scheduledDate: body.scheduledDate,
+      slug: body.slug,
+      postType: body.postType === "page" ? "page" : "post",
     });
     response.json({ success: true, post });
   } catch (error) {

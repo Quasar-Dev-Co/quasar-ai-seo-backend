@@ -11,6 +11,7 @@ import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
 import { imageGenerationQueue } from "../../queues/image-generation.queue.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
+import { checkLiveUrl, chooseSlug, inspectPermalink } from "../../lib/permalink.js";
 import { generateOpenAiImage, logoAsPng } from "../../lib/openai-image.js";
 import { compressBlogImage } from "../../lib/compress-blog-image.js";
 import { normalizeScheduledDate } from "../../lib/schedule-date.js";
@@ -614,6 +615,8 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       tags?: string[];
       featuredImage?: string;
       scheduledDate?: string;
+      slug?: string;
+      postType?: "post" | "page";
     },
   ) {
     const site = await prisma.wordPressSite.findFirst({
@@ -741,8 +744,13 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       }
     }
 
+    // The link: keep a clean slug that matches the title, otherwise build one from it.
+    const slugChoice = chooseSlug(postData.title, postData.slug);
+
     const wpPostData = {
       title: postData.title,
+      slug: slugChoice.slug,
+      post_type: postData.postType === "page" ? "page" : "post",
       content: contentHtml,
       excerpt: postData.excerpt ?? "",
       status,
@@ -774,11 +782,37 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         status: string;
         date: string;
         permalink: string;
+        slug?: string;
+        final_permalink?: string;
       };
     };
 
     const postId = wpPost.post_id;
-    const permalink = wpPost.post.permalink;
+    // Older plugin versions only return the raw link; newer ones also say what a draft's link will be.
+    const permalink = wpPost.post.final_permalink || wpPost.post.permalink;
+
+    // Verify the link WordPress made: right slug, tied to the title, and (if live) loading.
+    const permalinkCheck = inspectPermalink({
+      permalink: wpPost.post.permalink,
+      finalUrl: wpPost.post.final_permalink,
+      expectedSlug: slugChoice.slug,
+      title: postData.title,
+      status,
+    });
+    if (slugChoice.note) permalinkCheck.notes.unshift(slugChoice.note);
+    // A plugin that predates slug support ignores the slug we sent.
+    if (wpPost.post.slug === undefined && permalinkCheck.actualSlug && permalinkCheck.actualSlug !== slugChoice.slug) {
+      permalinkCheck.notes.push("Update the Quasar WordPress plugin on this site so links are set exactly as planned.");
+    }
+    let live: { ok: boolean; status?: number } | null = null;
+    if (status === "publish" && permalinkCheck.actualSlug) {
+      live = await checkLiveUrl(permalink);
+      if (!live.ok) {
+        permalinkCheck.problems.push(live.status ? `The page returned HTTP ${live.status} when checked.` : "The page could not be reached when checked (it may be cached or still saving).");
+        permalinkCheck.ok = false;
+      }
+    }
+    if (!permalinkCheck.ok) logger.warn({ siteId, permalink, problems: permalinkCheck.problems }, "Published link needs attention");
 
     // Store the post in our database
     const dbPost = await prisma.wordPressPost.create({
@@ -803,6 +837,8 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       title: dbPost.title,
       status: dbPost.status,
       permalink: permalink,
+      slug: permalinkCheck.actualSlug || slugChoice.slug,
+      permalinkCheck,
     };
   },
 
