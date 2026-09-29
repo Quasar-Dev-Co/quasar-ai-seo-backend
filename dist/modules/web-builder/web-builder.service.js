@@ -146,7 +146,7 @@ async function callAi(userId, systemPrompt, userPrompt, model) {
     }
     const apiUrl = aiProviderService.getProviderUrl(providerConfig.provider);
     const apiKey = providerConfig.apiKey;
-    const aiModel = await aiProviderService.resolveModel(userId, model, providerConfig.defaultModel);
+    const aiModel = model || providerConfig.defaultModel;
     logger.info({ userId, model: aiModel, provider: providerConfig.provider, apiUrl }, "Web Builder callAi: preparing AI call");
     const headers = {
         "Content-Type": "application/json",

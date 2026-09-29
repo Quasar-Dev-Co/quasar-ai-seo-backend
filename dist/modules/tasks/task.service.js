@@ -1,5 +1,4 @@
 import { logger } from "../../config/logger.js";
-import { authRepository } from "../auth/auth.repository.js";
 import { taskRepository } from "./task.repository.js";
 export class TaskServiceError extends Error {
     statusCode;
@@ -11,68 +10,13 @@ export class TaskServiceError extends Error {
 }
 const validPriorities = ["low", "medium", "high", "urgent"];
 const validStatuses = ["todo", "in_progress", "review", "done"];
-function assigneeEmail(assignee) {
-    const match = assignee.match(/<([^>]+)>/);
-    if (match)
-        return match[1].trim().toLowerCase();
-    if (assignee.includes("@"))
-        return assignee.trim().toLowerCase();
-    return "";
-}
-function formatAssignee(user) {
-    const name = user.name.trim();
-    const email = user.email.trim();
-    return name ? `${name} <${email}>` : email;
-}
-function isAssignedToUser(assignee, user) {
-    if (!assignee.trim())
-        return false;
-    const email = assigneeEmail(assignee);
-    if (email)
-        return email === user.email.trim().toLowerCase();
-    return assignee.trim().toLowerCase() === user.name.trim().toLowerCase();
-}
-async function loadViewer(userId) {
-    const user = await authRepository.findById(userId);
-    if (!user)
-        throw new TaskServiceError("Not authenticated.", 401);
-    return { id: user.id, email: user.email, name: user.name, role: user.role };
-}
-async function resolveAssignee(input) {
-    if (input.assigneeId) {
-        const user = await authRepository.findById(input.assigneeId);
-        if (!user)
-            throw new TaskServiceError("Assigned user was not found.", 400);
-        return formatAssignee(user);
-    }
-    const raw = (input.assignee ?? "").trim();
-    if (!raw)
-        return "";
-    const email = assigneeEmail(raw);
-    if (email) {
-        const user = await authRepository.findByEmailInsensitive(email);
-        if (!user)
-            throw new TaskServiceError("Assigned user was not found.", 400);
-        return formatAssignee(user);
-    }
-    const accounts = await authRepository.listAccounts();
-    const matches = accounts.filter((account) => account.name.trim().toLowerCase() === raw.toLowerCase());
-    if (matches.length === 1)
-        return formatAssignee(matches[0]);
-    throw new TaskServiceError("Choose a user from the list.", 400);
-}
 export const taskService = {
-    async getAllTasks(viewerId) {
-        const viewer = await loadViewer(viewerId);
-        const tasks = await taskRepository.findAll();
-        if (viewer.role === "super")
-            return tasks;
-        return tasks.filter((task) => isAssignedToUser(task.assignee, viewer));
+    async getAllTasks(userId) {
+        return taskRepository.findAllByUser(userId);
     },
-    async getTask(taskId, viewerId) {
-        const viewer = await loadViewer(viewerId);
-        const task = await taskRepository.findById(taskId);
-        if (!task || (viewer.role !== "super" && !isAssignedToUser(task.assignee, viewer))) {
+    async getTask(userId, taskId) {
+        const task = await taskRepository.findById(userId, taskId);
+        if (!task) {
             throw new TaskServiceError("Task not found.", 404);
         }
         return task;
@@ -87,12 +31,11 @@ export const taskService = {
         const status = (validStatuses.includes(data.status)
             ? data.status
             : "todo");
-        const assignee = await resolveAssignee({ assigneeId: data.assigneeId, assignee: data.assignee });
         const input = {
             userId,
             title: data.title.trim(),
             description: data.description ?? "",
-            assignee,
+            assignee: data.assignee ?? "",
             priority,
             status,
             workType: data.workType ?? "Technical SEO",
@@ -103,8 +46,8 @@ export const taskService = {
         logger.info({ userId, title: input.title }, "Task created");
         return taskRepository.create(input);
     },
-    async updateTask(taskId, data) {
-        const existing = await taskRepository.findById(taskId);
+    async updateTask(userId, taskId, data) {
+        const existing = await taskRepository.findById(userId, taskId);
         if (!existing) {
             throw new TaskServiceError("Task not found.", 404);
         }
@@ -119,9 +62,8 @@ export const taskService = {
             updateData.title = data.title;
         if (data.description !== undefined)
             updateData.description = data.description;
-        if (data.assigneeId !== undefined || data.assignee !== undefined) {
-            updateData.assignee = await resolveAssignee({ assigneeId: data.assigneeId, assignee: data.assignee });
-        }
+        if (data.assignee !== undefined)
+            updateData.assignee = data.assignee;
         if (data.priority !== undefined)
             updateData.priority = data.priority;
         if (data.status !== undefined) {
@@ -138,20 +80,20 @@ export const taskService = {
             updateData.progress = data.progress;
         if (data.tags !== undefined)
             updateData.tags = data.tags;
-        return taskRepository.update(taskId, updateData);
+        return taskRepository.update(userId, taskId, updateData);
     },
-    async deleteTask(taskId) {
-        const deleted = await taskRepository.delete(taskId);
+    async deleteTask(userId, taskId) {
+        const deleted = await taskRepository.delete(userId, taskId);
         if (!deleted) {
             throw new TaskServiceError("Task not found.", 404);
         }
         return { success: true };
     },
-    async addComment(taskId, author, message) {
+    async addComment(userId, taskId, author, message) {
         if (!message || message.trim().length === 0) {
             throw new TaskServiceError("Comment message is required.", 400);
         }
-        const comment = await taskRepository.addComment(taskId, author, message.trim());
+        const comment = await taskRepository.addComment(userId, taskId, author, message.trim());
         if (!comment) {
             throw new TaskServiceError("Task not found.", 404);
         }

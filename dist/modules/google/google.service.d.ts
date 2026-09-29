@@ -12,14 +12,14 @@ export declare const googleService: {
         siteUrl: string;
         permissionLevel: string;
     }[]>;
-    getSearchConsoleAnalytics(userId: string, siteUrl: string, startDate: string, endDate: string, searchType?: string): Promise<{
+    getSearchConsoleAnalytics(userId: string, siteUrl: string, startDate: string, endDate: string): Promise<{
         query: string;
         clicks: number;
         impressions: number;
         ctr: number;
         position: number;
     }[]>;
-    getSearchConsoleDaily(userId: string, siteUrl: string, startDate: string, endDate: string, searchType?: string): Promise<{
+    getSearchConsoleDaily(userId: string, siteUrl: string, startDate: string, endDate: string): Promise<{
         date: string;
         clicks: number;
         impressions: number;
@@ -119,7 +119,6 @@ export declare const googleService: {
         displayName: string;
         propertyType: string;
         industryCategory: string | null;
-        websiteUrls: string[];
     }[]>;
     getAnalyticsData(userId: string, propertyId: string, startDate: string, endDate: string): Promise<{
         rows: {
@@ -129,7 +128,6 @@ export declare const googleService: {
             pageViews: number;
             avgSessionDuration: number;
             bounceRate: number;
-            engagementRate: number;
         }[];
         totals: {
             metric: string;

@@ -24,7 +24,7 @@ export interface TaskUpdateInput {
     tags?: string[];
 }
 export declare const taskRepository: {
-    findAll(): Promise<{
+    findAllByUser(userId: string): Promise<{
         id: any;
         userId: any;
         title: any;
@@ -41,7 +41,7 @@ export declare const taskRepository: {
         updatedAt: any;
         comments: any;
     }[]>;
-    findById(taskId: string): Promise<{
+    findById(userId: string, taskId: string): Promise<{
         id: any;
         userId: any;
         title: any;
@@ -75,7 +75,7 @@ export declare const taskRepository: {
         updatedAt: any;
         comments: any;
     }>;
-    update(taskId: string, data: TaskUpdateInput): Promise<{
+    update(userId: string, taskId: string, data: TaskUpdateInput): Promise<{
         id: any;
         userId: any;
         title: any;
@@ -92,8 +92,8 @@ export declare const taskRepository: {
         updatedAt: any;
         comments: any;
     } | null>;
-    delete(taskId: string): Promise<boolean>;
-    addComment(taskId: string, author: string, message: string): Promise<{
+    delete(userId: string, taskId: string): Promise<boolean>;
+    addComment(userId: string, taskId: string, author: string, message: string): Promise<{
         id: string;
         taskId: string;
         author: string;

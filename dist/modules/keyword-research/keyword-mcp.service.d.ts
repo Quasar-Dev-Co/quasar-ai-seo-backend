@@ -1,74 +1,14 @@
 import { Prisma } from "@prisma/client";
-interface ChatAttachment {
-    id: string;
-    fileName: string;
-    mimeType: string;
-    kind: "image" | "sheet" | "document" | "pdf" | "file";
-    size: number;
-    url: string;
-    mediaId?: number;
-    excerpt?: string;
-}
 export declare const keywordMcpService: {
     getOrCreateSession(userId: string): Promise<{
         id: string;
         createdAt: Date;
         updatedAt: Date;
         userId: string;
-        websiteUrl: string | null;
-        websiteName: string | null;
-        websiteLogoUrl: string | null;
-        additionalInstructions: string | null;
-        mcpConnectionId: string | null;
         messages: Prisma.JsonValue;
         lastReport: Prisma.JsonValue | null;
     }>;
-    createNewSession(userId: string, siteData?: {
-        websiteName?: string;
-        websiteUrl?: string;
-        websiteLogoUrl?: string;
-        additionalInstructions?: string;
-        mcpConnectionId?: string;
-        skillIds?: string[];
-    }): Promise<{
-        id: string;
-        createdAt: Date;
-        updatedAt: Date;
-        userId: string;
-        websiteUrl: string | null;
-        websiteName: string | null;
-        websiteLogoUrl: string | null;
-        additionalInstructions: string | null;
-        mcpConnectionId: string | null;
-        messages: Prisma.JsonValue;
-        lastReport: Prisma.JsonValue | null;
-    }>;
-    updateSession(userId: string, sessionId: string, data: {
-        websiteName?: string;
-        websiteUrl?: string;
-        websiteLogoUrl?: string;
-        additionalInstructions?: string;
-        mcpConnectionId?: string | null;
-        skillIds?: string[];
-    }): Promise<{
-        id: string;
-        createdAt: Date;
-        updatedAt: Date;
-        userId: string;
-        websiteUrl: string | null;
-        websiteName: string | null;
-        websiteLogoUrl: string | null;
-        additionalInstructions: string | null;
-        mcpConnectionId: string | null;
-        messages: Prisma.JsonValue;
-        lastReport: Prisma.JsonValue | null;
-    } | {
-        skillIds: string[];
-        websiteName: any;
-        websiteUrl: any;
-        websiteLogoUrl: any;
-        additionalInstructions: any;
-        mcpConnectionId: any;
+    createNewSession(userId: string): Promise<{
         id: string;
         createdAt: Date;
         updatedAt: Date;
@@ -79,23 +19,11 @@ export declare const keywordMcpService: {
     listSessions(userId: string): Promise<{
         id: string;
         preview: string;
-        websiteName: any;
-        websiteUrl: any;
-        websiteLogoUrl: any;
-        additionalInstructions: any;
-        mcpConnectionId: any;
-        skillIds: string[];
         messageCount: number;
         updatedAt: Date;
         createdAt: Date;
     }[]>;
     getSession(userId: string, sessionId: string): Promise<{
-        websiteName: any;
-        websiteUrl: any;
-        websiteLogoUrl: any;
-        additionalInstructions: any;
-        mcpConnectionId: any;
-        skillIds: string[];
         id: string;
         createdAt: Date;
         updatedAt: Date;
@@ -104,13 +32,7 @@ export declare const keywordMcpService: {
         lastReport: Prisma.JsonValue | null;
     } | null>;
     clearSession(userId: string, sessionId: string): Promise<void>;
-    sendMessage(userId: string, sessionId: string, userMessage: string, selectedModel?: string, mode?: string, siteContext?: {
-        websiteName?: string;
-        websiteUrl?: string;
-        websiteLogoUrl?: string;
-        additionalInstructions?: string;
-        mcpConnectionId?: string | null;
-    }, attachments?: ChatAttachment[]): Promise<{
+    sendMessage(userId: string, sessionId: string, userMessage: string, selectedModel?: string, mode?: string): Promise<{
         response: string;
         toolCalls?: Array<{
             name: string;
@@ -123,15 +45,6 @@ export declare const keywordMcpService: {
             fileType: string;
         }>;
         report?: Record<string, unknown>;
-    }>;
-    listWebsiteMedia(userId: string, sessionId: string): Promise<{
-        siteName: string | null;
-        media: Array<{
-            id: number;
-            title: string;
-            url: string;
-            alt: string;
-        }>;
     }>;
     getGeneratedFile(userId: string, fileId: string): Promise<{
         id: string;
@@ -165,4 +78,3 @@ export declare const keywordMcpService: {
         createdAt: Date;
     } | null>;
 };
-export {};

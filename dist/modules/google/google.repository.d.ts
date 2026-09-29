@@ -1,6 +1,6 @@
 import type { GoogleConnectionRecord } from "./google.types.js";
 export declare const googleRepository: {
-    getConnection(_userId: string): Promise<{
+    getConnection(userId: string): Promise<{
         id: string;
         email: string;
         updatedAt: Date;
@@ -11,18 +11,6 @@ export declare const googleRepository: {
         scope: string;
         connectedAt: Date;
     } | null>;
-    getSharedConnection(): Promise<{
-        id: string;
-        email: string;
-        updatedAt: Date;
-        userId: string;
-        accessToken: string;
-        refreshToken: string;
-        tokenExpiry: Date;
-        scope: string;
-        connectedAt: Date;
-    } | null>;
-    getSharedUserId(): Promise<string | null>;
     upsertConnection(data: {
         userId: string;
         email: string;
@@ -32,7 +20,6 @@ export declare const googleRepository: {
         scope: string;
     }): Promise<GoogleConnectionRecord>;
     deleteConnection(userId: string): Promise<boolean>;
-    deleteAllConnections(): Promise<boolean>;
     createSheetRecord(data: {
         userId: string;
         spreadsheetId: string;
@@ -53,7 +40,7 @@ export declare const googleRepository: {
         locale: string;
         timeZone: string;
     }>;
-    getSheetRecords(_userId: string): Promise<{
+    getSheetRecords(userId: string): Promise<{
         id: string;
         createdAt: Date;
         updatedAt: Date;
@@ -65,5 +52,5 @@ export declare const googleRepository: {
         locale: string;
         timeZone: string;
     }[]>;
-    deleteSheetRecord(_userId: string, spreadsheetId: string): Promise<boolean>;
+    deleteSheetRecord(userId: string, spreadsheetId: string): Promise<boolean>;
 };

@@ -4,7 +4,7 @@ export declare class TaskServiceError extends Error {
     constructor(message: string, statusCode?: number);
 }
 export declare const taskService: {
-    getAllTasks(viewerId: string): Promise<{
+    getAllTasks(userId: string): Promise<{
         id: any;
         userId: any;
         title: any;
@@ -21,7 +21,7 @@ export declare const taskService: {
         updatedAt: any;
         comments: any;
     }[]>;
-    getTask(taskId: string, viewerId: string): Promise<{
+    getTask(userId: string, taskId: string): Promise<{
         id: any;
         userId: any;
         title: any;
@@ -42,7 +42,6 @@ export declare const taskService: {
         title: string;
         description?: string;
         assignee?: string;
-        assigneeId?: string;
         priority?: string;
         status?: string;
         workType?: string;
@@ -66,9 +65,7 @@ export declare const taskService: {
         updatedAt: any;
         comments: any;
     }>;
-    updateTask(taskId: string, data: TaskUpdateInput & {
-        assigneeId?: string;
-    }): Promise<{
+    updateTask(userId: string, taskId: string, data: TaskUpdateInput): Promise<{
         id: any;
         userId: any;
         title: any;
@@ -85,10 +82,10 @@ export declare const taskService: {
         updatedAt: any;
         comments: any;
     } | null>;
-    deleteTask(taskId: string): Promise<{
+    deleteTask(userId: string, taskId: string): Promise<{
         success: boolean;
     }>;
-    addComment(taskId: string, author: string, message: string): Promise<{
+    addComment(userId: string, taskId: string, author: string, message: string): Promise<{
         id: string;
         taskId: string;
         author: string;

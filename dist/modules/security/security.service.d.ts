@@ -1,8 +1,4 @@
 export declare const securityService: {
-    recordLogin(userId: string, input: {
-        ip?: string;
-        userAgent?: string;
-    }): Promise<void>;
     getTwoFAStatus(userId: string): Promise<{
         enabled: boolean;
         method: string | null;

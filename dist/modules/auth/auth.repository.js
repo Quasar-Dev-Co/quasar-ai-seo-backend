@@ -5,7 +5,6 @@ function mapUser(user) {
         email: user.email,
         name: user.name,
         company: user.company,
-        role: user.role,
         createdAt: user.createdAt.toISOString(),
         updatedAt: user.updatedAt.toISOString(),
     };
@@ -16,12 +15,6 @@ export const authRepository = {
     },
     async findById(id) {
         return prisma.user.findUnique({ where: { id } });
-    },
-    async listAccounts() {
-        return prisma.user.findMany({
-            select: { id: true, name: true, email: true, role: true },
-            orderBy: { name: "asc" },
-        });
     },
     async findByResetToken(resetToken) {
         return prisma.user.findFirst({ where: { resetToken } });
@@ -46,24 +39,6 @@ export const authRepository = {
                 resetToken: null,
                 resetTokenExpires: null,
             },
-        });
-    },
-    async findByEmailInsensitive(email) {
-        return prisma.user.findFirst({
-            where: { email: { equals: email, mode: "insensitive" } },
-        });
-    },
-    async updateProfile(userId, data) {
-        const user = await prisma.user.update({
-            where: { id: userId },
-            data,
-        });
-        return mapUser(user);
-    },
-    async updatePassword(userId, passwordHash) {
-        await prisma.user.update({
-            where: { id: userId },
-            data: { passwordHash },
         });
     },
     async create(data) {
