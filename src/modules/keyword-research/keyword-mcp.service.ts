@@ -17,7 +17,7 @@ import { webBuilderService } from "../web-builder/web-builder.service.js";
 import { mcpCallTool, mcpListTools } from "../mcp-connections/mcp-client.js";
 import { attachmentImageDataUrl } from "../../lib/mcp-chat-attachments.js";
 import { setUsageSession } from "../../lib/ai-usage.js";
-import { checkLiveUrl, chooseSlug, inspectPermalink, slugify } from "../../lib/permalink.js";
+import { applySlugAfterCreate, checkLiveUrl, chooseSlug, inspectPermalink, slugify } from "../../lib/permalink.js";
 import * as cheerio from "cheerio";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -3550,14 +3550,21 @@ async function executeCreatePost(args: Record<string, unknown>, userId: string):
 
     const data = await res.json() as any;
     const post = data.post || data;
+    const slugSet = await applySlugAfterCreate({
+      siteUrl: site.siteUrl,
+      token: site.token,
+      postId: Number(post.id || data.post_id),
+      slug: slugChoice.slug,
+      created: post,
+    });
     const check = inspectPermalink({
-      permalink: String(post.permalink || ""),
-      finalUrl: post.final_permalink,
+      permalink: String(slugSet.permalink || post.permalink || ""),
+      finalUrl: slugSet.finalPermalink,
       expectedSlug: slugChoice.slug,
       title,
       status: String(post.status || status),
     });
-    const url = post.final_permalink || post.permalink || "N/A";
+    const url = slugSet.finalPermalink || slugSet.permalink || post.permalink || "N/A";
     const linkReport = check.ok
       ? `Link check: OK — the address matches the title.`
       : `Link check: PROBLEM — ${check.problems.join(" ")} Tell the user and suggest a fix.`;

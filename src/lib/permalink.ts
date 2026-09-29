@@ -146,3 +146,41 @@ export async function checkLiveUrl(url: string): Promise<{ ok: boolean; status?:
     return { ok: false };
   }
 }
+
+/**
+ * Sets the link of a post that was just created. Works with every plugin
+ * version: older plugins ignore the slug on create, so it is set afterwards
+ * through the existing "meta" route. Nothing is sent when the create response
+ * already carries the right slug. Never throws.
+ */
+export async function applySlugAfterCreate(opts: {
+  siteUrl: string;
+  token: string;
+  postId: number;
+  slug: string;
+  created: { slug?: string; permalink?: string; final_permalink?: string };
+}): Promise<{ permalink: string; finalPermalink?: string; applied: boolean; error?: string }> {
+  const { created, slug } = opts;
+  const current = created.final_permalink || created.permalink || "";
+  if (created.slug === slug) return { permalink: created.permalink || current, finalPermalink: created.final_permalink, applied: false };
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    const res = await fetch(`${opts.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${opts.postId}/meta`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "X-Quasar-Token": opts.token },
+      body: JSON.stringify({ slug }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return { permalink: created.permalink || current, finalPermalink: created.final_permalink, applied: false, error: `HTTP ${res.status}` };
+    const data = (await res.json().catch(() => ({}))) as { permalink?: string; final_permalink?: string };
+    return {
+      permalink: data.permalink || created.permalink || current,
+      finalPermalink: data.final_permalink || created.final_permalink,
+      applied: true,
+    };
+  } catch (err) {
+    return { permalink: created.permalink || current, finalPermalink: created.final_permalink, applied: false, error: err instanceof Error ? err.message : "failed" };
+  }
+}

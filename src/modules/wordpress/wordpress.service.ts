@@ -11,7 +11,7 @@ import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
 import { imageGenerationQueue } from "../../queues/image-generation.queue.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
-import { checkLiveUrl, chooseSlug, inspectPermalink } from "../../lib/permalink.js";
+import { applySlugAfterCreate, checkLiveUrl, chooseSlug, inspectPermalink } from "../../lib/permalink.js";
 import { generateOpenAiImage, logoAsPng } from "../../lib/openai-image.js";
 import { compressBlogImage } from "../../lib/compress-blog-image.js";
 import { normalizeScheduledDate } from "../../lib/schedule-date.js";
@@ -788,22 +788,27 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     };
 
     const postId = wpPost.post_id;
-    // Older plugin versions only return the raw link; newer ones also say what a draft's link will be.
-    const permalink = wpPost.post.final_permalink || wpPost.post.permalink;
+    // Older plugins ignore the slug on create, so set it right after (no plugin update needed).
+    const slugSet = await applySlugAfterCreate({
+      siteUrl: site.siteUrl,
+      token: site.token,
+      postId,
+      slug: slugChoice.slug,
+      created: wpPost.post,
+    });
+    const rawLink = slugSet.permalink || wpPost.post.permalink;
+    const permalink = slugSet.finalPermalink || rawLink;
 
     // Verify the link WordPress made: right slug, tied to the title, and (if live) loading.
     const permalinkCheck = inspectPermalink({
-      permalink: wpPost.post.permalink,
-      finalUrl: wpPost.post.final_permalink,
+      permalink: rawLink,
+      finalUrl: slugSet.finalPermalink,
       expectedSlug: slugChoice.slug,
       title: postData.title,
       status,
     });
     if (slugChoice.note) permalinkCheck.notes.unshift(slugChoice.note);
-    // A plugin that predates slug support ignores the slug we sent.
-    if (wpPost.post.slug === undefined && permalinkCheck.actualSlug && permalinkCheck.actualSlug !== slugChoice.slug) {
-      permalinkCheck.notes.push("Update the Quasar WordPress plugin on this site so links are set exactly as planned.");
-    }
+    if (slugSet.error) logger.warn({ siteId, postId, error: slugSet.error }, "Could not set the link after creating the post");
     let live: { ok: boolean; status?: number } | null = null;
     if (status === "publish" && permalinkCheck.actualSlug) {
       live = await checkLiveUrl(permalink);
