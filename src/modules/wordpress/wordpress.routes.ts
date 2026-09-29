@@ -15,6 +15,7 @@ import {
   deletePostSkillController,
   syncSiteDataController,
   getSiteDataController,
+  getTaxonomyController,
   generateAiContentController,
   getGenerationJobController,
   deleteGenerationJobController,
@@ -50,6 +51,7 @@ wordpressRouter.post("/sites/:siteId/sync", requireAuth, syncPostsController);
 // Site data sync
 wordpressRouter.post("/sites/:siteId/sync-data", requireAuth, syncSiteDataController);
 wordpressRouter.get("/sites/:siteId/data", requireAuth, getSiteDataController);
+wordpressRouter.get("/sites/:siteId/taxonomy", requireAuth, getTaxonomyController);
 
 // Skills (for post generation)
 wordpressRouter.get("/skills", requireAuth, listPostSkillsController);

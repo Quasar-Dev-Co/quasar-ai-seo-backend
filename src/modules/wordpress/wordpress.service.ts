@@ -16,6 +16,13 @@ import { generateOpenAiImage, logoAsPng } from "../../lib/openai-image.js";
 import { compressBlogImage } from "../../lib/compress-blog-image.js";
 import { normalizeScheduledDate } from "../../lib/schedule-date.js";
 
+function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)));
+}
+
 async function crawlUrl(url: string): Promise<{ title: string; metaDescription: string; headings: string[]; text: string; images: string[] } | null> {
   try {
     const res = await fetch(url, {
@@ -1081,6 +1088,38 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     try { fs.rmSync(skill.filePath, { recursive: true, force: true }); } catch {}
     await prisma.postSkill.delete({ where: { id: skillId } });
     return { success: true };
+  },
+
+  // ─── Live categories and tags, for the publish dialog ───
+
+  async getTaxonomy(userId: string, siteId: string) {
+    const site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId } });
+    if (!site) throw new WordPressServiceError("WordPress site not found.", 404);
+    const base = site.siteUrl.replace(/\/+$/, "");
+    const auth = site.wpUsername && site.appPassword
+      ? { Authorization: `Basic ${Buffer.from(`${site.wpUsername}:${site.appPassword}`).toString("base64")}` }
+      : undefined;
+
+    // Category and tag lists are public on WordPress; sign in only if the public read is refused.
+    const load = async (kind: "categories" | "tags") => {
+      const out: Array<{ id: number; name: string; count: number; parent?: number }> = [];
+      for (let page = 1; page <= 5; page++) {
+        const url = `${base}/wp-json/wp/v2/${kind}?per_page=100&page=${page}&_fields=id,name,count,parent&orderby=name&order=asc`;
+        let res = await fetch(url, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+        if ((!res || res.status === 401 || res.status === 403) && auth) {
+          res = await fetch(url, { headers: auth, signal: AbortSignal.timeout(10_000) }).catch(() => null);
+        }
+        if (!res || !res.ok) break;
+        const rows = (await res.json().catch(() => [])) as Array<{ id: number; name: string; count?: number; parent?: number }>;
+        if (!Array.isArray(rows)) break;
+        for (const r of rows) out.push({ id: r.id, name: decodeHtmlEntities(String(r.name)), count: r.count ?? 0, parent: r.parent });
+        if (rows.length < 100) break;
+      }
+      return out;
+    };
+
+    const [categories, tags] = await Promise.all([load("categories"), load("tags")]);
+    return { categories, tags };
   },
 
   // ─── WordPress Site Data Sync ───

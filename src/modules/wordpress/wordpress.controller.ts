@@ -285,6 +285,17 @@ export async function getSiteDataController(request: Request, response: Response
   }
 }
 
+export async function getTaxonomyController(request: Request, response: Response) {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  const { siteId } = request.params as { siteId: string };
+  try {
+    response.json(await wordpressService.getTaxonomy(request.user.sub, siteId));
+  } catch (error) {
+    if (error instanceof WordPressServiceError) { response.status(error.statusCode).json({ message: error.message }); return; }
+    response.status(500).json({ message: "Internal server error." });
+  }
+}
+
 // ─── AI Generation via user's configured provider (OpenAI/OpenRouter) ───
 
 export async function generateAiContentController(request: Request, response: Response) {
