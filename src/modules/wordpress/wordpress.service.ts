@@ -1100,26 +1100,43 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       ? { Authorization: `Basic ${Buffer.from(`${site.wpUsername}:${site.appPassword}`).toString("base64")}` }
       : undefined;
 
-    // Category and tag lists are public on WordPress; sign in only if the public read is refused.
-    const load = async (kind: "categories" | "tags") => {
-      const out: Array<{ id: number; name: string; count: number; parent?: number }> = [];
+    type Term = { id: number; name: string; count: number; parent?: number };
+    const clean = (rows: Array<{ id: number; name: string; count?: number; parent?: number }>): Term[] =>
+      rows.map((r) => ({ id: r.id, name: decodeHtmlEntities(String(r.name)), count: r.count ?? 0, parent: r.parent }));
+    const get = (url: string, headers?: Record<string, string>) =>
+      fetch(url, { headers, signal: AbortSignal.timeout(12_000) }).catch(() => null);
+
+    // 1) The Quasar plugin's own routes (they use the site token, so they work when public reads are blocked).
+    const viaPlugin = async (kind: "categories" | "tags"): Promise<Term[] | null> => {
+      const res = await get(`${base}/wp-json/quasar-ai-seo/v1/${kind}`, { "X-Quasar-Token": site.token });
+      if (!res || !res.ok) return null;
+      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      const rows = data?.[kind];
+      return Array.isArray(rows) ? clean(rows as Array<{ id: number; name: string; count?: number }>) : null;
+    };
+
+    // 2) WordPress's standard list, public first and signed in if that is refused.
+    const viaWordPress = async (kind: "categories" | "tags"): Promise<Term[] | null> => {
+      const out: Term[] = [];
       for (let page = 1; page <= 5; page++) {
         const url = `${base}/wp-json/wp/v2/${kind}?per_page=100&page=${page}&_fields=id,name,count,parent&orderby=name&order=asc`;
-        let res = await fetch(url, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
-        if ((!res || res.status === 401 || res.status === 403) && auth) {
-          res = await fetch(url, { headers: auth, signal: AbortSignal.timeout(10_000) }).catch(() => null);
-        }
-        if (!res || !res.ok) break;
+        let res = await get(url);
+        if ((!res || !res.ok) && auth) res = await get(url, auth);
+        if (!res || !res.ok) return out.length ? out : null;
         const rows = (await res.json().catch(() => [])) as Array<{ id: number; name: string; count?: number; parent?: number }>;
-        if (!Array.isArray(rows)) break;
-        for (const r of rows) out.push({ id: r.id, name: decodeHtmlEntities(String(r.name)), count: r.count ?? 0, parent: r.parent });
+        if (!Array.isArray(rows)) return out.length ? out : null;
+        out.push(...clean(rows));
         if (rows.length < 100) break;
       }
       return out;
     };
 
+    const load = async (kind: "categories" | "tags") => (await viaPlugin(kind)) ?? (await viaWordPress(kind));
     const [categories, tags] = await Promise.all([load("categories"), load("tags")]);
-    return { categories, tags };
+    if (categories === null && tags === null) {
+      throw new WordPressServiceError("Could not read categories from this site. Check that the site is connected and reachable.", 502);
+    }
+    return { categories: categories ?? [], tags: tags ?? [] };
   },
 
   // ─── WordPress Site Data Sync ───
