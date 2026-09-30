@@ -16,6 +16,10 @@ import { generateOpenAiImage, logoAsPng } from "../../lib/openai-image.js";
 import { compressBlogImage } from "../../lib/compress-blog-image.js";
 import { normalizeScheduledDate } from "../../lib/schedule-date.js";
 
+function asRecordArray(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
+}
+
 function decodeHtmlEntities(text: string): string {
   return text
     .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
@@ -1152,7 +1156,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     const infoRes = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/site-info`, { headers });
     let siteInfo: Record<string, unknown> = {};
     if (infoRes.ok) {
-      siteInfo = await infoRes.json() as Record<string, unknown>;
+      siteInfo = (await infoRes.json().catch(() => ({}))) as Record<string, unknown>;
     }
 
     // Fetch categories
@@ -1161,7 +1165,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     });
     let categories: Array<Record<string, unknown>> = [];
     if (catRes.ok) {
-      categories = await catRes.json() as Array<Record<string, unknown>>;
+      categories = asRecordArray(await catRes.json().catch(() => []));
     }
 
     // Fetch tags
@@ -1170,7 +1174,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     });
     let tags: Array<Record<string, unknown>> = [];
     if (tagRes.ok) {
-      tags = await tagRes.json() as Array<Record<string, unknown>>;
+      tags = asRecordArray(await tagRes.json().catch(() => []));
     }
 
     // Fetch recent posts
@@ -1181,7 +1185,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     let totalPosts = 0;
     let totalDrafts = 0;
     if (postsRes.ok) {
-      recentPosts = await postsRes.json() as Array<Record<string, unknown>>;
+      recentPosts = asRecordArray(await postsRes.json().catch(() => []));
       totalPosts = parseInt(postsRes.headers.get("x-wp-total") || "0", 10);
     }
 

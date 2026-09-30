@@ -18,6 +18,14 @@ import { mcpCallTool, mcpListTools } from "../mcp-connections/mcp-client.js";
 import { attachmentImageDataUrl } from "../../lib/mcp-chat-attachments.js";
 import { setUsageSession } from "../../lib/ai-usage.js";
 import { applySlugAfterCreate, checkLiveUrl, chooseSlug, inspectPermalink, slugify } from "../../lib/permalink.js";
+import {
+  PUBLISHING_TOOLS,
+  createPostLikePostWriter,
+  executeCancelScheduledPosts,
+  executeGenerateImages,
+  executeListScheduledPosts,
+  executeSchedulePosts,
+} from "./mcp-publishing.js";
 import * as cheerio from "cheerio";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -355,6 +363,7 @@ interface FileResult {
 // ─── Tools ───
 
 const TOOLS = [
+  ...(PUBLISHING_TOOLS as unknown as Array<{ type: string; function: { name: string; description: string; parameters: Record<string, unknown> } }>),
   {
     type: "function",
     function: {
@@ -931,9 +940,18 @@ const TOOLS = [
           title: { type: "string", description: "Post title" },
           content: { type: "string", description: "Post content (HTML)" },
           postType: { type: "string", enum: ["post", "page"], description: "Post type — 'post' or 'page'. Default: post." },
-          status: { type: "string", enum: ["draft", "publish", "pending", "private"], description: "Post status. Default: draft." },
+          status: { type: "string", enum: ["draft", "publish", "future", "pending", "private"], description: "Post status. Default: draft. Use 'future' together with scheduledAt to schedule." },
+          scheduledAt: { type: "string", description: "To schedule this one post: publish time in the site's local time, e.g. 2026-10-12T09:00 (sets status to future). For MANY posts use schedule_posts instead." },
           excerpt: { type: "string", description: "Post excerpt" },
           slug: { type: "string", description: "URL slug: short, lowercase, hyphenated, built from the title's main keywords (optional — built from the title if omitted)" },
+          categories: { type: "array", items: { type: "string" }, description: "Category names (use names that exist on the site, see list_categories)" },
+          tags: { type: "array", items: { type: "string" }, description: "Tag names" },
+          featuredImage: { type: "string", description: "Featured image URL — only when the user picked an image from the WordPress gallery (search_media) or from generate_images" },
+          imagePrompts: {
+            type: "array",
+            description: "AI images to generate and place in the content automatically (same flow as the Post Writer). Include this whenever the user wants images, or asks for a post/page and has NOT chosen gallery images: one 'featured' plus one 'after-section-N' per main section (N = 1, 2, ...). Each prompt describes a photographic/illustrative SCENE only, never text or captions. Leave out when the user picked gallery images.",
+            items: { type: "object", properties: { placement: { type: "string" }, prompt: { type: "string" } }, required: ["placement", "prompt"] },
+          },
         },
         required: ["title", "content"],
       },
@@ -3514,6 +3532,15 @@ async function executeCreatePost(args: Record<string, unknown>, userId: string):
   const excerpt = String(args.excerpt || "");
   if (!title || !content) return "Error: title and content are required";
 
+  // Draft / publish / scheduled posts go through the same path as the Post Writer
+  // (schema, clean link, permalink check, AI images). Pending/private use the plain path below.
+  try {
+    const viaPostWriter = await createPostLikePostWriter(args, userId);
+    if (viaPostWriter !== null) return viaPostWriter;
+  } catch (err) {
+    return `Create ${postType} error: ${err instanceof Error ? err.message : "Unknown error"}`;
+  }
+
   try {
     let site;
     if (siteId) {
@@ -4304,6 +4331,24 @@ When the user wants to manage content on their connected WordPress site:
 5. Call search_media to find images in the WordPress media library
 6. Call update_custom_render to enable custom HTML/CSS/JS rendering on a post/page
 7. Call get_post_meta and update_post_meta to manage SEO metadata
+
+## IMAGES FOR POSTS AND PAGES — AI IMAGES BY DEFAULT
+
+Today is ${new Date().toISOString().slice(0, 10)}.
+
+When the user asks you to generate images, or to write/create a post or page, decide where the images come from:
+1. The user picked or mentioned images from the WordPress gallery/media library → use search_media and pass the chosen URL as featuredImage (and/or place <img> tags). Do NOT generate AI images on top of them.
+2. Otherwise (no gallery images chosen) → use the AI image flow, the same as the Post Writer: pass imagePrompts to create_post — one "featured" image plus one "after-section-N" image per main section (N = 1, 2, 3...) — and the server generates them (brand colors and logo, no text in the image) and places them between paragraphs. Never write the image prompts into the content itself, and never put two images next to each other.
+3. If the user only wants images (no post), call generate_images and show the returned URLs.
+Each imagePrompts prompt describes a photographic or illustrative SCENE only — never headlines, captions, labels or words inside the image. If a tool says images were skipped (for example no OpenAI key), tell the user plainly what to fix in Settings.
+
+## SCHEDULING — ONE POST OR MANY
+
+- One post at a time: create_post with status "future" and scheduledAt (site-local time like 2026-10-12T09:00). To schedule an existing post use schedule_content.
+- Many posts ("write 20 posts and publish one per day at 9:00 from 10 October", "schedule these 10 topics"): call schedule_posts ONCE. Pass topics + startAt + everyDays/everyHours (add weekdaysOnly if asked), or explicit items with their own scheduledAt. Do NOT write them yourself in the chat. The server writes each one in the background with AI images and gives WordPress the publish time, so the user can close the chat.
+- If the user does not say the time, ask for a start date and time (and how often) before queueing. Assume site-local time.
+- Tell the user how many were queued and when, then use list_scheduled_posts when they ask for progress, and cancel_scheduled_posts to stop waiting ones.
+- Use categories the site really has (list_categories) when the user names categories.
 
 ## LANDING PAGES & CUSTOM RENDER — CHECK HEADER/FOOTER FIRST (CRITICAL)
 
@@ -5544,6 +5589,8 @@ export const keywordMcpService = {
               toolName === "get_post_meta" ||
               toolName === "update_post_meta" ||
               toolName === "create_post" ||
+              toolName === "generate_images" ||
+              toolName === "schedule_posts" ||
               toolName === "update_post" ||
               toolName === "delete_post" ||
               toolName === "publish_content" ||
@@ -5665,6 +5712,14 @@ export const keywordMcpService = {
             result = await executeExtractDesign(args);
           } else if (toolName === "search_media") {
             result = await executeSearchMedia(args, userId);
+          } else if (toolName === "generate_images") {
+            result = await executeGenerateImages(args, userId);
+          } else if (toolName === "schedule_posts") {
+            result = await executeSchedulePosts(args, userId, session.skillIds?.[0]);
+          } else if (toolName === "list_scheduled_posts") {
+            result = await executeListScheduledPosts(args, userId);
+          } else if (toolName === "cancel_scheduled_posts") {
+            result = await executeCancelScheduledPosts(args, userId);
           } else if (toolName === "create_post") {
             result = await executeCreatePost(args, userId);
           } else if (toolName === "update_post") {
