@@ -13,6 +13,7 @@ import {
   type ImagePrompt,
 } from "../../lib/blog-images.js";
 import { wordpressService } from "../wordpress/wordpress.service.js";
+import { recordCreated } from "./mcp-history.js";
 
 // MCP Chat: AI images (the same flow as Post Writer) and bulk scheduling.
 //
@@ -234,7 +235,7 @@ export async function executeGenerateImages(args: Record<string, unknown>, userI
  * permalink check, and optional AI images. Returns null when the request needs the
  * plain path (pending/private status).
  */
-export async function createPostLikePostWriter(args: Record<string, unknown>, userId: string): Promise<string | null> {
+export async function createPostLikePostWriter(args: Record<string, unknown>, userId: string, sessionId?: string): Promise<string | null> {
   const title = String(args.title || "").trim();
   let content = String(args.content || "");
   const postType = args.postType === "page" ? "page" : "post";
@@ -292,6 +293,7 @@ export async function createPostLikePostWriter(args: Record<string, unknown>, us
       slug: args.slug ? String(args.slug) : undefined,
       postType,
     });
+    await recordCreated({ userId, sessionId, site, postId: result.wpPostId, tool: "create_post", postType, title: result.title, url: result.permalink });
     const check = result.permalinkCheck;
     const linkReport = check.ok
       ? "Link check: OK — the address matches the title."
@@ -576,6 +578,7 @@ async function processRow(row: ScheduledRow) {
         slug: result.slug,
         postType: row.postType === "page" ? "page" : "post",
       });
+      await recordCreated({ userId: row.userId, site, postId: published.wpPostId, tool: "schedule_posts", postType: row.postType, title: published.title, url: published.permalink });
       const problem = published.permalinkCheck.ok ? null : `Link needs a look: ${published.permalinkCheck.problems.join(" ")}`;
       const imageNote = result.imageStatus && result.imageStatus !== "done" && result.imageStatus !== "none"
         ? ` Images: ${result.imageStatus}${result.imageError ? ` (${result.imageError})` : ""}.` : "";

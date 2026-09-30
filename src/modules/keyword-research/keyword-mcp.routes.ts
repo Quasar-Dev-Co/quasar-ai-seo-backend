@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import { requireAuth } from "../auth/auth.middleware.js";
 import { keywordMcpService } from "./keyword-mcp.service.js";
+import { listChanges, revertChange } from "./mcp-history.js";
 import { aiProviderService } from "../ai-provider/ai-provider.service.js";
 import fs from "fs";
 import multer from "multer";
@@ -308,5 +309,29 @@ keywordMcpRouter.get("/pending-post-briefs/:briefId", requireAuth, async (reques
     response.json({ brief });
   } catch (err) {
     response.status(500).json({ message: err instanceof Error ? err.message : "Failed to get brief" });
+  }
+});
+
+// ─── Change history: what the chat changed on the website, and undo ───
+
+keywordMcpRouter.get("/changes", requireAuth, async (request: Request, response: Response) => {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    const sessionId = typeof request.query.sessionId === "string" && request.query.sessionId ? request.query.sessionId : undefined;
+    const limit = Number(request.query.limit) || 60;
+    response.json({ changes: await listChanges(request.user.sub, { sessionId, limit }) });
+  } catch (err) {
+    response.status(500).json({ message: err instanceof Error ? err.message : "Could not load the history." });
+  }
+});
+
+keywordMcpRouter.post("/changes/:id/revert", requireAuth, async (request: Request, response: Response) => {
+  if (!request.user) { response.status(401).json({ message: "Not authenticated." }); return; }
+  try {
+    const force = (request.body as { force?: boolean } | undefined)?.force === true;
+    const result = await revertChange(request.user.sub, String(request.params.id), force);
+    response.status(result.ok || result.needsConfirm ? 200 : 400).json(result);
+  } catch (err) {
+    response.status(500).json({ ok: false, message: err instanceof Error ? err.message : "Could not undo this change." });
   }
 });

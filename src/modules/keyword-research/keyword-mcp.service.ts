@@ -18,6 +18,7 @@ import { mcpCallTool, mcpListTools } from "../mcp-connections/mcp-client.js";
 import { attachmentImageDataUrl } from "../../lib/mcp-chat-attachments.js";
 import { setUsageSession } from "../../lib/ai-usage.js";
 import { applySlugAfterCreate, checkLiveUrl, chooseSlug, inspectPermalink, slugify } from "../../lib/permalink.js";
+import { HISTORY_TOOLS, beginChange, commitChange, looksFailed, recordCreated } from "./mcp-history.js";
 import {
   PUBLISHING_TOOLS,
   createPostLikePostWriter,
@@ -3123,7 +3124,7 @@ async function executeFixSeo(args: Record<string, unknown>, userId: string): Pro
     if (siteId) {
       site = await prisma.wordPressSite.findFirst({ where: { id: siteId, userId, connected: true } });
     } else {
-      site = await findConnectedSite(userId);
+      site = await findConnectedSite(userId, String(args.siteUrl || "").trim() || undefined);
     }
     if (!site) return "No connected WordPress site found.";
 
@@ -3523,7 +3524,7 @@ async function executeSearchMedia(args: Record<string, unknown>, userId: string)
 
 // ─── Content CRUD Executors ───
 
-async function executeCreatePost(args: Record<string, unknown>, userId: string): Promise<string> {
+async function executeCreatePost(args: Record<string, unknown>, userId: string, sessionId?: string): Promise<string> {
   const siteId = String(args.siteId || "");
   const title = String(args.title || "");
   const content = String(args.content || "");
@@ -3535,7 +3536,7 @@ async function executeCreatePost(args: Record<string, unknown>, userId: string):
   // Draft / publish / scheduled posts go through the same path as the Post Writer
   // (schema, clean link, permalink check, AI images). Pending/private use the plain path below.
   try {
-    const viaPostWriter = await createPostLikePostWriter(args, userId);
+    const viaPostWriter = await createPostLikePostWriter(args, userId, sessionId);
     if (viaPostWriter !== null) return viaPostWriter;
   } catch (err) {
     return `Create ${postType} error: ${err instanceof Error ? err.message : "Unknown error"}`;
@@ -3592,6 +3593,7 @@ async function executeCreatePost(args: Record<string, unknown>, userId: string):
       status: String(post.status || status),
     });
     const url = slugSet.finalPermalink || slugSet.permalink || post.permalink || "N/A";
+    if (Number(post.id)) await recordCreated({ userId, sessionId, site, postId: Number(post.id), tool: "create_post", postType, title, url: String(url) });
     const linkReport = check.ok
       ? `Link check: OK — the address matches the title.`
       : `Link check: PROBLEM — ${check.problems.join(" ")} Tell the user and suggest a fix.`;
@@ -3612,7 +3614,7 @@ async function executeUpdatePost(args: Record<string, unknown>, userId: string):
       const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
       site = sites.find((s) => s.id === siteId);
     } else {
-      site = await findConnectedSite(userId);
+      site = await findConnectedSite(userId, String(args.siteUrl || "").trim() || undefined);
     }
     if (!site) return "No connected WordPress site found.";
 
@@ -3681,7 +3683,7 @@ async function executeUpdateCustomRender(args: Record<string, unknown>, userId: 
       const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
       site = sites.find((s) => s.id === siteId);
     } else {
-      site = await findConnectedSite(userId);
+      site = await findConnectedSite(userId, String(args.siteUrl || "").trim() || undefined);
     }
     if (!site) return "No connected WordPress site found.";
 
@@ -3799,7 +3801,7 @@ async function executePublishContent(args: Record<string, unknown>, userId: stri
       const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
       site = sites.find((s) => s.id === siteId);
     } else {
-      site = await findConnectedSite(userId);
+      site = await findConnectedSite(userId, String(args.siteUrl || "").trim() || undefined);
     }
     if (!site) return "No connected WordPress site found.";
 
@@ -3845,7 +3847,7 @@ async function executeScheduleContent(args: Record<string, unknown>, userId: str
       const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
       site = sites.find((s) => s.id === siteId);
     } else {
-      site = await findConnectedSite(userId);
+      site = await findConnectedSite(userId, String(args.siteUrl || "").trim() || undefined);
     }
     if (!site) return "No connected WordPress site found.";
 
@@ -5579,6 +5581,15 @@ export const keywordMcpService = {
         let result = "";
         let file: FileResult | undefined;
 
+        // The website this tool will act on, so its previous state can be saved for undo.
+        const resolveToolSite = async () => {
+          const wantedId = String(args.siteId || "");
+          if (wantedId) return prisma.wordPressSite.findFirst({ where: { id: wantedId, userId, connected: true } });
+          return findConnectedSite(userId, String(args.siteUrl || siteUrl || "").trim() || undefined);
+        };
+        if (HISTORY_TOOLS.has(toolName) && !args.siteUrl && siteUrl) args.siteUrl = siteUrl;
+        const pendingChange = HISTORY_TOOLS.has(toolName) ? await beginChange(toolName, args, userId, resolveToolSite) : null;
+
         try {
           // Auto-assign the target website from the session to tool calls if omitted
           if (siteUrl) {
@@ -5595,6 +5606,8 @@ export const keywordMcpService = {
               toolName === "delete_post" ||
               toolName === "publish_content" ||
               toolName === "schedule_content" ||
+              toolName === "update_custom_render" ||
+              toolName === "fix_seo" ||
               toolName === "search_media" ||
               toolName === "get_media"
             )) {
@@ -5721,7 +5734,7 @@ export const keywordMcpService = {
           } else if (toolName === "cancel_scheduled_posts") {
             result = await executeCancelScheduledPosts(args, userId);
           } else if (toolName === "create_post") {
-            result = await executeCreatePost(args, userId);
+            result = await executeCreatePost(args, userId, sessionId);
           } else if (toolName === "update_post") {
             result = await executeUpdatePost(args, userId);
           } else if (toolName === "delete_post") {
@@ -5765,6 +5778,13 @@ export const keywordMcpService = {
           }
         } catch (err) {
           result = `Tool error: ${err instanceof Error ? err.message : "Unknown"}`;
+        }
+
+        if (pendingChange && !looksFailed(result)) await commitChange(pendingChange, { userId, sessionId });
+        if (toolName === "publish_landing_page" && !looksFailed(result)) {
+          const pageId = Number(result.match(/Page ID:\s*(\d+)/)?.[1] || 0);
+          const pageSite = pageId ? await resolveToolSite().catch(() => null) : null;
+          if (pageId && pageSite) await recordCreated({ userId, sessionId, site: pageSite, postId: pageId, tool: "publish_landing_page", postType: "page", title: String(args.pageTitle || "Landing page") });
         }
 
         allToolCalls.push({ name: toolName, args, result: result.slice(0, 200) });
