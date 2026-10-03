@@ -160,50 +160,54 @@ insightsRouter.get("/users/:userId", requireSuperUser, async (request: Request, 
   }
 });
 
-insightsRouter.get("/users", requireSuperUser, async (request: Request, response: Response) => {
-  const days = parseDays(request.query.days);
-  try {
-    const users = await prisma.user.findMany({
-      select: { id: true, name: true, email: true, role: true, createdAt: true },
-      orderBy: { createdAt: "asc" },
-      take: 200,
-    });
-    const rows: Array<{ user: (typeof users)[number]; insights: Insights }> = [];
-    for (let i = 0; i < users.length; i += 5) {
-      const chunk = users.slice(i, i + 5);
-      const done = await Promise.all(chunk.map(async (user) => ({ user, insights: await computeInsights(user.id, days) })));
-      rows.push(...done);
-    }
-    const list = rows.map(({ user, insights }) => ({
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      role: user.role,
-      lastActiveAt: insights.lastActiveAt,
-      activeMinutes: insights.totals.activeMinutes,
-      tokens: insights.totals.tokens,
-      aiCalls: insights.totals.aiCalls,
-      distinctTools: insights.totals.distinctTools,
-      toolCalls: insights.totals.toolCalls,
-      chats: insights.totals.chats,
-      costUsd: insights.costUsd,
-      topWebsite: insights.websites.find((w) => w.minutes > 0)?.name ?? null,
-      topTool: insights.tools[0]?.name ?? null,
-      topArea: insights.byFeature[0]?.feature ?? null,
-    })).sort((a, b) => b.tokens - a.tokens || b.activeMinutes - a.activeMinutes);
+/** Everyone's activity, busiest first. Also used by the admin MCP server. */
+export async function computeTeamInsights(days: number) {
+  const users = await prisma.user.findMany({
+    select: { id: true, name: true, email: true, role: true, createdAt: true },
+    orderBy: { createdAt: "asc" },
+    take: 200,
+  });
+  const rows: Array<{ user: (typeof users)[number]; insights: Insights }> = [];
+  for (let i = 0; i < users.length; i += 5) {
+    const chunk = users.slice(i, i + 5);
+    const done = await Promise.all(chunk.map(async (user) => ({ user, insights: await computeInsights(user.id, days) })));
+    rows.push(...done);
+  }
+  const list = rows.map(({ user, insights }) => ({
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    lastActiveAt: insights.lastActiveAt,
+    activeMinutes: insights.totals.activeMinutes,
+    tokens: insights.totals.tokens,
+    aiCalls: insights.totals.aiCalls,
+    distinctTools: insights.totals.distinctTools,
+    toolCalls: insights.totals.toolCalls,
+    chats: insights.totals.chats,
+    costUsd: insights.costUsd,
+    topWebsite: insights.websites.find((w) => w.minutes > 0)?.name ?? null,
+    topTool: insights.tools[0]?.name ?? null,
+    topArea: insights.byFeature[0]?.feature ?? null,
+  })).sort((a, b) => b.tokens - a.tokens || b.activeMinutes - a.activeMinutes);
 
-    response.json({
-      days,
-      totals: {
-        users: list.length,
-        activeUsers: list.filter((u) => u.tokens > 0 || u.activeMinutes > 0 || u.toolCalls > 0).length,
-        tokens: list.reduce((s, u) => s + u.tokens, 0),
-        activeMinutes: list.reduce((s, u) => s + u.activeMinutes, 0),
-        toolCalls: list.reduce((s, u) => s + u.toolCalls, 0),
-        costUsd: list.reduce((s, u) => s + u.costUsd, 0),
-      },
-      users: list,
-    });
+  return {
+    days,
+    totals: {
+      users: list.length,
+      activeUsers: list.filter((u) => u.tokens > 0 || u.activeMinutes > 0 || u.toolCalls > 0).length,
+      tokens: list.reduce((s, u) => s + u.tokens, 0),
+      activeMinutes: list.reduce((s, u) => s + u.activeMinutes, 0),
+      toolCalls: list.reduce((s, u) => s + u.toolCalls, 0),
+      costUsd: list.reduce((s, u) => s + u.costUsd, 0),
+    },
+    users: list,
+  };
+}
+
+insightsRouter.get("/users", requireSuperUser, async (request: Request, response: Response) => {
+  try {
+    response.json(await computeTeamInsights(parseDays(request.query.days)));
   } catch (error) {
     response.status(500).json({ message: error instanceof Error ? error.message : "Could not load team activity." });
   }

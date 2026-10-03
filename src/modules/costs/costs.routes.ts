@@ -36,37 +36,42 @@ function sums(t = ""): string {
 }
 const SUMS = sums();
 
+/** Spend between two dates, by day, model, feature and person. Also used by the admin MCP server. */
+export async function computeCostSummary(from: Date, to: Date) {
+  const where = `WHERE "createdAt" >= $1 AND "createdAt" <= $2`;
+  const [totals] = plain(await prisma.$queryRawUnsafe<Row[]>(`SELECT ${SUMS} FROM "AiUsageLog" ${where}`, from, to));
+  const byDay = plain(await prisma.$queryRawUnsafe<Row[]>(
+    `SELECT to_char(date_trunc('day', "createdAt" AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS "day", ${SUMS}
+     FROM "AiUsageLog" ${where} GROUP BY 1 ORDER BY 1`, from, to));
+  const byModel = plain(await prisma.$queryRawUnsafe<Row[]>(
+    `SELECT "provider", "model", ${SUMS}, array_agg(DISTINCT "costSource") AS "costSources"
+     FROM "AiUsageLog" ${where} GROUP BY 1, 2 ORDER BY "costUsd" DESC, "calls" DESC`, from, to));
+  const byFeature = plain(await prisma.$queryRawUnsafe<Row[]>(
+    `SELECT "feature", ${SUMS} FROM "AiUsageLog" ${where} GROUP BY 1 ORDER BY "costUsd" DESC`, from, to));
+  const byUser = plain(await prisma.$queryRawUnsafe<Row[]>(
+    `SELECT l."userId", u."name", u."email", ${sums("l.")}
+     FROM "AiUsageLog" l LEFT JOIN "User" u ON u."id" = l."userId"
+     ${where.replace(/"createdAt"/g, 'l."createdAt"')} GROUP BY 1, 2, 3 ORDER BY "costUsd" DESC`, from, to));
+  const recent = plain(await prisma.$queryRawUnsafe<Row[]>(
+    `SELECT l."createdAt", l."feature", l."provider", l."model", l."kind", l."inputTokens", l."cachedTokens",
+            l."outputTokens", l."reasoningTokens", l."costUsd", l."costSource", u."email"
+     FROM "AiUsageLog" l LEFT JOIN "User" u ON u."id" = l."userId"
+     ${where.replace(/"createdAt"/g, 'l."createdAt"')} ORDER BY l."createdAt" DESC LIMIT 100`, from, to));
+
+  // Price currently applied to each model, so the table can show the rate.
+  const models = await Promise.all(byModel.map(async (m) => {
+    if (m.provider === "dataforseo") return { ...m, price: null };
+    const price = await priceFor(String(m.model), String(m.provider));
+    return { ...m, price };
+  }));
+
+  return { from, to, totals, byDay, byModel: models, byFeature, byUser, recent };
+}
+
 costsRouter.get("/summary", async (request: Request, response: Response) => {
   const { from, to } = range(request);
   try {
-    const where = `WHERE "createdAt" >= $1 AND "createdAt" <= $2`;
-    const [totals] = plain(await prisma.$queryRawUnsafe<Row[]>(`SELECT ${SUMS} FROM "AiUsageLog" ${where}`, from, to));
-    const byDay = plain(await prisma.$queryRawUnsafe<Row[]>(
-      `SELECT to_char(date_trunc('day', "createdAt" AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS "day", ${SUMS}
-       FROM "AiUsageLog" ${where} GROUP BY 1 ORDER BY 1`, from, to));
-    const byModel = plain(await prisma.$queryRawUnsafe<Row[]>(
-      `SELECT "provider", "model", ${SUMS}, array_agg(DISTINCT "costSource") AS "costSources"
-       FROM "AiUsageLog" ${where} GROUP BY 1, 2 ORDER BY "costUsd" DESC, "calls" DESC`, from, to));
-    const byFeature = plain(await prisma.$queryRawUnsafe<Row[]>(
-      `SELECT "feature", ${SUMS} FROM "AiUsageLog" ${where} GROUP BY 1 ORDER BY "costUsd" DESC`, from, to));
-    const byUser = plain(await prisma.$queryRawUnsafe<Row[]>(
-      `SELECT l."userId", u."name", u."email", ${sums("l.")}
-       FROM "AiUsageLog" l LEFT JOIN "User" u ON u."id" = l."userId"
-       ${where.replace(/"createdAt"/g, 'l."createdAt"')} GROUP BY 1, 2, 3 ORDER BY "costUsd" DESC`, from, to));
-    const recent = plain(await prisma.$queryRawUnsafe<Row[]>(
-      `SELECT l."createdAt", l."feature", l."provider", l."model", l."kind", l."inputTokens", l."cachedTokens",
-              l."outputTokens", l."reasoningTokens", l."costUsd", l."costSource", u."email"
-       FROM "AiUsageLog" l LEFT JOIN "User" u ON u."id" = l."userId"
-       ${where.replace(/"createdAt"/g, 'l."createdAt"')} ORDER BY l."createdAt" DESC LIMIT 100`, from, to));
-
-    // Price currently applied to each model, so the table can show the rate.
-    const models = await Promise.all(byModel.map(async (m) => {
-      if (m.provider === "dataforseo") return { ...m, price: null };
-      const price = await priceFor(String(m.model), String(m.provider));
-      return { ...m, price };
-    }));
-
-    response.json({ from, to, totals, byDay, byModel: models, byFeature, byUser, recent });
+    response.json(await computeCostSummary(from, to));
   } catch (error) {
     response.status(500).json({ message: error instanceof Error ? error.message : "Could not load costs." });
   }

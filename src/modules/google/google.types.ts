@@ -28,3 +28,13 @@ export interface GoogleStatusResponse {
   scopes: string[];
   connectedAt: string | null;
 }
+
+export class GoogleServiceError extends Error {
+  statusCode: number;
+
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.name = "GoogleServiceError";
+    this.statusCode = statusCode;
+  }
+}

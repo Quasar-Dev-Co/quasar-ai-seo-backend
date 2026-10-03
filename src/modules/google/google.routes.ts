@@ -1,6 +1,9 @@
 import { Router } from "express";
 
 import {
+  accountsListController,
+  accountRemoveController,
+  accountPrimaryController,
   connectController,
   callbackController,
   statusController,
@@ -33,6 +36,9 @@ googleRouter.get("/connect", requireAuth, requireSuperUser, connectController);
 googleRouter.get("/callback", callbackController);
 googleRouter.get("/status", requireAuth, statusController);
 googleRouter.post("/disconnect", requireAuth, requireSuperUser, disconnectController);
+googleRouter.get("/accounts", requireAuth, accountsListController);
+googleRouter.delete("/accounts/:accountId", requireAuth, requireSuperUser, accountRemoveController);
+googleRouter.post("/accounts/:accountId/primary", requireAuth, requireSuperUser, accountPrimaryController);
 googleRouter.get("/search-console/sites", requireAuth, searchConsoleSitesController);
 googleRouter.get("/search-console/analytics", requireAuth, searchConsoleAnalyticsController);
 googleRouter.get("/search-console/daily", requireAuth, searchConsoleDailyController);

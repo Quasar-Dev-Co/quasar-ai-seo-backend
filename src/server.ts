@@ -5,6 +5,8 @@ import { startImageGenerationWorker } from "./queues/image-generation.queue.js";
 import { ensureChangeTable } from "./modules/keyword-research/mcp-history.js";
 import { startScheduledPostRunner } from "./modules/keyword-research/mcp-publishing.js";
 import { ensureUsageTables, installUsageTracking } from "./lib/ai-usage.js";
+import { ensureGoogleAccountTable } from "./modules/google/google-accounts.js";
+import { ensureMcpKeyTable } from "./modules/admin-mcp/mcp-keys.js";
 
 installUsageTracking();
 ensureUsageTables().catch((error) => logger.error({ error }, "Could not create API usage tables"));
@@ -14,6 +16,8 @@ const app = createApp();
 startImageGenerationWorker();
 startScheduledPostRunner();
 ensureChangeTable().catch((error) => logger.error({ error }, "Could not create the change history table"));
+ensureGoogleAccountTable().catch((error) => logger.error({ error }, "Could not create the Google accounts table"));
+ensureMcpKeyTable().catch((error) => logger.error({ error }, "Could not create the MCP access key table"));
 
 app.listen(env.PORT, () => {
   logger.info(

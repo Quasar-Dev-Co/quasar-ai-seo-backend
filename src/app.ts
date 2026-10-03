@@ -27,6 +27,7 @@ import { cronRouter } from "./modules/cron/cron.routes.js";
 import { workspaceRouter } from "./modules/workspace/workspace.routes.js";
 import { costsRouter } from "./modules/costs/costs.routes.js";
 import { insightsRouter } from "./modules/insights/insights.routes.js";
+import { adminMcpRouter, mcpServerRouter } from "./modules/admin-mcp/admin-mcp.routes.js";
 import { featureForPath, runWithUsageContext } from "./lib/ai-usage.js";
 
 const require = createRequire(import.meta.url);
@@ -48,6 +49,13 @@ export function createApp() {
     crossOriginResourcePolicy: false,
     crossOriginEmbedderPolicy: false,
   }));
+
+  // MCP server for outside AI apps. It is mounted before the site's CORS rule
+  // because it is authenticated by an access key, not cookies, so any origin
+  // may call it; and before the request logger because apps that only take a
+  // URL put the key in ?key=, which must not be logged.
+  app.use("/mcp", cors(), express.json({ limit: "1mb" }), mcpServerRouter);
+
   app.use(
     cors({
       origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
@@ -111,6 +119,7 @@ export function createApp() {
   app.use("/api/workspace", workspaceRouter);
   app.use("/api/costs", costsRouter);
   app.use("/api/insights", insightsRouter);
+  app.use("/api/admin-mcp", adminMcpRouter);
 
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (error instanceof AuthError) {

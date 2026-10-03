@@ -1,9 +1,24 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { googleRepository } from "./google.repository.js";
-import { GOOGLE_SCOPES, type GoogleStatusResponse } from "./google.types.js";
+import {
+  accessTokenFor,
+  listGoogleAccounts,
+  primaryOf,
+  removeAllGoogleAccounts,
+  removeGoogleAccount,
+  revokeAtGoogle,
+  servicesOf,
+  setPrimaryGoogleAccount,
+  toPublic,
+  upsertGoogleAccount,
+  type GoogleAccountRow,
+} from "./google-accounts.js";
+import { GOOGLE_SCOPES, GoogleServiceError, type GoogleStatusResponse } from "./google.types.js";
+
+export { GoogleServiceError } from "./google.types.js";
 
 function mapSheetStatus(value?: string): "todo" | "in_progress" | "review" | "done" {
   const v = value?.toLowerCase().trim() ?? "";
@@ -176,73 +191,158 @@ async function addTaskSheetBanding(
   ]);
 }
 
-async function getValidAccessToken(userId: string): Promise<string> {
-  const conn = await googleRepository.getConnection(userId);
-  if (!conn) {
+/** Sheets and other single-account features use the primary Google account. */
+async function getValidAccessToken(_userId: string): Promise<string> {
+  const primary = primaryOf(await listGoogleAccounts());
+  if (!primary) {
     throw new GoogleServiceError("Google account not connected.", 404);
   }
-
-  // Check if token is expired and refresh if needed
-  if (conn.tokenExpiry.getTime() <= Date.now() + 60000) {
-    if (!conn.refreshToken) {
-      throw new GoogleServiceError("Token expired and no refresh token available. Please reconnect.", 401);
-    }
-
-    if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) {
-      const refreshRes = await fetch("https://oauth2.googleapis.com/token", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          client_id: env.GOOGLE_CLIENT_ID,
-          client_secret: env.GOOGLE_CLIENT_SECRET,
-          refresh_token: conn.refreshToken,
-          grant_type: "refresh_token",
-        }),
-      });
-
-      if (refreshRes.ok) {
-        const refreshed = (await refreshRes.json()) as {
-          access_token: string;
-          expires_in: number;
-        };
-        await googleRepository.upsertConnection({
-          userId,
-          email: conn.email,
-          accessToken: refreshed.access_token,
-          refreshToken: conn.refreshToken,
-          tokenExpiry: new Date(Date.now() + refreshed.expires_in * 1000),
-          scope: conn.scope,
-        });
-        return refreshed.access_token;
-      }
-    }
-
-    throw new GoogleServiceError("Token expired. Please reconnect your Google account.", 401);
-  }
-
-  return conn.accessToken;
+  return accessTokenFor(primary);
 }
 
-export class GoogleServiceError extends Error {
-  statusCode: number;
+// Which account can see each Search Console site and Analytics property,
+// learned from the last listing of every account.
+const OWNER_TTL_MS = 10 * 60 * 1000;
+const owners = new Map<string, { accountId: string; at: number }>();
+const siteOwnerKey = (siteUrl: string) => `sc:${siteUrl}`;
+const propertyOwnerKey = (propertyId: string) => `ga:${propertyId}`;
 
-  constructor(message: string, statusCode = 400) {
-    super(message);
-    this.name = "GoogleServiceError";
-    this.statusCode = statusCode;
-  }
+function rememberOwner(key: string, accountId: string) {
+  owners.set(key, { accountId, at: Date.now() });
 }
 
-function buildAuthUrl(state: string): string {
+/**
+ * The account to use for one site or property: the one the caller named, else
+ * the one known to see it, else the primary. With one account there is no choice.
+ */
+async function accountFor(
+  kind: "site" | "property",
+  id: string,
+  accountId?: string,
+): Promise<GoogleAccountRow> {
+  const accounts = await listGoogleAccounts();
+  if (accounts.length === 0) throw new GoogleServiceError("Google account not connected.", 404);
+  if (accountId) {
+    const named = accounts.find((a) => a.id === accountId);
+    if (named) return named;
+  }
+  if (accounts.length === 1) return accounts[0];
+
+  const key = kind === "site" ? siteOwnerKey(id) : propertyOwnerKey(id);
+  let owner = owners.get(key);
+  if (!owner || Date.now() - owner.at > OWNER_TTL_MS) {
+    await (kind === "site" ? learnSiteOwners(accounts) : learnPropertyOwners(accounts));
+    owner = owners.get(key);
+  }
+  return accounts.find((a) => a.id === owner?.accountId) ?? primaryOf(accounts)!;
+}
+
+async function tokenForSite(siteUrl: string, accountId?: string): Promise<string> {
+  return accessTokenFor(await accountFor("site", siteUrl, accountId));
+}
+
+async function tokenForProperty(propertyId: string, accountId?: string): Promise<string> {
+  return accessTokenFor(await accountFor("property", propertyId, accountId));
+}
+
+const PERMISSION_RANK: Record<string, number> = {
+  siteOwner: 4,
+  siteFullUser: 3,
+  siteRestrictedUser: 2,
+  siteUnverifiedUser: 1,
+};
+
+async function fetchSearchConsoleSites(accessToken: string): Promise<Array<{ siteUrl: string; permissionLevel: string }>> {
+  const res = await fetch("https://www.googleapis.com/webmasters/v3/sites", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    logger.error({ errText }, "Search Console API failed");
+    throw new GoogleServiceError("Failed to fetch Search Console sites.", 502);
+  }
+  const data = (await res.json()) as { siteEntry?: Array<{ siteUrl: string; permissionLevel: string }> };
+  return (data.siteEntry ?? []).map((s) => ({ siteUrl: s.siteUrl, permissionLevel: s.permissionLevel }));
+}
+
+/**
+ * Runs `load` for every account that has `scope`, in parallel. One failing
+ * account is skipped so the others still show; if all fail, the first error is thrown.
+ */
+async function forEachAccount<T>(
+  accounts: GoogleAccountRow[],
+  scope: "searchConsole" | "analytics",
+  load: (account: GoogleAccountRow, accessToken: string) => Promise<T[]>,
+): Promise<Array<{ account: GoogleAccountRow; items: T[] }>> {
+  const usable = accounts.filter((a) => servicesOf(a)[scope]);
+  const results = await Promise.all(usable.map(async (account) => {
+    try {
+      return { account, items: await load(account, await accessTokenFor(account)) };
+    } catch (error) {
+      logger.warn({ error, email: account.email, scope }, "Skipping a Google account that failed to load");
+      return { account, error };
+    }
+  }));
+  const ok = results.filter((r): r is { account: GoogleAccountRow; items: T[] } => "items" in r);
+  if (ok.length === 0 && results.length > 0) throw (results[0] as { error: unknown }).error;
+  return ok;
+}
+
+async function learnSiteOwners(accounts: GoogleAccountRow[]): Promise<void> {
+  await forEachAccount(accounts, "searchConsole", async (account, token) => {
+    const sites = await fetchSearchConsoleSites(token);
+    for (const site of sites) rememberOwner(siteOwnerKey(site.siteUrl), account.id);
+    return sites;
+  }).catch(() => undefined);
+}
+
+async function learnPropertyOwners(accounts: GoogleAccountRow[]): Promise<void> {
+  await forEachAccount(accounts, "analytics", async (account, token) => {
+    const ids = (await listAccountSummaries(token))
+      .flatMap((summary) => (summary.propertySummaries ?? []).map((p) => p.property.replace("properties/", "")));
+    for (const id of ids) rememberOwner(propertyOwnerKey(id), account.id);
+    return ids;
+  }).catch(() => undefined);
+}
+
+// OAuth state is signed so a callback cannot be forged to plant a stranger's
+// Google account, and it expires so an old sign-in link cannot be replayed.
+const STATE_MAX_AGE_MS = 30 * 60 * 1000;
+
+function signState(payload: { userId: string; ts: number; addAccount: boolean }): string {
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signature = createHmac("sha256", env.JWT_SECRET).update(`google-oauth:${body}`).digest("base64url");
+  return `${body}.${signature}`;
+}
+
+function readState(state: string): { userId: string; ts: number; addAccount: boolean } {
+  const [body, signature] = state.split(".");
+  if (!body || !signature) throw new GoogleServiceError("Invalid OAuth state.", 400);
+  const expected = createHmac("sha256", env.JWT_SECRET).update(`google-oauth:${body}`).digest();
+  const given = Buffer.from(signature, "base64url");
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+    throw new GoogleServiceError("Invalid OAuth state.", 400);
+  }
+  const payload = JSON.parse(Buffer.from(body, "base64url").toString()) as { userId: string; ts: number; addAccount?: boolean };
+  if (Date.now() - payload.ts > STATE_MAX_AGE_MS) {
+    throw new GoogleServiceError("Google sign-in took too long. Please try again.", 400);
+  }
+  return { userId: payload.userId, ts: payload.ts, addAccount: payload.addAccount === true };
+}
+
+function buildAuthUrl(state: string, loginHint?: string): string {
   const params = new URLSearchParams({
     client_id: env.GOOGLE_CLIENT_ID ?? "",
     redirect_uri: env.GOOGLE_REDIRECT_URI,
     response_type: "code",
     scope: GOOGLE_SCOPES.join(" "),
     access_type: "offline",
-    prompt: "consent",
+    // Always show the account picker, so a second Google login can be added.
+    prompt: "select_account consent",
+    include_granted_scopes: "true",
     state,
   });
+  if (loginHint) params.set("login_hint", loginHint);
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
 }
 
@@ -312,7 +412,7 @@ async function listWebStreamUrls(accessToken: string, propertyId: string): Promi
 }
 
 export const googleService = {
-  getAuthUrl(userId: string): string {
+  getAuthUrl(userId: string, options: { addAccount?: boolean; loginHint?: string } = {}): string {
     if (!env.GOOGLE_CLIENT_ID) {
       throw new GoogleServiceError(
         "GOOGLE_CLIENT_ID is not configured. Set it in your .env file.",
@@ -320,21 +420,17 @@ export const googleService = {
       );
     }
 
-    const state = Buffer.from(
-      JSON.stringify({ userId, ts: Date.now() }),
-    ).toString("base64url");
-
-    return buildAuthUrl(state);
+    const state = signState({ userId, ts: Date.now(), addAccount: options.addAccount === true });
+    return buildAuthUrl(state, options.loginHint);
   },
 
+  /** Saves the Google login from the OAuth callback. Connecting never removes other accounts. */
   async handleCallback(code: string, state: string): Promise<string> {
     let userId: string;
     try {
-      const decoded = JSON.parse(
-        Buffer.from(state, "base64url").toString(),
-      ) as { userId: string; ts: number };
-      userId = decoded.userId;
-    } catch {
+      userId = readState(state).userId;
+    } catch (error) {
+      if (error instanceof GoogleServiceError) throw error;
       throw new GoogleServiceError("Invalid OAuth state.", 400);
     }
 
@@ -382,37 +478,44 @@ export const googleService = {
       };
     }
 
-    // Extract email from id_token if available
-    let googleEmail = userId;
+    // The Google login is identified by its email (or its stable id as a fallback).
+    let googleEmail = "";
+    let googleName: string | null = null;
     if (tokenData.id_token) {
       try {
         const payload = JSON.parse(
           Buffer.from(tokenData.id_token.split(".")[1], "base64url").toString(),
-        ) as { email?: string };
-        if (payload.email) googleEmail = payload.email;
+        ) as { email?: string; name?: string; sub?: string };
+        googleEmail = payload.email ?? (payload.sub ? `google-${payload.sub}` : "");
+        googleName = payload.name ?? null;
       } catch {
-        // keep fallback
+        // handled below
       }
     }
+    if (!googleEmail) googleEmail = `google-${userId}`;
 
-    await googleRepository.upsertConnection({
-      userId,
+    const account = await upsertGoogleAccount({
       email: googleEmail,
+      name: googleName,
       accessToken: tokenData.access_token,
       refreshToken: tokenData.refresh_token ?? "",
       tokenExpiry: new Date(Date.now() + (tokenData.expires_in ?? 3600) * 1000),
       scope: tokenData.scope,
+      connectedById: userId,
     });
+    owners.clear();
 
-    logger.info({ userId }, "Google account connected");
+    logger.info({ userId, email: account.email }, "Google account connected");
 
     return userId;
   },
 
-  async getStatus(userId: string): Promise<GoogleStatusResponse> {
-    const conn = await googleRepository.getConnection(userId);
+  /** One summary across every connected account, in the shape the app has always used. */
+  async getStatus(_userId: string): Promise<GoogleStatusResponse> {
+    const accounts = await listGoogleAccounts();
+    const primary = primaryOf(accounts);
 
-    if (!conn) {
+    if (!primary) {
       return {
         connected: false,
         email: null,
@@ -422,55 +525,70 @@ export const googleService = {
       };
     }
 
-    const scopes = conn.scope.split(" ");
-    const scopeNames = scopes.map((s: string) => s.split("/").pop() ?? s);
-
+    const all = accounts.map(servicesOf);
     return {
       connected: true,
-      email: conn.email,
+      email: primary.email,
       services: {
-        searchConsole: scopeNames.includes("webmasters.readonly"),
-        analytics: scopeNames.includes("analytics.readonly"),
-        sheets: scopeNames.includes("spreadsheets"),
+        searchConsole: all.some((s) => s.searchConsole),
+        analytics: all.some((s) => s.analytics),
+        sheets: all.some((s) => s.sheets),
       },
-      scopes: scopeNames,
-      connectedAt: conn.connectedAt.toISOString(),
+      scopes: [...new Set(accounts.flatMap((a) => toPublic(a).scopes))],
+      connectedAt: primary.connectedAt.toISOString(),
     };
   },
 
+  async listAccounts() {
+    return (await listGoogleAccounts()).map(toPublic);
+  },
+
+  async removeAccount(accountId: string): Promise<void> {
+    const removed = await removeGoogleAccount(accountId);
+    if (!removed) throw new GoogleServiceError("That Google account is not connected.", 404);
+    owners.clear();
+    await revokeAtGoogle(removed);
+    logger.info({ email: removed.email }, "Google account disconnected");
+  },
+
+  async setPrimaryAccount(accountId: string): Promise<void> {
+    if (!(await setPrimaryGoogleAccount(accountId))) {
+      throw new GoogleServiceError("That Google account is not connected.", 404);
+    }
+  },
+
+  /** Disconnects every Google account. */
   async disconnect(userId: string): Promise<void> {
-    const deleted = await googleRepository.deleteConnection(userId);
-    if (!deleted) {
+    const removed = await removeAllGoogleAccounts();
+    if (removed.length === 0) {
       throw new GoogleServiceError("No Google connection found.", 404);
     }
-    logger.info({ userId }, "Google account disconnected");
+    owners.clear();
+    await Promise.all(removed.map(revokeAtGoogle));
+    logger.info({ userId, count: removed.length }, "All Google accounts disconnected");
   },
 
-  async getSearchConsoleSites(userId: string) {
-    const accessToken = await getValidAccessToken(userId);
-    const res = await fetch("https://www.googleapis.com/webmasters/v3/sites", {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+  /**
+   * Sites from every connected account, each tagged with its account. A site
+   * shared with several accounts is listed once, from the account with the
+   * strongest permission.
+   */
+  async getSearchConsoleSites(_userId: string) {
+    const accounts = await listGoogleAccounts();
+    if (accounts.length === 0) throw new GoogleServiceError("Google account not connected.", 404);
 
-    if (!res.ok) {
-      const errText = await res.text();
-      logger.error({ errText }, "Search Console API failed");
-      throw new GoogleServiceError("Failed to fetch Search Console sites.", 502);
+    const loaded = await forEachAccount(accounts, "searchConsole", (_account, token) => fetchSearchConsoleSites(token));
+    const best = new Map<string, { siteUrl: string; permissionLevel: string; accountId: string; accountEmail: string }>();
+    for (const { account, items } of loaded) {
+      for (const site of items) {
+        const current = best.get(site.siteUrl);
+        if (!current || (PERMISSION_RANK[site.permissionLevel] ?? 0) > (PERMISSION_RANK[current.permissionLevel] ?? 0)) {
+          best.set(site.siteUrl, { ...site, accountId: account.id, accountEmail: account.email });
+        }
+      }
     }
-
-    const data = (await res.json()) as {
-      siteEntry?: Array<{
-        siteUrl: string;
-        permissionLevel: string;
-      }>;
-    };
-
-    return (data.siteEntry ?? [])
-      .map((s) => ({
-        siteUrl: s.siteUrl,
-        permissionLevel: s.permissionLevel,
-      }))
-      .sort((a, b) => a.siteUrl.localeCompare(b.siteUrl));
+    for (const site of best.values()) rememberOwner(siteOwnerKey(site.siteUrl), site.accountId);
+    return [...best.values()].sort((a, b) => a.siteUrl.localeCompare(b.siteUrl));
   },
 
   async getSearchConsoleAnalytics(
@@ -479,8 +597,9 @@ export const googleService = {
     startDate: string,
     endDate: string,
     searchType?: string,
+    accountId?: string,
   ) {
-    const accessToken = await getValidAccessToken(userId);
+    const accessToken = await tokenForSite(siteUrl, accountId);
     const body: Record<string, unknown> = {
       startDate,
       endDate,
@@ -533,8 +652,9 @@ export const googleService = {
     startDate: string,
     endDate: string,
     searchType?: string,
+    accountId?: string,
   ) {
-    const accessToken = await getValidAccessToken(userId);
+    const accessToken = await tokenForSite(siteUrl, accountId);
     const body: Record<string, unknown> = {
       startDate,
       endDate,
@@ -602,8 +722,9 @@ export const googleService = {
       }>;
       rowLimit?: number;
     },
+    accountId?: string,
   ) {
-    const accessToken = await getValidAccessToken(userId);
+    const accessToken = await tokenForSite(siteUrl, accountId);
     const body: Record<string, unknown> = {
       startDate,
       endDate,
@@ -672,8 +793,9 @@ export const googleService = {
     userId: string,
     siteUrl: string,
     inspectionUrl: string,
+    accountId?: string,
   ) {
-    const accessToken = await getValidAccessToken(userId);
+    const accessToken = await tokenForSite(siteUrl, accountId);
     const res = await fetch(
       "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect",
       {
@@ -732,8 +854,9 @@ export const googleService = {
   async getSitemaps(
     userId: string,
     siteUrl: string,
+    accountId?: string,
   ) {
-    const accessToken = await getValidAccessToken(userId);
+    const accessToken = await tokenForSite(siteUrl, accountId);
     const res = await fetch(
       `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/sitemaps`,
       {
@@ -781,8 +904,9 @@ export const googleService = {
     userId: string,
     siteUrl: string,
     feedpath: string,
+    accountId?: string,
   ) {
-    const accessToken = await getValidAccessToken(userId);
+    const accessToken = await tokenForSite(siteUrl, accountId);
     const res = await fetch(
       `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/sitemaps/${encodeURIComponent(feedpath)}`,
       {
@@ -811,8 +935,9 @@ export const googleService = {
     userId: string,
     siteUrl: string,
     feedpath: string,
+    accountId?: string,
   ) {
-    const accessToken = await getValidAccessToken(userId);
+    const accessToken = await tokenForSite(siteUrl, accountId);
     const res = await fetch(
       `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/sitemaps/${encodeURIComponent(feedpath)}`,
       {
@@ -830,38 +955,54 @@ export const googleService = {
     return { success: true };
   },
 
-  async getAnalyticsProperties(userId: string) {
-    const accessToken = await getValidAccessToken(userId);
-    const accounts = await listAccountSummaries(accessToken);
+  /** Properties from every connected account, each tagged with its account, listed once. */
+  async getAnalyticsProperties(_userId: string) {
+    const googleAccounts = await listGoogleAccounts();
+    if (googleAccounts.length === 0) throw new GoogleServiceError("Google account not connected.", 404);
 
-    const properties: Array<{
+    type Property = {
       propertyId: string;
       displayName: string;
       propertyType: string;
       industryCategory: string | null;
       websiteUrls: string[];
-    }> = [];
-    for (const account of accounts) {
-      for (const p of account.propertySummaries ?? []) {
-        properties.push({
-          propertyId: p.property.replace("properties/", ""),
-          displayName: p.displayName,
-          propertyType: p.propertyType ?? "PROPERTY_TYPE_UNSPECIFIED",
-          industryCategory: null,
-          websiteUrls: [],
-        });
+      accountId: string;
+      accountEmail: string;
+    };
+    const seen = new Set<string>();
+    const loaded = await forEachAccount(googleAccounts, "analytics", async (account, accessToken) => {
+      const summaries = await listAccountSummaries(accessToken);
+      const properties: Property[] = [];
+      for (const summary of summaries) {
+        for (const p of summary.propertySummaries ?? []) {
+          const propertyId = p.property.replace("properties/", "");
+          if (seen.has(propertyId)) continue;
+          seen.add(propertyId);
+          properties.push({
+            propertyId,
+            displayName: p.displayName,
+            propertyType: p.propertyType ?? "PROPERTY_TYPE_UNSPECIFIED",
+            industryCategory: null,
+            websiteUrls: [],
+            accountId: account.id,
+            accountEmail: account.email,
+          });
+        }
       }
-    }
 
-    // Each web stream keeps its own URL, including www and non-www variants.
-    const chunkSize = 6;
-    for (let i = 0; i < properties.length; i += chunkSize) {
-      const chunk = properties.slice(i, i + chunkSize);
-      await Promise.all(chunk.map(async (property) => {
-        property.websiteUrls = await listWebStreamUrls(accessToken, property.propertyId);
-      }));
-    }
+      // Each web stream keeps its own URL, including www and non-www variants.
+      const chunkSize = 6;
+      for (let i = 0; i < properties.length; i += chunkSize) {
+        const chunk = properties.slice(i, i + chunkSize);
+        await Promise.all(chunk.map(async (property) => {
+          property.websiteUrls = await listWebStreamUrls(accessToken, property.propertyId);
+        }));
+      }
+      return properties;
+    });
 
+    const properties = loaded.flatMap((r) => r.items);
+    for (const property of properties) rememberOwner(propertyOwnerKey(property.propertyId), property.accountId);
     properties.sort((a, b) => a.displayName.localeCompare(b.displayName));
     return properties;
   },
@@ -871,8 +1012,9 @@ export const googleService = {
     propertyId: string,
     startDate: string,
     endDate: string,
+    accountId?: string,
   ) {
-    const accessToken = await getValidAccessToken(userId);
+    const accessToken = await tokenForProperty(propertyId, accountId);
     const res = await fetch(
       `https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runReport`,
       {
@@ -971,8 +1113,9 @@ export const googleService = {
       orderBys?: Array<{ metric: { metricName: string }; desc: boolean }>;
       limit?: number;
     },
+    accountId?: string,
   ) {
-    const accessToken = await getValidAccessToken(userId);
+    const accessToken = await tokenForProperty(propertyId, accountId);
 
     const dateRanges: Array<{ startDate: string; endDate: string }> = [
       { startDate: options.startDate, endDate: options.endDate },
@@ -1057,8 +1200,9 @@ export const googleService = {
   async getRealtimeReport(
     userId: string,
     propertyId: string,
+    accountId?: string,
   ) {
-    const accessToken = await getValidAccessToken(userId);
+    const accessToken = await tokenForProperty(propertyId, accountId);
     const res = await fetch(
       `https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runRealtimeReport`,
       {

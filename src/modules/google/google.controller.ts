@@ -3,6 +3,22 @@ import type { Request, Response } from "express";
 import { env } from "../../config/env.js";
 import { googleService, GoogleServiceError } from "./google.service.js";
 
+/** Which Google account to use, when the app says (query string for GET, body for POST). */
+function accountIdOf(request: Request): string | undefined {
+  const fromQuery = request.query.accountId;
+  if (typeof fromQuery === "string" && fromQuery) return fromQuery;
+  const fromBody = (request.body as { accountId?: unknown } | undefined)?.accountId;
+  return typeof fromBody === "string" && fromBody ? fromBody : undefined;
+}
+
+function sendError(response: Response, error: unknown) {
+  if (error instanceof GoogleServiceError) {
+    response.status(error.statusCode).json({ message: error.message });
+    return;
+  }
+  response.status(500).json({ message: "Internal server error." });
+}
+
 export async function connectController(request: Request, response: Response) {
   if (!request.user) {
     response.status(401).json({ message: "Not authenticated." });
@@ -10,7 +26,11 @@ export async function connectController(request: Request, response: Response) {
   }
 
   try {
-    const authUrl = googleService.getAuthUrl(request.user.sub);
+    const { addAccount, loginHint } = request.query as { addAccount?: string; loginHint?: string };
+    const authUrl = googleService.getAuthUrl(request.user.sub, {
+      addAccount: addAccount === "1" || addAccount === "true",
+      loginHint: loginHint || undefined,
+    });
     response.json({ authUrl });
   } catch (error) {
     if (error instanceof GoogleServiceError) {
@@ -81,6 +101,32 @@ export async function disconnectController(request: Request, response: Response)
   }
 }
 
+export async function accountsListController(_request: Request, response: Response) {
+  try {
+    response.json({ accounts: await googleService.listAccounts() });
+  } catch (error) {
+    sendError(response, error);
+  }
+}
+
+export async function accountRemoveController(request: Request, response: Response) {
+  try {
+    await googleService.removeAccount(String(request.params.accountId));
+    response.json({ success: true });
+  } catch (error) {
+    sendError(response, error);
+  }
+}
+
+export async function accountPrimaryController(request: Request, response: Response) {
+  try {
+    await googleService.setPrimaryAccount(String(request.params.accountId));
+    response.json({ success: true });
+  } catch (error) {
+    sendError(response, error);
+  }
+}
+
 export async function searchConsoleSitesController(request: Request, response: Response) {
   if (!request.user) {
     response.status(401).json({ message: "Not authenticated." });
@@ -124,6 +170,7 @@ export async function searchConsoleAnalyticsController(request: Request, respons
       startDate,
       endDate,
       searchType,
+      accountIdOf(request),
     );
     response.json({ rows });
   } catch (error) {
@@ -160,6 +207,7 @@ export async function searchConsoleDailyController(request: Request, response: R
       startDate,
       endDate,
       searchType,
+      accountIdOf(request),
     );
     response.json({ rows });
   } catch (error) {
@@ -212,6 +260,7 @@ export async function analyticsDataController(request: Request, response: Respon
       propertyId,
       startDate,
       endDate,
+      accountIdOf(request),
     );
     response.json(data);
   } catch (error) {
@@ -469,6 +518,7 @@ export async function searchConsoleDimensionController(request: Request, respons
         filters: parsedFilters,
         rowLimit: rowLimit ? parseInt(rowLimit, 10) : 1000,
       },
+      accountIdOf(request),
     );
     response.json({ rows });
   } catch (error) {
@@ -501,6 +551,7 @@ export async function urlInspectionController(request: Request, response: Respon
       request.user.sub,
       siteUrl,
       inspectionUrl,
+      accountIdOf(request),
     );
     response.json({ inspectionResult: result });
   } catch (error) {
@@ -526,7 +577,7 @@ export async function sitemapsListController(request: Request, response: Respons
   }
 
   try {
-    const sitemaps = await googleService.getSitemaps(request.user.sub, siteUrl);
+    const sitemaps = await googleService.getSitemaps(request.user.sub, siteUrl, accountIdOf(request));
     response.json({ sitemaps });
   } catch (error) {
     if (error instanceof GoogleServiceError) {
@@ -554,7 +605,7 @@ export async function sitemapSubmitController(request: Request, response: Respon
   }
 
   try {
-    const result = await googleService.submitSitemap(request.user.sub, siteUrl, feedpath);
+    const result = await googleService.submitSitemap(request.user.sub, siteUrl, feedpath, accountIdOf(request));
     response.json(result);
   } catch (error) {
     if (error instanceof GoogleServiceError) {
@@ -582,7 +633,7 @@ export async function sitemapDeleteController(request: Request, response: Respon
   }
 
   try {
-    const result = await googleService.deleteSitemap(request.user.sub, siteUrl, feedpath);
+    const result = await googleService.deleteSitemap(request.user.sub, siteUrl, feedpath, accountIdOf(request));
     response.json(result);
   } catch (error) {
     if (error instanceof GoogleServiceError) {
@@ -651,6 +702,7 @@ export async function analyticsReportController(request: Request, response: Resp
         orderBys,
         limit: limit ? parseInt(limit, 10) : 50,
       },
+      accountIdOf(request),
     );
     response.json(result);
   } catch (error) {
@@ -676,7 +728,7 @@ export async function analyticsRealtimeController(request: Request, response: Re
   }
 
   try {
-    const result = await googleService.getRealtimeReport(request.user.sub, propertyId);
+    const result = await googleService.getRealtimeReport(request.user.sub, propertyId, accountIdOf(request));
     response.json(result);
   } catch (error) {
     if (error instanceof GoogleServiceError) {
