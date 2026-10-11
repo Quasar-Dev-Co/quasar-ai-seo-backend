@@ -27,6 +27,7 @@ import {
   executeListScheduledPosts,
   executeSchedulePosts,
 } from "./mcp-publishing.js";
+import { PATCH_CONTENT_TOOLS, executePatchPostContent } from "./mcp-patch-content.js";
 import * as cheerio from "cheerio";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -365,6 +366,7 @@ interface FileResult {
 
 const TOOLS = [
   ...(PUBLISHING_TOOLS as unknown as Array<{ type: string; function: { name: string; description: string; parameters: Record<string, unknown> } }>),
+  ...(PATCH_CONTENT_TOOLS as unknown as Array<{ type: string; function: { name: string; description: string; parameters: Record<string, unknown> } }>),
   {
     type: "function",
     function: {
@@ -4328,11 +4330,20 @@ When the user wants to copy design from an existing website:
 When the user wants to manage content on their connected WordPress site:
 1. Call list_wp_posts or list_wp_pages to see existing content
 2. Call create_post to create new posts/pages
-3. Call update_post to edit existing posts/pages
+3. Call update_post to edit existing posts/pages (whole fields only — for small edits use patch_post_content, see below)
 4. Call delete_post to remove posts/pages
 5. Call search_media to find images in the WordPress media library
 6. Call update_custom_render to enable custom HTML/CSS/JS rendering on a post/page
 7. Call get_post_meta and update_post_meta to manage SEO metadata
+
+## SMALL EDITS TO EXISTING POSTS — patch_post_content (CRITICAL)
+
+When the user wants to add a sentence, add an internal link, or change a small part of an existing post or page, use patch_post_content. NEVER rewrite the whole body with update_post for this: that can lose formatting, blocks, images, tables, links and schema.
+1. Call patch_post_content with only post_id to see the post's paragraphs.
+2. Pick the paragraph the user means and copy an exact sentence (or the whole paragraph) from that list into find_text. If the user only described it ("the paragraph about townhouse layouts"), choose the best match from the list.
+3. Call again with insert_after or insert_before (text may contain a link: <a href="https://…">anchor</a>) and/or link_text + link_url to link existing words. Use dry_run: true first when the user wants to review, or when you are unsure which paragraph is meant.
+4. Several posts → one patch_post_content call per post. Write inserted text in the post's own language.
+5. Report what the tool says: what was added, and whether it is visible on the live page. If it fails, tell the user why — do not fall back to update_post.
 
 ## IMAGES FOR POSTS AND PAGES — AI IMAGES BY DEFAULT
 
@@ -4380,7 +4391,7 @@ Before creating a landing page or enabling custom render on ANY page, you MUST:
 
 ## IMPORTANT: siteId IS OPTIONAL — DO NOT ASK THE USER FOR IT
 
-For ALL WordPress tools (create_post, update_post, delete_post, get_content, publish_content,
+For ALL WordPress tools (create_post, update_post, patch_post_content, delete_post, get_content, publish_content,
 schedule_content, get_site_info, list_categories, list_tags, get_revisions, get_media,
 search_media, update_custom_render, get_global_render, update_global_render, fix_seo):
 - The \`siteId\` parameter is OPTIONAL.
@@ -5441,7 +5452,7 @@ export const keywordMcpService = {
     const effectiveTools = mcpCtx
       ? [
           ...TOOLS.filter(
-            (t: any) => !WP_DOMAIN_TOOLS.has(t?.function?.name),
+            (t: any) => !WP_DOMAIN_TOOLS.has(t?.function?.name) && !mcpCtx.remoteToolNames.has(t?.function?.name),
           ),
           ...mcpCtx.remoteTools.map((t) => ({
             type: "function",
@@ -5737,6 +5748,9 @@ export const keywordMcpService = {
             result = await executeCreatePost(args, userId, sessionId);
           } else if (toolName === "update_post") {
             result = await executeUpdatePost(args, userId);
+          } else if (toolName === "patch_post_content") {
+            const connectedSites = await prisma.wordPressSite.count({ where: { userId, connected: true } });
+            result = await executePatchPostContent(args, await resolveToolSite(), connectedSites);
           } else if (toolName === "delete_post") {
             result = await executeDeletePost(args, userId);
           } else if (toolName === "update_custom_render") {

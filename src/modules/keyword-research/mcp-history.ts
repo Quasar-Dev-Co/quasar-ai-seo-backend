@@ -3,12 +3,13 @@ import fs from "node:fs";
 
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
+import { hasCoreAuth, writeRawContent } from "../../lib/wp-core.js";
 
 // Change history for MCP Chat: before the chat edits a post, page or saved content
 // file, the old state is saved here. Any change can then be undone from the History
 // panel. Undoing is itself recorded (with the state it replaced), so an undo can be
 // undone too and nothing is ever lost. It uses only routes the WordPress plugin
-// already had, so sites do not need a plugin update.
+// already had (plus core WordPress for the post body), so sites do not need a plugin update.
 
 type SiteRow = NonNullable<Awaited<ReturnType<typeof prisma.wordPressSite.findFirst>>>;
 export type SiteResolver = () => Promise<SiteRow | null>;
@@ -53,11 +54,12 @@ export type ChangeRow = {
 const MAX_SNAPSHOT_BYTES = 3 * 1024 * 1024;
 
 export const HISTORY_TOOLS = new Set([
-  "update_post", "update_post_meta", "fix_seo", "update_custom_render", "publish_content", "schedule_content", "update_content_page",
+  "update_post", "patch_post_content", "update_post_meta", "fix_seo", "update_custom_render", "publish_content", "schedule_content", "update_content_page",
 ]);
 
 const TOOL_LABEL: Record<string, string> = {
   update_post: "Edited post",
+  patch_post_content: "Edited part of a post",
   update_post_meta: "Changed title, link or SEO fields",
   fix_seo: "Fixed SEO",
   update_custom_render: "Changed custom page design",
@@ -158,9 +160,19 @@ async function writeSnapshot(site: SiteRow, postId: number, snap: PostSnapshot):
   const notes: string[] = [];
   const restorableStatus = ["publish", "draft", "pending", "private", "future"].includes(snap.status) ? snap.status : "draft";
 
+  // The body goes back through core WordPress when possible: the plugin's update route
+  // filters the whole body (wp_kses_post), which could strip markup the old version had.
+  let contentRestored = false;
+  if (hasCoreAuth(site)) {
+    const core = await writeRawContent(site, postId, snap.postType || "post", snap.content).catch(() => null);
+    contentRestored = !!core?.ok;
+  }
   const patch = await fetch(api(site, `/posts/${postId}`), {
     method: "PATCH", headers: hdr(site), signal: timeout(),
-    body: JSON.stringify({ title: snap.title, content: snap.content, excerpt: snap.excerpt, status: restorableStatus === "future" ? "draft" : restorableStatus }),
+    body: JSON.stringify({
+      title: snap.title, ...(contentRestored ? {} : { content: snap.content }), excerpt: snap.excerpt,
+      status: restorableStatus === "future" ? "draft" : restorableStatus,
+    }),
   });
   if (!patch.ok) throw new Error(`WordPress refused the restore (HTTP ${patch.status}).`);
 
@@ -219,7 +231,7 @@ export async function beginChange(tool: string, args: Record<string, unknown>, u
       const content = fs.readFileSync(file.filePath, "utf-8");
       return { type: "file", tool, before: { fileId, fileName: file.fileName, content } };
     }
-    const postId = Number(args.postId || 0);
+    const postId = Number(args.postId || args.post_id || 0);
     if (!postId) return null;
     const site = await resolveSite();
     if (!site) return null;
