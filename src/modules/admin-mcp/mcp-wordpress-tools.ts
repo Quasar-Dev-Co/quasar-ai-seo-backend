@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { prisma } from "../../lib/prisma.js";
 import { runWordPressTool } from "../keyword-research/keyword-mcp.service.js";
+import { looksFailed } from "../keyword-research/mcp-history.js";
 import { tool, type McpTool } from "./mcp-tools.js";
 
 // WordPress tools for the admin MCP server: an outside agent (Claude, ChatGPT,
@@ -40,6 +41,8 @@ async function run(internal: string, args: { site: string } & Record<string, unk
   const { site: address, ...rest } = args;
   const target = await findSite(address);
   const text = await runWordPressTool(internal, { ...rest, ...extra }, target);
+  // A failed action is returned as an MCP error, so an agent can't mistake it for success.
+  if (looksFailed(text) || /^No connected WordPress site/i.test(text)) throw new Error(`${target.siteUrl}: ${text}`);
   return { site: target.siteUrl, result: text };
 }
 
@@ -103,6 +106,7 @@ Every WordPress tool takes "site" (the site's address). Start with wp_list_sites
 ## Limits
 - Plugins can be listed (wp_list_plugins) but not installed, updated or switched on/off — the user does that in WordPress → Plugins.
 - Pages built with Elementor or with a Quasar custom page design can't be edited with wp_patch_post_content (it explains why).
+- Custom page designs (wp_update_custom_render) accept HTML and CSS; WordPress filters the HTML (removed tags are reported) and JavaScript / <head> code are not accepted through this connection — say so when a reply mentions it. Needs plugin 2.2.1+.
 - Tools marked as changing the site need an access key with "manage" access.
 - The site needs the Quasar AI SEO plugin 2.2.0 or newer for paragraph edits, menus, setup, media editing, plugins and backups; tools say so when a site is older.`;
 
@@ -120,7 +124,7 @@ export const WORDPRESS_TOOLS: McpTool[] = [
     name: "wp_list_sites",
     title: "List connected WordPress sites",
     description:
-      "All WordPress sites connected to Quasar (address, name, last sync). Every other wp_ tool needs one of these addresses as \"site\". Use this first when the user names a site, to check it is connected.",
+      "All WordPress sites connected to Quasar (address, name, who connected it). Every other wp_ tool needs one of these addresses as \"site\". Use this first when the user names a site, to check it is connected. lastPostListSync is only when Quasar last copied the site's post list for its own pages — the wp_ tools always talk to the live site, so an old date does not matter for them.",
     input: z.object({}),
     run: async () => {
       const sites = await prisma.wordPressSite.findMany({
@@ -131,7 +135,7 @@ export const WORDPRESS_TOOLS: McpTool[] = [
       const seen = new Set<string>();
       return sites
         .filter((s) => (seen.has(host(s.siteUrl)) ? false : (seen.add(host(s.siteUrl)), true)))
-        .map((s) => ({ site: s.siteUrl, name: s.siteName, lastSyncAt: s.lastSyncAt, connectedBy: s.user.email }));
+        .map((s) => ({ site: s.siteUrl, name: s.siteName, lastPostListSync: s.lastSyncAt, connectedBy: s.user.email }));
     },
   }),
   tool({
@@ -345,7 +349,7 @@ export const WORDPRESS_TOOLS: McpTool[] = [
     name: "wp_delete_post",
     title: "Move a post to the trash",
     description:
-      "Moves a post or page to the WordPress trash (it can be restored in WordPress → Trash). Needs confirm: true after the user agreed — say first which post (ID and title) will be removed. Permanent deletion is not offered here.",
+      "Moves a post or page to the WordPress trash (it can be restored in WordPress → Trash, or with Undo in Quasar's History). Needs confirm: true after the user agreed — say first which post (ID and title) will be removed. Permanent deletion is not offered here.",
     input: z.object({ site, post_id: postId, confirm }),
     access: "manage",
     destructive: true,
@@ -565,13 +569,14 @@ export const WORDPRESS_TOOLS: McpTool[] = [
     name: "wp_update_custom_render",
     title: "Set a custom page design",
     description:
-      "Replaces a page's theme layout with your own HTML/CSS/JS (custom render). When enabled, visitors see this HTML instead of the post body — always send the complete page body in html; enabling without html gives a blank page. Choose header_type/footer_type from wp_get_render_settings and tell the user what will show. Recorded in History with Undo.",
+      "Replaces a page's theme layout with your own HTML and CSS (custom render, stored for the site's Custom Web Render). When enabled, visitors see this HTML instead of the post body — always send the complete page body in html (enabling a page that has no HTML is refused). Choose header_type/footer_type from wp_get_render_settings and tell the user what will show.\n" +
+      "Limits of the dashboard connection: the HTML goes through WordPress's post filter — the reply lists any tags it removed (for example svg, form, iframe); JavaScript is not accepted. Tell the user when the reply mentions either; those parts can be added in WordPress (Custom Web Render) or through the site's own Custom Web Render MCP connection. Needs plugin 2.2.1+ (older plugins are reported, nothing is claimed). Recorded in History with Undo.",
     input: z.object({
       site,
       post_id: postId,
       html: z.string().optional().describe("Complete page body HTML."),
       css: z.string().optional(),
-      js: z.string().optional(),
+      js: z.string().optional().describe("Not accepted through the dashboard connection; the reply says it was ignored."),
       enabled: z.boolean().optional().describe("Default true; false switches custom design off (the normal post body shows again)."),
       header_type: z.enum(["global", "custom", "elementor", "theme", "extracted", "none"]).optional(),
       footer_type: z.enum(["global", "custom", "elementor", "theme", "extracted", "none"]).optional(),
@@ -587,12 +592,12 @@ export const WORDPRESS_TOOLS: McpTool[] = [
   tool({
     name: "wp_update_global_render",
     title: "Set site-wide header/footer for custom designs",
-    description: "Sets the site-wide header, footer and head code (or their source) used by every custom-designed page. Affects many pages at once — read wp_get_render_settings first and confirm the plan with the user.",
+    description: "Sets the site-wide header and footer (or their source: custom, elementor, theme, extracted) used by every custom-designed page. Affects many pages at once — read wp_get_render_settings first and confirm the plan with the user. Header/footer HTML goes through WordPress's post filter (removed tags are reported); <head> code is not accepted through the dashboard connection. Needs plugin 2.2.1+.",
     input: z.object({
       site,
       header: z.string().optional(),
       footer: z.string().optional(),
-      head: z.string().optional().describe("Code for <head> (meta tags, styles)."),
+      head: z.string().optional().describe("Not accepted through the dashboard connection; the reply says it was ignored."),
       header_type: z.enum(["custom", "elementor", "theme", "extracted"]).optional(),
       footer_type: z.enum(["custom", "elementor", "theme", "extracted"]).optional(),
       header_elementor_id: z.number().int().optional(),

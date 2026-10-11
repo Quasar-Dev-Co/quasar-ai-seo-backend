@@ -55,12 +55,13 @@ export type ChangeRow = {
 const MAX_SNAPSHOT_BYTES = 3 * 1024 * 1024;
 
 export const HISTORY_TOOLS = new Set([
-  "update_post", "patch_post_content", "update_post_meta", "fix_seo", "update_custom_render", "publish_content", "schedule_content", "update_content_page",
+  "update_post", "patch_post_content", "delete_post", "update_post_meta", "fix_seo", "update_custom_render", "publish_content", "schedule_content", "update_content_page",
 ]);
 
 const TOOL_LABEL: Record<string, string> = {
   update_post: "Edited post",
   patch_post_content: "Edited part of a post",
+  delete_post: "Moved to trash",
   update_post_meta: "Changed title, link or SEO fields",
   fix_seo: "Fixed SEO",
   update_custom_render: "Changed custom page design",

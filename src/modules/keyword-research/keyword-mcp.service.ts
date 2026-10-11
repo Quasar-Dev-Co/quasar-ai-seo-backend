@@ -3659,12 +3659,27 @@ async function executeDeletePost(args: Record<string, unknown>, userId: string):
       const sites = await prisma.wordPressSite.findMany({ where: { userId, connected: true } });
       site = sites.find((s) => s.id === siteId);
     } else {
-      site = await findConnectedSite(userId);
+      site = await findConnectedSite(userId, String(args.siteUrl || "").trim() || undefined);
     }
     if (!site) return "No connected WordPress site found.";
 
-    await wordpressService.deletePost(userId, site.id, String(postId));
-    return `Post ${postId} ${force ? "permanently deleted" : "moved to trash"} successfully.`;
+    const base = `${site.siteUrl.replace(/\/+$/, "")}/wp-json/quasar-ai-seo/v1`;
+    const headers = { "X-Quasar-Token": site.token };
+    // Look the post up on the site itself (WordPress ID), so the reply can name it.
+    const meta = await fetch(`${base}/posts/${postId}/meta`, { headers, signal: AbortSignal.timeout(20_000) });
+    if (meta.status === 404) return `Failed: post ${postId} does not exist on ${site.siteUrl}.`;
+    const info = meta.ok ? (((await meta.json().catch(() => null)) as { meta?: { title?: string; post_type?: string; status?: string } } | null)?.meta ?? {}) : {};
+    if (info.status === "trash" && !force) return `Post ${postId} "${info.title ?? ""}" is already in the WordPress trash.`;
+
+    const res = await fetch(`${base}/posts/${postId}${force ? "?force=true" : ""}`, { method: "DELETE", headers, signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      return `Failed to delete ${info.post_type ?? "post"} ${postId} (HTTP ${res.status}): ${errText.slice(0, 200)}`;
+    }
+    const label = `${info.post_type === "page" ? "Page" : "Post"} ${postId}${info.title ? ` "${info.title}"` : ""}`;
+    return force
+      ? `${label} was permanently deleted.`
+      : `${label} was moved to the WordPress trash. It can be restored there (WordPress → Trash), or with Undo in the History panel.`;
   } catch (err) {
     return `Delete post error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
@@ -3675,10 +3690,6 @@ async function executeDeletePost(args: Record<string, unknown>, userId: string):
 async function executeUpdateCustomRender(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteId = String(args.siteId || "");
   const postId = Number(args.postId || 0);
-  const html = String(args.html || "");
-  const css = String(args.css || "");
-  const js = String(args.js || "");
-  const enabled = args.enabled !== false;
   if (!postId) return "Error: postId is required";
 
   try {
@@ -3691,20 +3702,38 @@ async function executeUpdateCustomRender(args: Record<string, unknown>, userId: 
     }
     if (!site) return "No connected WordPress site found.";
 
-    // Try the plugin's custom render endpoint
-    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}/custom-render`, {
+    const body: Record<string, unknown> = { enabled: args.enabled !== false };
+    if (args.html !== undefined) body.html = String(args.html);
+    if (args.css !== undefined) body.css = String(args.css);
+    if (args.js !== undefined && String(args.js).trim()) body.js = String(args.js);
+    if (args.headerType) body.header_type = String(args.headerType);
+    if (args.footerType) body.footer_type = String(args.footerType);
+    if (args.headerElementorId !== undefined) body.header_elementor_id = Number(args.headerElementorId);
+    if (args.footerElementorId !== undefined) body.footer_elementor_id = Number(args.footerElementorId);
+    if (args.useGlobalHeader !== undefined) body.use_global_header = args.useGlobalHeader === true;
+    if (args.useGlobalFooter !== undefined) body.use_global_footer = args.useGlobalFooter === true;
+
+    const res = await fetch(`${site.siteUrl.replace(/\/+$/, "")}/wp-json/quasar-ai-seo/v1/posts/${postId}/custom-render`, {
       method: "POST",
       headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
-      body: JSON.stringify({ html, css, js, enabled }),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
     });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      return `Failed to update custom render (HTTP ${res.status}): ${errText.slice(0, 200)}.\nThe WordPress plugin may not support custom render. Make sure the Quasar AI SEO plugin is updated.`;
+    const data = (await res.json().catch(() => null)) as {
+      message?: string; storage?: string; enabled?: boolean; html?: string; html_filtered?: boolean; removed_tags?: string[]; ignored?: string[];
+    } | null;
+    if (!res.ok) return `Failed to update the custom design (HTTP ${res.status}): ${data?.message ?? ""}`;
+    // Plugins before 2.2.1 store the design in fields the page renderer never reads.
+    if (data?.storage !== "custom-web-render") {
+      return `Failed: ${site.siteUrl} runs a Quasar AI SEO plugin older than 2.2.1, which saves custom designs where the page renderer does not read them, so the page would not change. Update the plugin to 2.2.1 (WordPress → Plugins → Add New → Upload Plugin → Replace current with uploaded), then run this again.`;
     }
-
-    const data = await res.json() as any;
-    return `Custom render ${enabled ? "enabled" : "disabled"} for post ${postId}.\nHTML: ${html.length} chars\nCSS: ${css.length} chars\nJS: ${js.length} chars\n${data.message || ""}`;
+    const lines = [
+      `Custom design ${data.enabled ? "is ON" : "is OFF"} for post ${postId}${data.enabled ? " — visitors now see this design instead of the theme layout" : ""}.`,
+      `Stored HTML: ${String(data.html ?? "").length} chars.`,
+    ];
+    if (data.html_filtered) lines.push(`WordPress removed some markup from the HTML (${(data.removed_tags ?? []).join(", ") || "unknown tags"}), so the page may look different from the design. Tell the user; such elements can only be added in WordPress (Custom Web Render) or through the site's own Custom Web Render MCP connection.`);
+    if (data.ignored?.includes("js")) lines.push("JavaScript was NOT saved: the dashboard connection does not accept scripts. Tell the user; it can be added in WordPress (Custom Web Render) or through the site's own Custom Web Render MCP connection.");
+    return lines.join("\n");
   } catch (err) {
     return `Custom render error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
@@ -3888,14 +3917,17 @@ async function executeGetGlobalRender(args: Record<string, unknown>, userId: str
     }
     if (!site) return "No connected WordPress site found.";
 
-    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/global-render`, {
+    const res = await fetch(`${site.siteUrl.replace(/\/+$/, "")}/wp-json/quasar-ai-seo/v1/global-render`, {
       headers: { "X-Quasar-Token": site.token },
+      signal: AbortSignal.timeout(20_000),
     });
-
     if (!res.ok) return `Failed to fetch global render (HTTP ${res.status}). The plugin may not support this feature.`;
 
-    const data = await res.json() as any;
-    return `Global Render Settings:
+    const data = await res.json() as Record<string, unknown>;
+    const old = data.storage !== "custom-web-render";
+    return `Global Render Settings${old ? " (from a plugin older than 2.2.1: these may not be the values the pages use — update the plugin to 2.2.1)" : ""}:
+Header source: ${data.header_type ?? "unknown"}${data.header_elementor_id ? ` (Elementor template ${data.header_elementor_id})` : ""}
+Footer source: ${data.footer_type ?? "unknown"}${data.footer_elementor_id ? ` (Elementor template ${data.footer_elementor_id})` : ""}
 Header HTML: ${String(data.header || "").slice(0, 2000)}
 Footer HTML: ${String(data.footer || "").slice(0, 2000)}
 Head Code: ${String(data.head || "").slice(0, 2000)}`;
@@ -3906,9 +3938,6 @@ Head Code: ${String(data.head || "").slice(0, 2000)}`;
 
 async function executeUpdateGlobalRender(args: Record<string, unknown>, userId: string): Promise<string> {
   const siteId = String(args.siteId || "");
-  const header = String(args.header || "");
-  const footer = String(args.footer || "");
-  const head = String(args.head || "");
 
   try {
     let site;
@@ -3920,24 +3949,32 @@ async function executeUpdateGlobalRender(args: Record<string, unknown>, userId: 
     }
     if (!site) return "No connected WordPress site found.";
 
-    const body: Record<string, string> = {};
-    if (header) body.header = header;
-    if (footer) body.footer = footer;
-    if (head) body.head = head;
+    const body: Record<string, unknown> = {};
+    if (args.header !== undefined) body.header = String(args.header);
+    if (args.footer !== undefined) body.footer = String(args.footer);
+    if (args.head !== undefined && String(args.head).trim()) body.head = String(args.head);
+    if (args.headerType) body.header_type = String(args.headerType);
+    if (args.footerType) body.footer_type = String(args.footerType);
+    if (args.headerElementorId !== undefined) body.header_elementor_id = Number(args.headerElementorId);
+    if (args.footerElementorId !== undefined) body.footer_elementor_id = Number(args.footerElementorId);
+    if (!Object.keys(body).length) return "Error: nothing to change (give header, footer or their source).";
 
-    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/global-render`, {
+    const res = await fetch(`${site.siteUrl.replace(/\/+$/, "")}/wp-json/quasar-ai-seo/v1/global-render`, {
       method: "POST",
       headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
     });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      return `Failed to update global render (HTTP ${res.status}): ${errText.slice(0, 200)}`;
+    const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!res.ok) return `Failed to update global render (HTTP ${res.status}): ${String(data?.message ?? "")}`;
+    if (data?.storage !== "custom-web-render") {
+      return `Failed: ${site.siteUrl} runs a Quasar AI SEO plugin older than 2.2.1, which saves the site-wide header/footer where the page renderer does not read them. Update the plugin to 2.2.1, then run this again.`;
     }
-
-    const data = await res.json() as any;
-    return `Global render updated.\nHeader: ${header.length} chars\nFooter: ${footer.length} chars\nHead: ${head.length} chars\n${data.message || ""}`;
+    const lines = [`Global render updated. Header source: ${data.header_type}, footer source: ${data.footer_type}. Header ${String(data.header ?? "").length} chars, footer ${String(data.footer ?? "").length} chars.`];
+    const removed = (data.removed_tags as string[] | undefined) ?? [];
+    if (data.html_filtered) lines.push(`WordPress removed some markup (${removed.join(", ") || "unknown tags"}). Tell the user; such elements can only be added in WordPress (Custom Web Render) or through the site's own Custom Web Render MCP connection.`);
+    if ((data.ignored as string[] | undefined)?.includes("head")) lines.push("Head code was NOT saved: the dashboard connection does not accept <head> code (scripts, meta tags). It can be added in WordPress (Custom Web Render) or through the site's own Custom Web Render MCP connection.");
+    return lines.join("\n");
   } catch (err) {
     return `Update global render error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
