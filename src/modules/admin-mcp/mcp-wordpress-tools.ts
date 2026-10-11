@@ -569,7 +569,7 @@ export const WORDPRESS_TOOLS: McpTool[] = [
     name: "wp_update_custom_render",
     title: "Set a custom page design",
     description:
-      "Replaces a page's theme layout with your own HTML and CSS (custom render, stored for the site's Custom Web Render). When enabled, visitors see this HTML instead of the post body — always send the complete page body in html (enabling a page that has no HTML is refused). Choose header_type/footer_type from wp_get_render_settings and tell the user what will show.\n" +
+      "Replaces a page's theme layout with your own HTML and CSS (custom render, stored for the site's Custom Web Render). When enabled, visitors see this HTML instead of the post body — always send the complete page body in html (enabling a page that has no HTML is refused). Choose header_type/footer_type from wp_get_render_settings (\"global\" = the site-wide setting); choosing one also switches the header/footer on (use_global_header / use_global_footer). The reply says whether a header and footer will show. Put styles in css, not in <style> tags inside html (WordPress removes those).\n" +
       "Limits of the dashboard connection: the HTML goes through WordPress's post filter — the reply lists any tags it removed (for example svg, form, iframe); JavaScript is not accepted. Tell the user when the reply mentions either; those parts can be added in WordPress (Custom Web Render) or through the site's own Custom Web Render MCP connection. Needs plugin 2.2.1+ (older plugins are reported, nothing is claimed). Recorded in History with Undo.",
     input: z.object({
       site,
@@ -582,11 +582,18 @@ export const WORDPRESS_TOOLS: McpTool[] = [
       footer_type: z.enum(["global", "custom", "elementor", "theme", "extracted", "none"]).optional(),
       header_elementor_id: z.number().int().optional(),
       footer_elementor_id: z.number().int().optional(),
+      use_global_header: z.boolean().optional().describe(
+        "Show a header on this page. The page renderer shows NO header unless this is on, whatever header_type says. Defaults to true when you pass a header_type other than \"none\" (and false for \"none\"); pass it to change only this switch.",
+      ),
+      use_global_footer: z.boolean().optional().describe(
+        "Show a footer on this page. The page renderer shows NO footer unless this is on, whatever footer_type says. Defaults to true when you pass a footer_type other than \"none\" (and false for \"none\"); pass it to change only this switch.",
+      ),
     }),
     access: "manage",
     run: (a) => run("update_custom_render", { site: a.site }, {
       postId: a.post_id, html: a.html, css: a.css, js: a.js, enabled: a.enabled,
       headerType: a.header_type, footerType: a.footer_type, headerElementorId: a.header_elementor_id, footerElementorId: a.footer_elementor_id,
+      useGlobalHeader: a.use_global_header, useGlobalFooter: a.use_global_footer,
     }),
   }),
   tool({

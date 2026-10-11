@@ -1017,8 +1017,8 @@ const TOOLS = [
           headerElementorId: { type: "number", description: "Elementor template ID to use as the header (only when headerType is 'elementor')" },
           footerType: { type: "string", enum: ["global", "custom", "elementor", "theme", "extracted", "none"], description: "Footer source for this page — same options as headerType. Requires the MCP connection." },
           footerElementorId: { type: "number", description: "Elementor template ID to use as the footer (only when footerType is 'elementor')" },
-          useGlobalHeader: { type: "boolean", description: "Include the site-wide global header code on this page" },
-          useGlobalFooter: { type: "boolean", description: "Include the site-wide global footer code on this page" },
+          useGlobalHeader: { type: "boolean", description: "Show a header on this page (from headerType, or the site-wide setting). Without it the page has NO header. Set automatically to true when you pass a headerType other than 'none'." },
+          useGlobalFooter: { type: "boolean", description: "Show a footer on this page (from footerType, or the site-wide setting). Without it the page has NO footer. Set automatically to true when you pass a footerType other than 'none'." },
         },
         required: ["postId"],
       },
@@ -3710,8 +3710,12 @@ async function executeUpdateCustomRender(args: Record<string, unknown>, userId: 
     if (args.footerType) body.footer_type = String(args.footerType);
     if (args.headerElementorId !== undefined) body.header_elementor_id = Number(args.headerElementorId);
     if (args.footerElementorId !== undefined) body.footer_elementor_id = Number(args.footerElementorId);
-    if (args.useGlobalHeader !== undefined) body.use_global_header = args.useGlobalHeader === true;
-    if (args.useGlobalFooter !== undefined) body.use_global_footer = args.useGlobalFooter === true;
+    // The page renderer shows a header/footer only when its "use" switch is on, whatever the
+    // source. Choosing a source therefore switches it on (and "none" off) unless told otherwise.
+    const useHeader = args.useGlobalHeader !== undefined ? args.useGlobalHeader === true : args.headerType ? String(args.headerType) !== "none" : undefined;
+    const useFooter = args.useGlobalFooter !== undefined ? args.useGlobalFooter === true : args.footerType ? String(args.footerType) !== "none" : undefined;
+    if (useHeader !== undefined) body.use_global_header = useHeader;
+    if (useFooter !== undefined) body.use_global_footer = useFooter;
 
     const res = await fetch(`${site.siteUrl.replace(/\/+$/, "")}/wp-json/quasar-ai-seo/v1/posts/${postId}/custom-render`, {
       method: "POST",
@@ -3721,6 +3725,7 @@ async function executeUpdateCustomRender(args: Record<string, unknown>, userId: 
     });
     const data = (await res.json().catch(() => null)) as {
       message?: string; storage?: string; enabled?: boolean; html?: string; html_filtered?: boolean; removed_tags?: string[]; ignored?: string[];
+      use_global_header?: boolean; use_global_footer?: boolean; header_type?: string; footer_type?: string;
     } | null;
     if (!res.ok) return `Failed to update the custom design (HTTP ${res.status}): ${data?.message ?? ""}`;
     // Plugins before 2.2.1 store the design in fields the page renderer never reads.
@@ -3730,6 +3735,7 @@ async function executeUpdateCustomRender(args: Record<string, unknown>, userId: 
     const lines = [
       `Custom design ${data.enabled ? "is ON" : "is OFF"} for post ${postId}${data.enabled ? " — visitors now see this design instead of the theme layout" : ""}.`,
       `Stored HTML: ${String(data.html ?? "").length} chars.`,
+      `Header: ${data.use_global_header ? `shown (source: ${data.header_type || "global"})` : "not shown"}. Footer: ${data.use_global_footer ? `shown (source: ${data.footer_type || "global"})` : "not shown"}.`,
     ];
     if (data.html_filtered) lines.push(`WordPress removed some markup from the HTML (${(data.removed_tags ?? []).join(", ") || "unknown tags"}), so the page may look different from the design. Tell the user; such elements can only be added in WordPress (Custom Web Render) or through the site's own Custom Web Render MCP connection.`);
     if (data.ignored?.includes("js")) lines.push("JavaScript was NOT saved: the dashboard connection does not accept scripts. Tell the user; it can be added in WordPress (Custom Web Render) or through the site's own Custom Web Render MCP connection.");
