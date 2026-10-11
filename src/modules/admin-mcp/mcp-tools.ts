@@ -8,26 +8,35 @@ import { computeInsights, computeTeamInsights } from "../insights/insights.route
 import { ensureChangeTable } from "../keyword-research/mcp-history.js";
 import { ensureScheduledPostTable } from "../keyword-research/mcp-publishing.js";
 
-// The tools the admin MCP server offers. All read-only. Each runs as the admin
-// who made the access key and uses the same functions as the app's own pages.
+// The tools the admin MCP server offers here are all read-only. Each runs as the
+// admin who made the access key and uses the same functions as the app's own pages.
+// The WordPress tools (some of which change sites) are in mcp-wordpress-tools.ts.
 // Keep names and descriptions in step with PLANNED_MCP_TOOLS in the frontend
 // (quasaraiseo/lib/admin-mcp-api.ts).
 
 export type McpToolContext = { userId: string; email: string };
+
+export type McpToolAnnotations = { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean };
 
 export interface McpTool {
   name: string;
   title: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** "manage" tools change WordPress sites and need a key with manage access. Default "read". */
+  access: "read" | "manage";
+  annotations: McpToolAnnotations;
   run(args: unknown, ctx: McpToolContext): Promise<unknown>;
 }
 
-function tool<S extends z.ZodType>(def: {
+export function tool<S extends z.ZodType>(def: {
   name: string;
   title: string;
   description: string;
   input: S;
+  access?: "read" | "manage";
+  destructive?: boolean;
+  idempotent?: boolean;
   run: (args: z.output<S>, ctx: McpToolContext) => Promise<unknown>;
 }): McpTool {
   const { $schema: _schema, ...inputSchema } = z.toJSONSchema(def.input) as Record<string, unknown>;
@@ -37,6 +46,12 @@ function tool<S extends z.ZodType>(def: {
     title: def.title,
     description: def.description,
     inputSchema,
+    access: def.access ?? "read",
+    annotations: {
+      readOnlyHint: (def.access ?? "read") === "read",
+      destructiveHint: def.destructive === true,
+      idempotentHint: def.idempotent ?? (def.access ?? "read") === "read",
+    },
     run: (args, ctx) => def.run(def.input.parse(args ?? {}), ctx),
   };
 }

@@ -4,12 +4,19 @@ import { z } from "zod";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { requireAuth, requireSuperUser } from "../auth/auth.middleware.js";
-import { createMcpKey, listMcpKeys, revokeMcpKey, userForMcpKey } from "./mcp-keys.js";
-import { MCP_TOOLS, type McpToolContext } from "./mcp-tools.js";
+import { runWithUsageContext } from "../../lib/ai-usage.js";
+import { createMcpKey, listMcpKeys, revokeMcpKey, userForMcpKey, type McpAccess } from "./mcp-keys.js";
+import { MCP_TOOLS as DATA_TOOLS, type McpTool, type McpToolContext } from "./mcp-tools.js";
+import { WORDPRESS_TOOLS } from "./mcp-wordpress-tools.js";
+
+const MCP_TOOLS: McpTool[] = [...DATA_TOOLS, ...WORDPRESS_TOOLS];
+const toolsFor = (access: McpAccess) => MCP_TOOLS.filter((t) => access === "manage" || t.access === "read");
 
 // The admin MCP server: Claude, ChatGPT, Cursor or any MCP client connects to
-// POST /mcp with an access key and can read analytics, team activity,
-// schedules and more. Keys are managed by the admin under /api/admin-mcp.
+// POST /mcp with an access key. Every key can read analytics, team activity,
+// schedules and the connected WordPress sites; keys with "manage" access can also
+// change those sites (posts, SEO fields, menus, media, setup, backups). Keys are
+// managed by the admin under /api/admin-mcp.
 
 const serverUrl = () => `${env.APP_URL.replace(/\/+$/, "")}/mcp`;
 
@@ -23,7 +30,7 @@ adminMcpRouter.get("/", async (_request: Request, response: Response) => {
     response.json({
       serverUrl: serverUrl(),
       keys: await listMcpKeys(),
-      tools: MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
+      tools: MCP_TOOLS.map((t) => ({ name: t.name, title: t.title, description: t.description, access: t.access })),
     });
   } catch (error) {
     response.status(500).json({ message: error instanceof Error ? error.message : "Could not load MCP access." });
@@ -33,6 +40,7 @@ adminMcpRouter.get("/", async (_request: Request, response: Response) => {
 const createKeySchema = z.object({
   name: z.string().trim().min(1, "Give the key a name.").max(80),
   expiresInDays: z.number().int().min(1).max(3650).nullable(),
+  access: z.enum(["read", "manage"]).default("read"),
 });
 
 adminMcpRouter.post("/keys", async (request: Request, response: Response) => {
@@ -43,7 +51,7 @@ adminMcpRouter.post("/keys", async (request: Request, response: Response) => {
   }
   try {
     const created = await createMcpKey({ ...parsed.data, createdById: request.user!.sub });
-    logger.info({ keyId: created.key?.id, by: request.user!.email }, "MCP access key created");
+    logger.info({ keyId: created.key?.id, access: parsed.data.access, by: request.user!.email }, "MCP access key created");
     response.status(201).json(created);
   } catch (error) {
     response.status(500).json({ message: error instanceof Error ? error.message : "Could not create the key." });
@@ -70,10 +78,17 @@ export const mcpServerRouter = Router();
 // Newest first; an unknown requested version gets the newest.
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS =
-  "Quasar AI SEO data, read-only. Start with list_websites to get each site's Search Console siteUrl and Analytics propertyId, " +
-  "then use search_console_report or analytics_report. team_activity shows who works the most; list_scheduled_posts shows what will be published. " +
-  "Dates are YYYY-MM-DD; reports default to the last 28 days.";
+function instructions(access: McpAccess): string {
+  const data =
+    "Quasar AI SEO: SEO data and the client WordPress sites connected to Quasar.\n" +
+    "Data: start with list_websites (Search Console siteUrl, Analytics propertyId, WordPress sites), then search_console_report or analytics_report. " +
+    "team_activity shows who works the most; list_scheduled_posts shows what will be published. Dates are YYYY-MM-DD; reports default to the last 28 days.\n";
+  const wp =
+    "WordPress: call quasar_guide first for the rules and step-by-step recipes. Every wp_ tool takes \"site\" (an address from wp_list_sites). " +
+    "Read before you write. For small edits to an existing post use wp_patch_post_content (dry_run first), never wp_update_post with the whole body. " +
+    "Deleting and hiding from search engines need confirm: true, sent only after the user agreed. Report exactly what each tool returned; edits can be undone in Quasar → MCP Chat → History.";
+  return data + wp + (access === "manage" ? "" : "\nThis access key is read-only: tools that change sites are not available. An admin can create a key with manage access in Quasar → Settings → MCP access.");
+}
 
 const RATE_LIMIT_PER_MINUTE = 120;
 const usage = new Map<string, { windowStart: number; count: number }>();
@@ -105,7 +120,7 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : "The tool failed.";
 }
 
-async function handleMessage(message: unknown, ctx: McpToolContext & { keyPrefix: string }): Promise<object | null> {
+async function handleMessage(message: unknown, ctx: McpToolContext & { keyPrefix: string; access: McpAccess }): Promise<object | null> {
   const msg = (message && typeof message === "object" ? message : {}) as JsonRpcMessage;
   // Replies the client sends back to us need no answer.
   if (msg.method === undefined && ("result" in msg || "error" in msg)) return null;
@@ -124,20 +139,20 @@ async function handleMessage(message: unknown, ctx: McpToolContext & { keyPrefix
       return reply({
         protocolVersion: typeof requested === "string" && PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "quasar-seo", title: "Quasar AI SEO", version: "1.0.0" },
-        instructions: INSTRUCTIONS,
+        serverInfo: { name: "quasar-seo", title: "Quasar AI SEO", version: "2.0.0" },
+        instructions: instructions(ctx.access),
       });
     }
     case "ping":
       return reply({});
     case "tools/list":
       return reply({
-        tools: MCP_TOOLS.map((t) => ({
+        tools: toolsFor(ctx.access).map((t) => ({
           name: t.name,
           title: t.title,
           description: t.description,
           inputSchema: t.inputSchema,
-          annotations: { title: t.title, readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+          annotations: { title: t.title, ...t.annotations, openWorldHint: t.name.startsWith("wp_") || t.name.startsWith("seo_") },
         })),
       });
     case "tools/call": {
@@ -146,10 +161,17 @@ async function handleMessage(message: unknown, ctx: McpToolContext & { keyPrefix
       if (!tool) {
         return { jsonrpc: "2.0", id, error: { code: -32602, message: `Unknown tool: ${String(params.name)}` } };
       }
+      if (tool.access === "manage" && ctx.access !== "manage") {
+        return reply({
+          content: [{ type: "text", text: `${tool.name} changes a WordPress site, and this access key is read-only. An admin can create a key with manage access in Quasar → Settings → MCP access. Nothing was changed.` }],
+          isError: true,
+        });
+      }
       const started = Date.now();
       try {
-        const data = await tool.run(params.arguments ?? {}, ctx);
-        logger.info({ key: ctx.keyPrefix, tool: tool.name, ms: Date.now() - started }, "MCP tool call");
+        // Attribute any AI or API cost to the admin who made the key.
+        const data = await runWithUsageContext({ userId: ctx.userId, feature: "MCP server" }, () => tool.run(params.arguments ?? {}, ctx));
+        logger.info({ key: ctx.keyPrefix, tool: tool.name, access: tool.access, ms: Date.now() - started }, "MCP tool call");
         const text = JSON.stringify(data, (_k, v) => (typeof v === "bigint" ? Number(v) : v));
         return reply({ content: [{ type: "text", text }] });
       } catch (error) {
@@ -179,7 +201,7 @@ mcpServerRouter.post("/", async (request: Request, response: Response) => {
     return;
   }
 
-  const ctx = { userId: who.userId, email: who.email, keyPrefix: who.prefix };
+  const ctx = { userId: who.userId, email: who.email, keyPrefix: who.prefix, access: who.access };
   const body: unknown = request.body;
   const batch = Array.isArray(body);
   const replies = (await Promise.all((batch ? body : [body]).map((m) => handleMessage(m, ctx)))).filter((r) => r !== null);

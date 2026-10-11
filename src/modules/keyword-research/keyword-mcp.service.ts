@@ -4181,6 +4181,69 @@ async function executeUpdateSchemaSettings(args: Record<string, unknown>): Promi
   return `Schema settings updated:\n${updates.join("\n")}`;
 }
 
+// ─── WordPress tools for the admin MCP server (outside agents) ───
+
+type WordPressSiteRow = NonNullable<Awaited<ReturnType<typeof prisma.wordPressSite.findFirst>>>;
+
+/** MCP Chat tools an outside agent may run through the admin MCP server. */
+export const EXTERNAL_WORDPRESS_TOOLS = new Set([
+  "get_site_info", "get_site_settings", "update_site_settings", "get_post_meta", "update_post_meta",
+  "create_post", "update_post", "delete_post", "publish_content", "schedule_content",
+  "list_categories", "list_tags", "get_revisions", "get_global_render", "update_global_render", "update_custom_render",
+  "analyze_seo", "fix_seo", "get_schema", "generate_schema", "generate_images",
+  "schedule_posts", "list_scheduled_posts", "cancel_scheduled_posts",
+  "patch_post_content", "manage_menus", "manage_site_setup", "manage_media", "list_plugins", "manage_backups",
+]);
+
+/**
+ * Runs one MCP Chat WordPress tool on an exact site for the admin MCP server, with
+ * the same code and change history (History panel, Undo) as MCP Chat. The tool acts
+ * as the site's owner, because sites belong to the account that connected them.
+ */
+export async function runWordPressTool(toolName: string, input: Record<string, unknown>, site: WordPressSiteRow): Promise<string> {
+  if (!EXTERNAL_WORDPRESS_TOOLS.has(toolName)) return `Unknown tool: ${toolName}`;
+  const userId = site.userId;
+  const args: Record<string, unknown> = { ...input, siteId: site.id, siteUrl: site.siteUrl };
+  const resolveSite = async () => site;
+  const pending = HISTORY_TOOLS.has(toolName) ? await beginChange(toolName, args, userId, resolveSite) : null;
+
+  let result: string;
+  try {
+    switch (toolName) {
+      case "get_site_info": result = await executeGetSiteInfo(args, userId); break;
+      case "get_site_settings": result = await executeGetSiteSettings(args, userId); break;
+      case "update_site_settings": result = await executeUpdateSiteSettings(args, userId); break;
+      case "get_post_meta": result = await executeGetPostMeta(args, userId); break;
+      case "update_post_meta": result = await executeUpdatePostMeta(args, userId); break;
+      case "create_post": result = await executeCreatePost(args, userId); break;
+      case "update_post": result = await executeUpdatePost(args, userId); break;
+      case "delete_post": result = await executeDeletePost(args, userId); break;
+      case "publish_content": result = await executePublishContent(args, userId); break;
+      case "schedule_content": result = await executeScheduleContent(args, userId); break;
+      case "list_categories": result = await executeListCategories(args, userId); break;
+      case "list_tags": result = await executeListTags(args, userId); break;
+      case "get_revisions": result = await executeGetRevisions(args, userId); break;
+      case "get_global_render": result = await executeGetGlobalRender(args, userId); break;
+      case "update_global_render": result = await executeUpdateGlobalRender(args, userId); break;
+      case "update_custom_render": result = await executeUpdateCustomRender(args, userId); break;
+      case "analyze_seo": result = await executeAnalyzeSeo(args, userId); break;
+      case "fix_seo": result = await executeFixSeo(args, userId); break;
+      case "get_schema": result = await executeGetSchema(args); break;
+      case "generate_schema": result = await executeGenerateSchema(args, userId); break;
+      case "generate_images": result = await executeGenerateImages(args, userId); break;
+      case "schedule_posts": result = await executeSchedulePosts(args, userId); break;
+      case "list_scheduled_posts": result = await executeListScheduledPosts(args, userId); break;
+      case "cancel_scheduled_posts": result = await executeCancelScheduledPosts(args, userId); break;
+      case "patch_post_content": result = await executePatchPostContent(args, site, 1); break;
+      default: result = await executeSiteTool(toolName, args, site, 1);
+    }
+  } catch (err) {
+    result = `Tool error: ${err instanceof Error ? err.message : "Unknown"}`;
+  }
+  if (pending && !looksFailed(result)) await commitChange(pending, { userId, sessionId: null });
+  return result;
+}
+
 // ─── System Prompt ───
 
 function buildSystemPrompt(): string {
