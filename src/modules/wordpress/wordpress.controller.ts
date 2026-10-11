@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
 import { env } from "../../config/env.js";
+import { logger } from "../../config/logger.js";
 import { prisma } from "../../lib/prisma.js";
 import { wordpressService, WordPressServiceError } from "./wordpress.service.js";
 
@@ -70,7 +71,8 @@ export async function connectSiteController(request: Request, response: Response
       response.status(error.statusCode).json({ message: error.message });
       return;
     }
-    response.status(500).json({ message: "Internal server error." });
+    logger.error({ error: error instanceof Error ? { message: error.message, stack: error.stack } : error, siteUrl }, "Connecting a WordPress site failed");
+    response.status(500).json({ message: `Connecting the site failed: ${error instanceof Error ? error.message : "unknown error"}` });
   }
 }
 

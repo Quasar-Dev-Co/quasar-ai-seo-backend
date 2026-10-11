@@ -112,6 +112,39 @@ export class WordPressServiceError extends Error {
   }
 }
 
+/** Calls the site's plugin; a site that can't be reached becomes a clear error instead of a crash. */
+async function reachPlugin(url: string, init: RequestInit, siteUrl: string): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
+  } catch (error) {
+    const cause = (error as { cause?: { code?: string; message?: string } })?.cause;
+    const code = cause?.code || (error instanceof Error ? error.name : "");
+    logger.error({ url, code, error: cause?.message || (error instanceof Error ? error.message : String(error)) }, "Could not reach the WordPress site");
+    const reason =
+      code === "ENOTFOUND" ? "the address does not exist (check the spelling)" :
+      code === "ECONNREFUSED" ? "the server refused the connection" :
+      code === "TimeoutError" || code === "UND_ERR_CONNECT_TIMEOUT" ? "it did not answer within 30 seconds" :
+      /CERT|SSL|TLS/i.test(code) ? "its HTTPS certificate is not valid" :
+      code ? `network error ${code}` : "network error";
+    throw new WordPressServiceError(`Could not reach ${siteUrl}: ${reason}. Check the site address (https://, with or without www) and that the site is online.`, 502);
+  }
+}
+
+/** Reads the plugin's JSON reply; an HTML page (firewall, cache, error page) becomes a clear error. */
+async function readPluginJson(res: Response, url: string): Promise<unknown> {
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    const snippet = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+    logger.error({ url, status: res.status, body: text.slice(0, 500) }, "WordPress plugin answered with something that is not JSON");
+    throw new WordPressServiceError(
+      `The site answered, but not with the Quasar AI SEO plugin's reply (it may be blocked by a security plugin, firewall or cache, or the plugin is not active)${snippet ? `. It returned: "${snippet}"` : ""}.`,
+      502,
+    );
+  }
+}
+
 // Appended to every AI image-generation prompt so blog images read as clean photography/
 // illustration rather than text-heavy marketing posters (gpt-image models otherwise happily
 // render whatever headline/label text a prompt implies).
@@ -448,9 +481,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 
     // Verify the token by calling the plugin's REST API
     const verifyUrl = `${normalizedUrl}/wp-json/quasar-ai-seo/v1/verify`;
-    const res = await fetch(verifyUrl, {
-      headers: { "X-Quasar-Token": token },
-    });
+    const res = await reachPlugin(verifyUrl, { headers: { "X-Quasar-Token": token } }, normalizedUrl);
 
     if (!res.ok) {
       const errText = await res.text();
@@ -461,7 +492,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       );
     }
 
-    const data = (await res.json()) as {
+    const data = (await readPluginJson(res, verifyUrl)) as {
       success: boolean;
       site_info?: {
         site_url: string;
@@ -479,10 +510,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
 
     // Now call the plugin's connect endpoint to generate an app password
     const connectUrl = `${normalizedUrl}/wp-json/quasar-ai-seo/v1/connect`;
-    const connectRes = await fetch(connectUrl, {
-      method: "POST",
-      headers: { "X-Quasar-Token": token },
-    });
+    const connectRes = await reachPlugin(connectUrl, { method: "POST", headers: { "X-Quasar-Token": token } }, normalizedUrl);
 
     if (!connectRes.ok) {
       const errText = await connectRes.text();
@@ -497,7 +525,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       throw new WordPressServiceError(userMessage, 502);
     }
 
-    const connectData = (await connectRes.json()) as {
+    const connectData = (await readPluginJson(connectRes, connectUrl)) as {
       success: boolean;
       site_url: string;
       site_name: string;
