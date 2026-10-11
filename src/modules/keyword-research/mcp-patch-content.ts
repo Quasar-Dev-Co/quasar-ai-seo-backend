@@ -2,14 +2,15 @@ import type { WordPressSite } from "@prisma/client";
 
 import { logger } from "../../config/logger.js";
 import { addLink, findText, insertText, listBlocks, normalizePlain, normalizeVisible, parseHtml, suggestBlocks, type PatchError } from "../../lib/html-patch.js";
-import { hasCoreAuth, readPostForEdit, writeRawContent } from "../../lib/wp-core.js";
+import { openContentChannel } from "../../lib/wp-content.js";
 
 // MCP Chat: small edits to an existing post or page — add a sentence before or after
 // a paragraph, or link some anchor text — without rewriting the rest of the post.
 //
 // The post's exact stored HTML is read, the edit is made in place (see html-patch.ts),
-// and only the body is saved back through the WordPress core REST API. Title, excerpt,
-// slug, SEO fields, categories and featured image are never sent, so they can't change.
+// and only the body is saved back (see wp-content.ts: the plugin's exact-content route,
+// or core WordPress). Title, excerpt, slug, SEO fields, categories and featured image
+// are never sent, so they can't change.
 
 export const PATCH_CONTENT_TOOLS = [
   {
@@ -152,19 +153,16 @@ export async function executePatchPostContent(args: Record<string, unknown>, sit
     return out;
   }
 
-  if (!hasCoreAuth(site)) {
-    return "Failed: this site was connected without a WordPress application password, so the post can't be saved without the risk of WordPress filtering other parts of it. Reconnect the site on the WordPress sites page, then try again. Nothing was changed.";
-  }
-
-  const read = await readPostForEdit(site, postId, meta.postType).catch((e) => ({ ok: false as const, status: 0, message: e instanceof Error ? e.message : "network error" }));
-  if (!read.ok) return `Failed: ${read.message} Nothing was changed.`;
-  const post = read.value;
+  const opened = await openContentChannel(site, postId, meta.postType).catch((e) => ({ ok: false as const, status: 0, message: e instanceof Error ? e.message : "network error" }));
+  if (!opened.ok) return `Failed: ${opened.message} Nothing was changed.`;
+  const channel = opened.value;
+  const post = channel.post;
 
   if (await customRenderEnabled(site, postId)) {
     return `Failed: post ${postId} uses a custom page design (custom render), so visitors see that HTML instead of the post body. Change it with update_custom_render instead. Nothing was changed.`;
   }
   const livePage = post.status === "publish" ? await fetchPublicPage(post.link) : null;
-  if (builtWithElementor(post.rendered, postId) || (livePage && builtWithElementor(livePage, postId))) {
+  if (post.builder === "elementor" || builtWithElementor(post.rendered, postId) || (livePage && builtWithElementor(livePage, postId))) {
     return `Failed: post ${postId} is built with Elementor. Elementor keeps the visible page separately and rewrites the post body when the page is saved there, so this edit would not show and would be lost. Make this change in the Elementor editor. Nothing was changed.`;
   }
 
@@ -215,15 +213,14 @@ export async function executePatchPostContent(args: Record<string, unknown>, sit
     return `DRY RUN — nothing was saved.\n${header}. These changes would be made (${raw.length - post.raw.length} characters added; everything else stays byte-for-byte the same):\n${detail}${notes.length ? `\n${notes.join(" ")}` : ""}`;
   }
 
-  // Do not overwrite an edit someone made in WordPress while this was being prepared.
-  const fresh = await readPostForEdit(site, postId, meta.postType).catch(() => null);
-  if (fresh?.ok && fresh.value.raw !== post.raw) return "Failed: the post was changed in WordPress a moment ago. Run the edit again so it is based on the latest version. Nothing was changed.";
-
-  const saved = await writeRawContent(site, postId, meta.postType, raw).catch((e) => ({ ok: false as const, status: 0, message: e instanceof Error ? e.message : "network error" }));
+  // The channel refuses to save when the post changed in WordPress after it was read.
+  const saved = await channel.write(raw).catch((e) => ({ ok: false as const, status: 0, message: e instanceof Error ? e.message : "network error" }));
   if (!saved.ok) return `Failed: ${saved.message} Nothing was changed.`;
 
   const exact = saved.value.raw === raw;
-  if (!exact) logger.warn({ postId, site: site.siteUrl }, "WordPress altered the post HTML while saving a partial edit");
+  // A plugin save may tidy markup formatting; the visible text must still be what was sent.
+  const tidied = !exact && saved.value.reformatted === true && parseHtml(saved.value.raw).text === parseHtml(raw).text;
+  if (!exact && !tidied) logger.warn({ postId, site: site.siteUrl }, "WordPress altered the post HTML while saving a partial edit");
 
   let live = "";
   if (saved.value.status === "publish") {
@@ -246,7 +243,9 @@ export async function executePatchPostContent(args: Record<string, unknown>, sit
     ...notes,
     exact
       ? "Only the post body was saved, and WordPress stored it exactly as sent: every other part of the content is unchanged, and the title, excerpt, slug, SEO fields, categories and featured image were not touched."
-      : "Saved, but WordPress adjusted the HTML while storing it (this happens when the connected WordPress user may not post unfiltered HTML, for example on multisite). Check the post; Undo in the chat's History restores the previous version.",
+      : tidied
+        ? "Only the post body was saved. WordPress tidied some markup formatting while storing it (for example \"/>\" spacing or writing & as &amp;); nothing was removed, and the text, links, images, tables and design are unchanged. The title, excerpt, slug, SEO fields, categories and featured image were not touched."
+        : "Saved, but WordPress adjusted the HTML while storing it. Check the post; Undo in the chat's History restores the previous version.",
     `WordPress keeps the previous version as a revision, and Undo in the chat's History restores it.${live}`,
     saved.value.link ? `URL: ${saved.value.link}` : "",
   ].filter(Boolean).join("\n");

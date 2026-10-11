@@ -3,13 +3,14 @@ import fs from "node:fs";
 
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
-import { hasCoreAuth, writeRawContent } from "../../lib/wp-core.js";
+import { openContentChannel } from "../../lib/wp-content.js";
 
 // Change history for MCP Chat: before the chat edits a post, page or saved content
 // file, the old state is saved here. Any change can then be undone from the History
 // panel. Undoing is itself recorded (with the state it replaced), so an undo can be
 // undone too and nothing is ever lost. It uses only routes the WordPress plugin
-// already had (plus core WordPress for the post body), so sites do not need a plugin update.
+// already had (plus the exact-content route of plugin 2.0.3 or core WordPress for the post
+// body, when available), so sites do not need a plugin update.
 
 type SiteRow = NonNullable<Awaited<ReturnType<typeof prisma.wordPressSite.findFirst>>>;
 export type SiteResolver = () => Promise<SiteRow | null>;
@@ -160,12 +161,14 @@ async function writeSnapshot(site: SiteRow, postId: number, snap: PostSnapshot):
   const notes: string[] = [];
   const restorableStatus = ["publish", "draft", "pending", "private", "future"].includes(snap.status) ? snap.status : "draft";
 
-  // The body goes back through core WordPress when possible: the plugin's update route
-  // filters the whole body (wp_kses_post), which could strip markup the old version had.
+  // The body goes back through the exact-content channel when possible: the plugin's
+  // update route filters the whole body (wp_kses_post), which could strip markup the old
+  // version had.
   let contentRestored = false;
-  if (hasCoreAuth(site)) {
-    const core = await writeRawContent(site, postId, snap.postType || "post", snap.content).catch(() => null);
-    contentRestored = !!core?.ok;
+  const channel = await openContentChannel(site, postId, snap.postType || "post").catch(() => null);
+  if (channel?.ok) {
+    const saved = await channel.value.write(snap.content).catch(() => null);
+    contentRestored = !!saved?.ok;
   }
   const patch = await fetch(api(site, `/posts/${postId}`), {
     method: "PATCH", headers: hdr(site), signal: timeout(),
