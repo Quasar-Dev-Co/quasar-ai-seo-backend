@@ -109,6 +109,22 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 const num = (v: unknown) => (v === undefined || v === null || v === "" ? undefined : Number.isFinite(Number(v)) ? Math.trunc(Number(v)) : undefined);
 
 /**
+ * Why a write must not go to `site`: the chat named another website, or several sites are
+ * connected and none was named (the lookup would otherwise fall back to a guessed site).
+ */
+export function siteProblem(args: Record<string, unknown>, site: { siteUrl: string }, connectedSites: number): string | null {
+  const wantedSite = str(args.siteUrl).trim();
+  const [a, b] = [host(wantedSite), host(site.siteUrl)];
+  if (wantedSite && !str(args.siteId) && a !== b && !a.endsWith(`.${b}`) && !b.endsWith(`.${a}`)) {
+    return `Error: ${wantedSite} is not one of the connected WordPress sites, so nothing was changed. Connect it on the WordPress sites page first.`;
+  }
+  if (!wantedSite && !str(args.siteId) && connectedSites > 1) {
+    return "Error: several WordPress sites are connected. Say which website this is for (pass siteUrl), so the right site is changed. Nothing was changed.";
+  }
+  return null;
+}
+
+/**
  * site: the site the chat resolved for this call. connectedSites: how many WordPress sites
  * the user has connected, so an edit by post ID never lands on a guessed site.
  */
@@ -124,14 +140,8 @@ export async function executePatchPostContent(args: Record<string, unknown>, sit
 
   if (!postId) return "Error: post_id is required.";
   if (!site) return "No connected WordPress site found. Connect the site on the WordPress sites page first.";
-  const wantedSite = str(args.siteUrl).trim();
-  const [a, b] = [host(wantedSite), host(site.siteUrl)];
-  if (wantedSite && !str(args.siteId) && a !== b && !a.endsWith(`.${b}`) && !b.endsWith(`.${a}`)) {
-    return `Error: ${wantedSite} is not one of the connected WordPress sites, so nothing was changed. Connect it on the WordPress sites page first.`;
-  }
-  if (!wantedSite && !str(args.siteId) && connectedSites > 1) {
-    return "Error: several WordPress sites are connected. Say which website the post is on (pass siteUrl), so the right post is edited. Nothing was changed.";
-  }
+  const wrongSite = siteProblem(args, site, connectedSites);
+  if (wrongSite) return wrongSite;
   if (before.trim() && after.trim()) return "Error: use either insert_before or insert_after in one call, not both.";
   if (!!linkText !== !!linkUrl) return "Error: link_text and link_url must be given together.";
   const insert = (before.trim() || after.trim()) ? { text: before.trim() ? before : after, where: before.trim() ? "before" as const : "after" as const } : null;

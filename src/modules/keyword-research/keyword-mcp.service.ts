@@ -28,6 +28,7 @@ import {
   executeSchedulePosts,
 } from "./mcp-publishing.js";
 import { PATCH_CONTENT_TOOLS, executePatchPostContent } from "./mcp-patch-content.js";
+import { SITE_TOOLS, SITE_TOOL_NAMES, executeSiteTool } from "./mcp-site-tools.js";
 import * as cheerio from "cheerio";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -367,6 +368,7 @@ interface FileResult {
 const TOOLS = [
   ...(PUBLISHING_TOOLS as unknown as Array<{ type: string; function: { name: string; description: string; parameters: Record<string, unknown> } }>),
   ...(PATCH_CONTENT_TOOLS as unknown as Array<{ type: string; function: { name: string; description: string; parameters: Record<string, unknown> } }>),
+  ...(SITE_TOOLS as unknown as Array<{ type: string; function: { name: string; description: string; parameters: Record<string, unknown> } }>),
   {
     type: "function",
     function: {
@@ -4345,6 +4347,15 @@ When the user wants to add a sentence, add an internal link, or change a small p
 4. Several posts → one patch_post_content call per post. Write inserted text in the post's own language.
 5. Report what the tool says: what was added, and whether it is visible on the live page. If it fails, tell the user why — do not fall back to update_post.
 
+## SITE MANAGEMENT — MENUS, SETUP, MEDIA, PLUGINS, BACKUPS
+
+- Menus: manage_menus. List first to get menu, item and location IDs. To put a page in the main menu: add_item with the page's object_id (list_wp_pages gives IDs), then make sure the menu is assigned to the theme's main location.
+- Site setup: manage_site_setup get / update (title, tagline, homepage, posts page, permalinks, time zone, search engine visibility...). Report the old and new values.
+- Media: manage_media (list, get, update alt text/title/caption, upload_from_url, delete). Good alt text describes the image in the page's language.
+- Plugins: list_plugins is read-only. You cannot install, update, activate or deactivate plugins — tell the user to do that in WordPress → Plugins.
+- Backups: manage_backups (status, run, restore). Suggest running a backup before big changes. Restoring happens in UpdraftPlus itself — give the user the link the tool returns.
+- When a tool answers "Not done yet ... confirm", explain exactly what will happen and ask the user. Only call again with confirm: true after the user clearly says yes in their own message. Never set confirm: true on your own.
+
 ## IMAGES FOR POSTS AND PAGES — AI IMAGES BY DEFAULT
 
 Today is ${new Date().toISOString().slice(0, 10)}.
@@ -5748,6 +5759,10 @@ export const keywordMcpService = {
             result = await executeCreatePost(args, userId, sessionId);
           } else if (toolName === "update_post") {
             result = await executeUpdatePost(args, userId);
+          } else if (SITE_TOOL_NAMES.has(toolName)) {
+            if (!args.siteUrl && !args.siteId && siteUrl) args.siteUrl = siteUrl;
+            const connectedSites = await prisma.wordPressSite.count({ where: { userId, connected: true } });
+            result = await executeSiteTool(toolName, args, await resolveToolSite(), connectedSites);
           } else if (toolName === "patch_post_content") {
             const connectedSites = await prisma.wordPressSite.count({ where: { userId, connected: true } });
             result = await executePatchPostContent(args, await resolveToolSite(), connectedSites);
