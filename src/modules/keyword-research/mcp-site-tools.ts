@@ -3,7 +3,7 @@ import type { WordPressSite } from "@prisma/client";
 import { siteProblem } from "./mcp-patch-content.js";
 
 // MCP Chat: site tools — menus, site setup, media, the plugin list and UpdraftPlus
-// backups — through the routes of Quasar AI SEO plugin 2.1.0+ (includes/site-tools.php).
+// backups — through the routes of Quasar AI SEO plugin 2.2.0+ (includes/quasar-site-tools.php).
 //
 // Changes that remove something or can hurt the site in search (deleting a menu, menu
 // item or file; hiding the site from search engines; changing the permalink structure)
@@ -136,7 +136,7 @@ async function call(site: Site, method: string, path: string, body?: unknown): P
 
 function failure(r: CallResult, site: Site, what: string): string {
   if (r.status === 404 && r.code === "rest_no_route") {
-    return `Failed: ${site.siteUrl} runs an older Quasar AI SEO plugin without site tools. Install plugin version 2.1.0 or newer on that site (WordPress → Plugins → Add New → Upload Plugin → Replace current with uploaded), then try again.`;
+    return `Failed: ${site.siteUrl} runs an older Quasar AI SEO plugin without site tools. Install plugin version 2.2.0 or newer on that site (WordPress → Plugins → Add New → Upload Plugin → Replace current with uploaded), then try again.`;
   }
   if (r.status === 401 || r.status === 403) {
     return r.code === "site_tools_disabled"

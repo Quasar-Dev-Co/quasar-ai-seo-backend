@@ -4,7 +4,7 @@ import { hasCoreAuth, readPostForEdit, writeRawContent, type CoreResult } from "
 
 // Reading and saving a post's exact stored body (post_content) on a connected site.
 //
-// 1. The plugin's /posts/{id}/content route (plugin 2.0.3+), authenticated by the
+// 1. The plugin's /posts/{id}/content route (plugin 2.2.0+), authenticated by the
 //    site token. The body goes through WordPress's HTML filter like every plugin save,
 //    and is only saved when that filter would not remove anything (at most it tidies
 //    markup formatting), so nothing else in the post can be stripped.
@@ -27,7 +27,7 @@ export type ContentChannel = {
 };
 
 export function pluginUpdateMessage(siteUrl: string): string {
-  return `${siteUrl} runs an older Quasar AI SEO plugin that can't save a post body exactly. Install plugin version 2.0.3 or newer on that site (WordPress → Plugins → Add New → Upload Plugin), then try again.`;
+  return `${siteUrl} runs an older Quasar AI SEO plugin that can't save a post body exactly. Install plugin version 2.2.0 or newer on that site (WordPress → Plugins → Add New → Upload Plugin → Replace current with uploaded), then try again.`;
 }
 
 const md5 = (text: string) => createHash("md5").update(text, "utf8").digest("hex");
