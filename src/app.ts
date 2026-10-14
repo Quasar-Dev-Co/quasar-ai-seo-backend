@@ -42,6 +42,18 @@ const allowedOrigins = [
   "https://api.seo.quasarasoft.com",
 ].filter(Boolean);
 
+function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin || allowedOrigins.includes(origin)) return true;
+  try {
+    const url = new URL(origin);
+    return url.protocol === "https:"
+      && url.hostname.startsWith("quasaraiseo")
+      && url.hostname.endsWith(".vercel.app");
+  } catch {
+    return false;
+  }
+}
+
 export function createApp() {
   const app = express();
 
@@ -59,7 +71,7 @@ export function createApp() {
   app.use(
     cors({
       origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-        if (!origin || allowedOrigins.includes(origin)) {
+        if (isAllowedOrigin(origin)) {
           callback(null, true);
         } else {
           callback(new Error("Not allowed by CORS"));
