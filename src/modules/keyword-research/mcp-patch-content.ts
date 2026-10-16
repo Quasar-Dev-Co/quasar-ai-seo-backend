@@ -3,6 +3,8 @@ import type { WordPressSite } from "@prisma/client";
 import { logger } from "../../config/logger.js";
 import { addLink, findText, insertText, listBlocks, normalizePlain, normalizeVisible, parseHtml, suggestBlocks, type PatchError } from "../../lib/html-patch.js";
 import { openContentChannel } from "../../lib/wp-content.js";
+import { explainNetworkFailure, explainWpFailure, readWpError } from "../../lib/wp-errors.js";
+import { readLivePage } from "../../lib/wp-live-check.js";
 
 // MCP Chat: small edits to an existing post or page — add a sentence before or after
 // a paragraph, or link some anchor text — without rewriting the rest of the post.
@@ -59,9 +61,18 @@ const pluginApi = (site: Site, path: string) => `${site.siteUrl.replace(/\/+$/, 
 const pluginHeaders = (site: Site) => ({ "X-Quasar-Token": site.token, "Content-Type": "application/json" });
 
 async function readPluginPost(site: Site, postId: number): Promise<PluginPost | string> {
-  const res = await fetch(pluginApi(site, `/posts/${postId}/meta`), { headers: pluginHeaders(site), signal: AbortSignal.timeout(20_000) });
-  if (res.status === 404) return `Error: post ${postId} was not found on ${site.siteUrl}.`;
-  if (!res.ok) return `Failed to read post ${postId} (HTTP ${res.status}).`;
+  const action = `Reading post ${postId}`;
+  let res: Response;
+  try {
+    res = await fetch(pluginApi(site, `/posts/${postId}/meta`), { headers: pluginHeaders(site), signal: AbortSignal.timeout(20_000) });
+  } catch (error) {
+    return `Failed: ${explainNetworkFailure(error, action, site.siteUrl)} Nothing was changed.`;
+  }
+  if (!res.ok) {
+    const body = await readWpError(res);
+    if (res.status === 404 && body.code === "not_found") return `Error: post ${postId} was not found on ${site.siteUrl}.`;
+    return `Failed: ${explainWpFailure(res.status, body, action, site.siteUrl)} Nothing was changed.`;
+  }
   const data = (await res.json().catch(() => null)) as { meta?: Record<string, unknown> } | null;
   const m = data?.meta;
   if (!m) return `Failed to read post ${postId}: the WordPress plugin returned no data.`;
@@ -101,6 +112,11 @@ function describeFailure(err: PatchError, rendered: string, needle: string): str
     out += "\n\nThis text is shown on the page but is not in the post body itself — it comes from a reusable block, pattern, shortcode, template or page builder, so it can't be edited with this tool.";
   }
   return out + "\n\nNothing was changed.";
+}
+
+/** A failed save, said once: "Failed: <reason> Nothing was changed." */
+function failed(message: string): string {
+  return /nothing (on the post )?was changed/i.test(message) ? `Failed: ${message}` : `Failed: ${message} Nothing was changed.`;
 }
 
 const host = (url: string) => url.trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/[/?#].*$/, "").replace(/:\d+$/, "").toLowerCase();
@@ -147,7 +163,7 @@ export async function executePatchPostContent(args: Record<string, unknown>, sit
   const insert = (before.trim() || after.trim()) ? { text: before.trim() ? before : after, where: before.trim() ? "before" as const : "after" as const } : null;
   if (insert && !find) return "Error: find_text is required to know where to insert the text.";
 
-  const meta = await readPluginPost(site, postId).catch((e) => `Failed to reach ${site.siteUrl}: ${e instanceof Error ? e.message : "network error"}.`);
+  const meta = await readPluginPost(site, postId);
   if (typeof meta === "string") return meta;
   if (meta.status === "trash") return `Error: post ${postId} is in the WordPress trash. Restore it first.`;
 
@@ -163,8 +179,8 @@ export async function executePatchPostContent(args: Record<string, unknown>, sit
     return out;
   }
 
-  const opened = await openContentChannel(site, postId, meta.postType).catch((e) => ({ ok: false as const, status: 0, message: e instanceof Error ? e.message : "network error" }));
-  if (!opened.ok) return `Failed: ${opened.message} Nothing was changed.`;
+  const opened = await openContentChannel(site, postId, meta.postType).catch((e) => ({ ok: false as const, status: 0, message: explainNetworkFailure(e, `Reading post ${postId}`, site.siteUrl) }));
+  if (!opened.ok) return failed(opened.message);
   const channel = opened.value;
   const post = channel.post;
 
@@ -224,8 +240,8 @@ export async function executePatchPostContent(args: Record<string, unknown>, sit
   }
 
   // The channel refuses to save when the post changed in WordPress after it was read.
-  const saved = await channel.write(raw).catch((e) => ({ ok: false as const, status: 0, message: e instanceof Error ? e.message : "network error" }));
-  if (!saved.ok) return `Failed: ${saved.message} Nothing was changed.`;
+  const saved = await channel.write(raw).catch((e) => ({ ok: false as const, status: 0, message: explainNetworkFailure(e, `Saving post ${postId}`, site.siteUrl) }));
+  if (!saved.ok) return failed(saved.message);
 
   const exact = saved.value.raw === raw;
   // A plugin save may tidy markup formatting; the visible text must still be what was sent.
@@ -234,21 +250,29 @@ export async function executePatchPostContent(args: Record<string, unknown>, sit
 
   let live = "";
   if (saved.value.status === "publish") {
-    const page = await fetchPublicPage(saved.value.link || post.link);
-    if (page) {
+    const url = saved.value.link || post.link;
+    const shows = (page: string) => {
       const pageText = parseHtml(page).text;
-      const visible = changes.every((c) => {
+      return changes.every((c) => {
         const t = normalizePlain(parseHtml(c.inserted).chars.filter((ch) => !ch.sep).map((ch) => ch.orig).join(""));
         return !t || pageText.includes(t);
       }) && (!linkText || page.includes(linkUrl) || notes.length > 0);
-      live = visible
-        ? " The change is visible on the live page."
-        : " The live page does not show it yet — a page cache may still serve the old version; clearing the site's cache will show it.";
+    };
+    // A fresh copy (cache-busting query) shows what WordPress renders now; the normal
+    // address shows what visitors get, which a page cache may still hold.
+    const fresh = await fetchPublicPage(url);
+    if (fresh && !shows(fresh)) {
+      live = " NOT visible on the live page: a fresh copy of the page does not contain the change, so this page is not built from the post body that was edited (a theme template, page builder or plugin shows other content there). Check the page's template or builder in WordPress.";
+    } else if (fresh) {
+      const normal = await readLivePage(url, false);
+      live = normal.ok && !shows(normal.html)
+        ? ` WordPress shows the change, but the normal address is still served from a page cache${normal.cache ? ` (${normal.cache})` : ""}; visitors see the old version until it refreshes. Clear that page in the cache plugin, hosting panel or CDN to show it now.`
+        : " The change is visible on the live page.";
     }
   }
 
   return [
-    `Saved. ${header}:`,
+    `${live.startsWith(" NOT") ? "Saved in WordPress, but NOT live." : "Saved."} ${header}:`,
     detail,
     ...notes,
     exact
@@ -256,6 +280,7 @@ export async function executePatchPostContent(args: Record<string, unknown>, sit
       : tidied
         ? "Only the post body was saved. WordPress tidied some markup formatting while storing it (for example \"/>\" spacing or writing & as &amp;); nothing was removed, and the text, links, images, tables and design are unchanged. The title, excerpt, slug, SEO fields, categories and featured image were not touched."
         : "Saved, but WordPress adjusted the HTML while storing it. Check the post; Undo in the chat's History restores the previous version.",
+    saved.value.keptProtected?.length ? `Markup WordPress's filter would remove was kept exactly as it was: ${saved.value.keptProtected.join(", ")}.` : "",
     `WordPress keeps the previous version as a revision, and Undo in the chat's History restores it.${live}`,
     saved.value.link ? `URL: ${saved.value.link}` : "",
   ].filter(Boolean).join("\n");

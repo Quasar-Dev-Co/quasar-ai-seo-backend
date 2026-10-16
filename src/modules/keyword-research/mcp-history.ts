@@ -10,7 +10,9 @@ import { openContentChannel } from "../../lib/wp-content.js";
 // panel. Undoing is itself recorded (with the state it replaced), so an undo can be
 // undone too and nothing is ever lost. It uses only routes the WordPress plugin
 // already had (plus the exact-content route of plugin 2.0.3 or core WordPress for the post
-// body, when available), so sites do not need a plugin update.
+// body, when available), so sites do not need a plugin update. With plugin 2.2.2 the
+// snapshot also holds every stored copy of the SEO fields (seoStores), so Undo restores
+// the SEO title a custom page design shows, not only the Yoast/Rank Math fields.
 
 type SiteRow = NonNullable<Awaited<ReturnType<typeof prisma.wordPressSite.findFirst>>>;
 export type SiteResolver = () => Promise<SiteRow | null>;
@@ -25,6 +27,8 @@ type PostSnapshot = {
   postType: string;
   seoPlugin: string;
   seo: Record<string, string>;
+  /** Plugin 2.2.2+: every stored copy of the SEO fields (Custom Web Render, Yoast, Rank Math...), by meta key. */
+  seoStores?: Record<string, string>;
   customRender?: { html: string; css: string; js: string; enabled: boolean } | null;
 };
 
@@ -128,6 +132,10 @@ async function readSnapshot(site: SiteRow, postId: number, withCustomRender: boo
     title: s(m.title), content: s(m.content), excerpt: s(m.excerpt), status: s(m.status), slug: s(m.slug),
     date: s(m.date), postType: s(m.post_type) || "post", seoPlugin, seo,
   };
+  const stores = (m.seo as { stores?: Record<string, unknown> } | undefined)?.stores;
+  if (stores && typeof stores === "object") {
+    snap.seoStores = Object.fromEntries(Object.entries(stores).map(([k, v]) => [k, s(v)]));
+  }
   if (withCustomRender) {
     const cr = await fetch(api(site, `/posts/${postId}/custom-render`), { headers: hdr(site), signal: timeout() }).catch(() => null);
     if (cr?.ok) {
@@ -153,8 +161,13 @@ function stable(value: unknown): string {
 
 function hashOf(snap: PostSnapshot): string {
   return createHash("sha1")
-    .update(stable([snap.title, snap.content, snap.excerpt, snap.status, snap.slug, snap.seo, snap.customRender ?? null]))
+    .update(stable([snap.title, snap.content, snap.excerpt, snap.status, snap.slug, snap.seo, snap.customRender ?? null, ...(snap.seoStores ? [snap.seoStores] : [])]))
     .digest("hex");
+}
+
+/** Whether a post is still in a recorded state (also for states recorded before seoStores existed). */
+function matchesHash(snap: PostSnapshot, hash: string): boolean {
+  return hashOf(snap) === hash || (!!snap.seoStores && hashOf({ ...snap, seoStores: undefined }) === hash);
 }
 
 /** Puts a saved state back. Returns notes about anything that could not be restored exactly. */
@@ -187,7 +200,9 @@ async function writeSnapshot(site: SiteRow, postId: number, snap: PostSnapshot):
     if (!sched.ok) notes.push("The scheduled time could not be restored, so it was left as a draft.");
   }
 
-  const meta: Record<string, string> = { excerpt: snap.excerpt, ...snap.seo };
+  // Every SEO store exactly as it was when the plugin reported them (2.2.2+); otherwise
+  // the Yoast / Rank Math fields an older plugin reported.
+  const meta: Record<string, unknown> = { excerpt: snap.excerpt, ...(snap.seoStores ? { seo_stores: snap.seoStores } : snap.seo) };
   if (snap.title) meta.title = snap.title;
   if (snap.slug) meta.slug = snap.slug;
   const metaRes = await fetch(api(site, `/posts/${postId}/meta`), { method: "PATCH", headers: hdr(site), signal: timeout(), body: JSON.stringify(meta) });
@@ -370,7 +385,7 @@ export async function revertChange(userId: string, changeId: string, force: bool
     // The post was created by the chat: undo moves it to the trash (WordPress can restore it from there).
     if (!current) return { ok: false, message: "The post no longer exists on the site." };
     if (current.status === "trash") { await markReverted("already-trashed"); return { ok: true, message: "It was already in the trash." }; }
-    if (!force && change.afterHash && hashOf(current) !== change.afterHash) {
+    if (!force && change.afterHash && !matchesHash(current, change.afterHash)) {
       return { ok: false, needsConfirm: true, message: "This post was edited after it was created. Undoing moves it to the trash with those edits (you can undo this to bring it back exactly as it is now)." };
     }
     const undoId = await insertRow({
@@ -400,7 +415,7 @@ export async function revertChange(userId: string, changeId: string, force: bool
   }
   if (change.kind === "post_update") {
     if (!current) return { ok: false, message: "The post no longer exists on the site (it may be deleted)." };
-    if (!force && change.afterHash && hashOf(current) !== change.afterHash) {
+    if (!force && change.afterHash && !matchesHash(current, change.afterHash)) {
       return { ok: false, needsConfirm: true, message: "This post was edited again after that change (in the chat or in WordPress). Undoing will replace those newer edits. They are kept in history, so you can undo this too." };
     }
   }
@@ -411,7 +426,7 @@ export async function revertChange(userId: string, changeId: string, force: bool
   try {
     const notes = await writeSnapshot(site, postId, snap);
     const after = await readSnapshot(site, postId, !!snap.customRender);
-    const exact = after ? hashOf(after) === hashOf(snap) : false;
+    const exact = after ? matchesHash(after, hashOf(snap)) || matchesHash(snap, hashOf(after)) : false;
     await markReverted(undoId);
     const extra = notes.length ? ` ${notes.join(" ")}` : !exact ? " Some small details (like the link) may differ slightly from before." : "";
     return { ok: true, message: `Restored “${snap.title}” to how it was before.${extra}` };

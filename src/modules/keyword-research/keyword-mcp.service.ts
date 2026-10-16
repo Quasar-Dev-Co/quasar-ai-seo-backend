@@ -28,6 +28,9 @@ import {
   executeSchedulePosts,
 } from "./mcp-publishing.js";
 import { PATCH_CONTENT_TOOLS, executePatchPostContent } from "./mcp-patch-content.js";
+import { saveSeoFields, seoInputFromArgs } from "./mcp-seo-fields.js";
+import { explainNetworkFailure, explainWpFailure, readWpError } from "../../lib/wp-errors.js";
+import { openContentChannel } from "../../lib/wp-content.js";
 import { SITE_TOOLS, SITE_TOOL_NAMES, executeSiteTool } from "./mcp-site-tools.js";
 import * as cheerio from "cheerio";
 
@@ -162,18 +165,18 @@ function mapArgsForMcp(toolName: string, args: Record<string, unknown>): Record<
   if (toolName === "list_wp_posts") out.post_type = "post";
   if (toolName === "list_wp_pages") out.post_type = "page";
   if (toolName === "update_post_meta") {
-    // Plugin's update_seo uses meta_* names; prefer Yoast, fall back to RankMath.
-    if (out.yoastTitle !== undefined || out.rankmathTitle !== undefined) {
-      out.meta_title = out.yoastTitle ?? out.rankmathTitle;
-      delete out.yoastTitle; delete out.rankmathTitle;
+    // Plugin's update_seo uses meta_* names; prefer the generic names, then Yoast, then RankMath.
+    if (out.seoTitle !== undefined || out.yoastTitle !== undefined || out.rankmathTitle !== undefined) {
+      out.meta_title = out.seoTitle ?? out.yoastTitle ?? out.rankmathTitle;
+      delete out.seoTitle; delete out.yoastTitle; delete out.rankmathTitle;
     }
-    if (out.yoastDescription !== undefined || out.rankmathDescription !== undefined) {
-      out.meta_description = out.yoastDescription ?? out.rankmathDescription;
-      delete out.yoastDescription; delete out.rankmathDescription;
+    if (out.metaDescription !== undefined || out.yoastDescription !== undefined || out.rankmathDescription !== undefined) {
+      out.meta_description = out.metaDescription ?? out.yoastDescription ?? out.rankmathDescription;
+      delete out.metaDescription; delete out.yoastDescription; delete out.rankmathDescription;
     }
-    if (out.yoastFocusKeyword !== undefined || out.rankmathFocusKeyword !== undefined) {
-      out.focus_keyword = out.yoastFocusKeyword ?? out.rankmathFocusKeyword;
-      delete out.yoastFocusKeyword; delete out.rankmathFocusKeyword;
+    if (out.focusKeyword !== undefined || out.yoastFocusKeyword !== undefined || out.rankmathFocusKeyword !== undefined) {
+      out.focus_keyword = out.focusKeyword ?? out.yoastFocusKeyword ?? out.rankmathFocusKeyword;
+      delete out.focusKeyword; delete out.yoastFocusKeyword; delete out.rankmathFocusKeyword;
     }
   }
   return out;
@@ -683,21 +686,24 @@ const TOOLS = [
     type: "function",
     function: {
       name: "update_post_meta",
-      description: "Update the SEO metadata for a specific WordPress post. Can update: post title, excerpt, slug, Yoast title/description/focus keyword, RankMath title/description/focus keyword. ONLY call this AFTER the user confirms the proposed changes. Do NOT call this without explicit user confirmation.",
+      description: "Update the SEO title, meta description and focus keyword of a WordPress post or page (and optionally its title, excerpt, slug). Works with Yoast, Rank Math, SEOPress, no SEO plugin, and Quasar custom page designs: the values are written wherever the page reads them, then the live page is checked. The reply starts with \"Saved and live\" only when the live page shows the new values; otherwise it says \"NOT live\" with the exact Reason and What to do — tell the user both. ONLY call this AFTER the user confirms the proposed changes. Do NOT call this without explicit user confirmation.",
       parameters: {
         type: "object",
         properties: {
           siteUrl: { type: "string", description: "The WordPress site URL (must be connected). If omitted, uses the first connected site." },
           postId: { type: "number", description: "The WordPress post ID to update" },
-          title: { type: "string", description: "New post title" },
+          seoTitle: { type: "string", description: "New SEO title (the <title> shown in Google, about 50-60 characters)" },
+          metaDescription: { type: "string", description: "New meta description (about 140-160 characters)" },
+          focusKeyword: { type: "string", description: "New focus keyword" },
+          title: { type: "string", description: "New post title (the visible H1 title — not the SEO title)" },
           excerpt: { type: "string", description: "New post excerpt" },
-          slug: { type: "string", description: "New post slug (URL permalink)" },
-          yoastTitle: { type: "string", description: "New Yoast SEO title for this post" },
-          yoastDescription: { type: "string", description: "New Yoast SEO meta description for this post" },
-          yoastFocusKeyword: { type: "string", description: "New Yoast focus keyword for this post" },
-          rankmathTitle: { type: "string", description: "New RankMath SEO title for this post" },
-          rankmathDescription: { type: "string", description: "New RankMath meta description for this post" },
-          rankmathFocusKeyword: { type: "string", description: "New RankMath focus keyword for this post" },
+          slug: { type: "string", description: "New post slug (URL permalink) — only when the user asked" },
+          yoastTitle: { type: "string", description: "Same as seoTitle (older name)" },
+          yoastDescription: { type: "string", description: "Same as metaDescription (older name)" },
+          yoastFocusKeyword: { type: "string", description: "Same as focusKeyword (older name)" },
+          rankmathTitle: { type: "string", description: "Same as seoTitle (older name)" },
+          rankmathDescription: { type: "string", description: "Same as metaDescription (older name)" },
+          rankmathFocusKeyword: { type: "string", description: "Same as focusKeyword (older name)" },
         },
         required: ["postId"],
       },
@@ -1808,6 +1814,17 @@ async function executeGetPostMeta(args: Record<string, unknown>, userId: string)
       result += `Focus Keyword: ${m.rankmath_focus_keyword || "(not set)"}\n\n`;
     }
 
+    const seo = m.seo as { plugin?: string; custom_render?: boolean; title?: string; title_is_default?: boolean; description?: string; focus_keyword?: string } | undefined;
+    if (seo) {
+      result += `--- In effect on the page (plugin ${m.plugin_version}) ---\n`;
+      result += `SEO title: ${seo.title || "(none)"}${seo.title_is_default ? " (no SEO title set — the post title is used)" : ""}\n`;
+      result += `Meta description: ${seo.description || "(not set)"}\n`;
+      result += `Focus keyword: ${seo.focus_keyword || "(not set)"}\n`;
+      result += `SEO plugin in use: ${seo.plugin || "none"}${seo.custom_render ? " — the page is shown through a Quasar custom page design (Custom Web Render), which uses these values" : ""}\n\n`;
+    } else {
+      result += `(The site's Quasar AI SEO plugin is older than 2.2.2, so the values in effect on the page can't be read. Custom-designed pages may show a different SEO title than the fields above.)\n\n`;
+    }
+
     const content = (m.content as string) || "";
     if (content) {
       // Strip HTML and show first 500 chars for context
@@ -1815,7 +1832,7 @@ async function executeGetPostMeta(args: Record<string, unknown>, userId: string)
       result += `--- Content Preview (first 500 chars) ---\n${textContent.slice(0, 500)}...\n\n`;
     }
 
-    result += `Use this information to research and propose optimized metadata. After researching competitors and keywords, propose new values and ask the user to confirm before calling update_post_meta.`;
+    result += `Use this information to research and propose optimized metadata. After researching competitors and keywords, propose new values and ask the user to confirm before calling update_post_meta (seoTitle, metaDescription, focusKeyword).`;
     return result;
   } catch (err) {
     return `Error getting post metadata: ${err instanceof Error ? err.message : "Unknown error"}`;
@@ -1831,45 +1848,7 @@ async function executeUpdatePostMeta(args: Record<string, unknown>, userId: stri
   if (!site) {
     return "No connected WordPress site found.";
   }
-
-  const meta: {
-    title?: string;
-    excerpt?: string;
-    slug?: string;
-    yoastTitle?: string;
-    yoastDescription?: string;
-    yoastFocusKeyword?: string;
-    rankmathTitle?: string;
-    rankmathDescription?: string;
-    rankmathFocusKeyword?: string;
-  } = {};
-
-  if (args.title) meta.title = String(args.title);
-  if (args.excerpt !== undefined) meta.excerpt = String(args.excerpt);
-  if (args.slug) meta.slug = String(args.slug);
-  if (args.yoastTitle || args.yoast_title) meta.yoastTitle = String(args.yoastTitle || args.yoast_title);
-  if (args.yoastDescription || args.yoast_description) meta.yoastDescription = String(args.yoastDescription || args.yoast_description);
-  if (args.yoastFocusKeyword || args.yoast_focus_keyword) meta.yoastFocusKeyword = String(args.yoastFocusKeyword || args.yoast_focus_keyword);
-  if (args.rankmathTitle || args.rankmath_title) meta.rankmathTitle = String(args.rankmathTitle || args.rankmath_title);
-  if (args.rankmathDescription || args.rankmath_description) meta.rankmathDescription = String(args.rankmathDescription || args.rankmath_description);
-  if (args.rankmathFocusKeyword || args.rankmath_focus_keyword) meta.rankmathFocusKeyword = String(args.rankmathFocusKeyword || args.rankmath_focus_keyword);
-
-  if (Object.keys(meta).length === 0) {
-    return "No metadata fields provided to update. Specify at least one field.";
-  }
-
-  try {
-    const updated = await wordpressService.updatePostMeta(userId, site.id, postId, meta);
-    let result = `✅ Post metadata updated successfully!\n\nPost ID: ${postId}\nSite: ${site.siteUrl}\n\nChanges made:\n`;
-    for (const [key, change] of Object.entries(updated)) {
-      const c = change as { old: string; new: string };
-      result += `\n${key}:\n  Old: ${c.old || "(empty)"}\n  New: ${c.new}\n`;
-    }
-    result += `\nThe changes are now live on the WordPress site.`;
-    return result;
-  } catch (err) {
-    return `Error updating post metadata: ${err instanceof Error ? err.message : "Unknown error"}`;
-  }
+  return saveSeoFields(site, postId, seoInputFromArgs(args));
 }
 
 async function executeGetBranding(userId: string, targetSiteName?: string | null, targetSiteUrl?: string | null): Promise<string> {
@@ -3159,13 +3138,14 @@ async function executeFixSeo(args: Record<string, unknown>, userId: string): Pro
       url: postUrl,
       title: postTitle,
       titleLength: postTitle.length,
-      metaDescription: String(meta.yoast_description || meta.rankmath_description || ""),
+      metaDescription: String((meta.seo as { description?: string } | undefined)?.description || meta.yoast_description || meta.rankmath_description || ""),
       wordCount: words,
       h1Count,
       h2Count,
       imageCount,
       missingAlt,
       slug: postSlug,
+      seoTitle: String((meta.seo as { title?: string } | undefined)?.title || meta.yoast_title || meta.rankmath_title || ""),
       yoastTitle: String(meta.yoast_title || ""),
       yoastFocusKeyword: String(meta.yoast_focus_keyword || ""),
       rankmathTitle: String(meta.rankmath_title || ""),
@@ -3212,40 +3192,23 @@ async function executeFixSeo(args: Record<string, unknown>, userId: string): Pro
     const content = aiData.choices?.[0]?.message?.content || "";
     const suggestions = JSON.parse(content);
 
-    // Apply fixes to WordPress
-    const fixes: string[] = [];
-    const metaUpdate: any = {};
+    // Apply fixes to WordPress (written wherever the page reads them, then checked live)
+    const seoUpdate: { seoTitle?: string; seoDescription?: string; focusKeyword?: string } = {};
+    if (suggestions.meta_title && suggestions.meta_title !== auditData.seoTitle) seoUpdate.seoTitle = String(suggestions.meta_title);
+    if (suggestions.meta_description && suggestions.meta_description !== auditData.metaDescription) seoUpdate.seoDescription = String(suggestions.meta_description);
+    if (suggestions.focus_keyword) seoUpdate.focusKeyword = String(suggestions.focus_keyword);
 
-    if (suggestions.meta_title && suggestions.meta_title !== auditData.yoastTitle) {
-      metaUpdate.yoastTitle = suggestions.meta_title;
-      metaUpdate.rankmathTitle = suggestions.meta_title;
-      fixes.push(`Updated SEO title: "${suggestions.meta_title}"`);
-    }
-    if (suggestions.meta_description) {
-      metaUpdate.yoastDescription = suggestions.meta_description;
-      metaUpdate.rankmathDescription = suggestions.meta_description;
-      fixes.push(`Updated meta description: "${suggestions.meta_description}"`);
-    }
-    if (suggestions.focus_keyword) {
-      metaUpdate.yoastFocusKeyword = suggestions.focus_keyword;
-      metaUpdate.rankmathFocusKeyword = suggestions.focus_keyword;
-      fixes.push(`Updated focus keyword: "${suggestions.focus_keyword}"`);
-    }
+    const applied = Object.keys(seoUpdate).length > 0
+      ? await saveSeoFields(site, postId, seoUpdate)
+      : "No changes needed — SEO metadata already optimized.";
+    // A failed save is reported as the tool's failure, so it is not mistaken for a fix.
+    if (looksFailed(applied)) return applied;
 
-    if (Object.keys(metaUpdate).length > 0) {
-      await wordpressService.updatePostMeta(userId, siteId, postId, metaUpdate);
-    }
-
-    let result = `AI SEO Fix applied to post ${postId}\n`;
+    let result = `AI SEO fix for post ${postId}\n`;
     result += `Post: "${postTitle}"\n`;
     result += `URL: ${postUrl}\n`;
     result += `AI model: ${config.defaultModel}\n\n`;
-    result += `Fixes applied:\n`;
-    if (fixes.length > 0) {
-      for (const f of fixes) result += `- ${f}\n`;
-    } else {
-      result += `- No changes needed — SEO metadata already optimized.\n`;
-    }
+    result += `${applied}\n`;
     result += `\nSuggested metadata:\n`;
     result += `- Title: ${suggestions.meta_title || ""}\n`;
     result += `- Description: ${suggestions.meta_description || ""}\n`;
@@ -3628,20 +3591,50 @@ async function executeUpdatePost(args: Record<string, unknown>, userId: string):
     if (args.excerpt) body.excerpt = String(args.excerpt);
     if (args.status) body.status = String(args.status);
     if (args.slug) body.slug = String(args.slug);
+    const notes: string[] = [];
 
-    const res = await fetch(`${site.siteUrl}/wp-json/quasar-ai-seo/v1/posts/${postId}`, {
-      method: "PATCH",
-      headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      return `Failed to update post (HTTP ${res.status}): ${errText.slice(0, 200)}`;
+    // A post with markup WordPress's filter removes (embeds, <style>, scripts, forms):
+    // the plugin's update route would silently strip it, so the body goes through the
+    // exact-content route, which keeps that markup or says exactly why it can't.
+    if (body.content !== undefined) {
+      const channel = await openContentChannel(site, postId, "post").catch(() => null);
+      if (channel?.ok && channel.value.kind === "plugin" && channel.value.post.protectedMarkup?.length) {
+        const saved = await channel.value.write(String(body.content));
+        if (!saved.ok) return `Failed: ${saved.message}${/nothing (on the post )?was changed/i.test(saved.message) ? "" : " Nothing was changed."}`;
+        delete body.content;
+        notes.push(`The body was saved; markup WordPress's filter would remove was kept exactly as it was: ${(saved.value.keptProtected ?? channel.value.post.protectedMarkup).join(", ")}.`);
+        if (!Object.keys(body).length) return `Post ${postId} updated.\n${notes.join("\n")}\nURL: ${saved.value.link}`;
+      }
     }
 
-    const data = await res.json() as any;
-    return `Post ${postId} updated successfully.\nTitle: ${data.post?.title?.rendered || data.title || ""}\nURL: ${data.post?.link || data.url || ""}\nStatus: ${data.post?.status || data.status || ""}`;
+    const action = `Updating post ${postId}`;
+    let res: Response;
+    try {
+      res = await fetch(`${site.siteUrl.replace(/\/+$/, "")}/wp-json/quasar-ai-seo/v1/posts/${postId}`, {
+        method: "PATCH",
+        headers: { "X-Quasar-Token": site.token, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (error) {
+      return `Failed: ${explainNetworkFailure(error, action, site.siteUrl)}${notes.length ? ` ${notes.join(" ")}` : " Nothing was changed."}`;
+    }
+    if (!res.ok) {
+      return `Failed: ${explainWpFailure(res.status, await readWpError(res), action, site.siteUrl)}${notes.length ? ` ${notes.join(" ")}` : " Nothing was changed."}`;
+    }
+
+    const data = await res.json().catch(() => ({})) as { post?: { title?: string; status?: string; slug?: string; permalink?: string } };
+    const p = data.post ?? {};
+    // Plugins before 2.2.2 ignore a new slug on this route.
+    if (body.slug && p.slug === undefined) notes.push("The slug was NOT changed: the site's Quasar AI SEO plugin is older than 2.2.2 and ignores it here. Use update_post_meta with slug instead.");
+    return [
+      `Post ${postId} updated.`,
+      `Title: ${p.title ?? ""}`,
+      `Status: ${p.status ?? ""}`,
+      ...(p.slug !== undefined ? [`Slug: ${p.slug}`] : []),
+      `URL: ${p.permalink ?? ""}`,
+      ...notes,
+    ].join("\n");
   } catch (err) {
     return `Update post error: ${err instanceof Error ? err.message : "Unknown error"}`;
   }
@@ -4451,7 +4444,7 @@ When the user wants to add a sentence, add an internal link, or change a small p
 2. Pick the paragraph the user means and copy an exact sentence (or the whole paragraph) from that list into find_text. If the user only described it ("the paragraph about townhouse layouts"), choose the best match from the list.
 3. Call again with insert_after or insert_before (text may contain a link: <a href="https://…">anchor</a>) and/or link_text + link_url to link existing words. Use dry_run: true first when the user wants to review, or when you are unsure which paragraph is meant.
 4. Several posts → one patch_post_content call per post. Write inserted text in the post's own language.
-5. Report what the tool says: what was added, and whether it is visible on the live page. If it fails, tell the user why — do not fall back to update_post.
+5. Report what the tool says: what was added, and whether it is visible on the live page. If it fails, tell the user the exact Reason and What to do the tool gave (for example which embed, style or script markup blocked it) — do not fall back to update_post, and do not replace the reason with a vague summary.
 
 ## SITE MANAGEMENT — MENUS, SETUP, MEDIA, PLUGINS, BACKUPS
 
@@ -5127,12 +5120,15 @@ If the user asks for changes to the proposal:
 ### Step 6: APPLY THE CHANGES
 ONLY when the user confirms:
 1. Call update_post_meta with the confirmed values:
-   - title: new post title (if changed)
-   - yoast_title / rankmath_title: new SEO title (if SEO plugin active)
-   - yoast_description / rankmath_description: new meta description
-   - yoast_focus_keyword / rankmath_focus_keyword: new focus keyword
+   - seoTitle: new SEO title
+   - metaDescription: new meta description
+   - focusKeyword: new focus keyword
+   - title: new post title (only if the visible title should change too)
    - slug: new slug (only if the user specifically asked to change it)
-2. Show the result — confirm what was changed (old → new)
+   It works the same with Yoast, Rank Math, SEOPress, no SEO plugin, and Quasar custom page designs.
+2. Show the result — what was changed (old → new) — and whether it is live:
+   - "Saved and live": say it is live on the page.
+   - "NOT live" / "NOT live yet": say plainly that it is saved but not showing, and give the user the Reason and What to do lines from the tool, in your own words but without leaving anything out. Never say a change is live unless the tool said so.
 3. Show the updated permalink
 
 ### CRITICAL RULES FOR POST METADATA
@@ -5143,9 +5139,7 @@ ONLY when the user confirms:
 - ALWAYS show current vs proposed values side by side
 - ALWAYS explain WHY based on real data
 - ALWAYS check character limits (60 for title, 160 for description)
-- If SEO plugin is Yoast, update yoast_title + yoast_description + yoast_focus_keyword
-- If SEO plugin is RankMath, update rankmath_title + rankmath_description + rankmath_focus_keyword
-- If no SEO plugin, update the post title and excerpt (WordPress uses these for meta)
+- Always use seoTitle + metaDescription + focusKeyword, whatever SEO plugin the site has (or none)
 - Do NOT change the slug unless the user explicitly asks (changing slugs breaks existing links)
 - After updating, offer to optimize the next post`;
 }

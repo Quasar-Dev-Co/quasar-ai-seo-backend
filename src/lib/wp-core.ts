@@ -67,6 +67,18 @@ export async function readPostForEdit(site: CoreSite, postId: number, postType: 
   return { ok: true, value: post };
 }
 
+/**
+ * Whether the WordPress user behind the application password may save HTML unfiltered
+ * (administrators can, except on multisite or with DISALLOW_UNFILTERED_HTML). Without it,
+ * a save through core WordPress strips the same markup the plugin route would.
+ */
+export async function canSaveUnfilteredHtml(site: CoreSite): Promise<CoreResult<boolean>> {
+  const res = await fetch(`${base(site)}/users/me?context=edit&_fields=capabilities`, { headers: headers(site), signal: timeout() });
+  if (!res.ok) return failure(res, "Checking the WordPress user's permissions");
+  const data = (await res.json().catch(() => null)) as { capabilities?: Record<string, boolean> } | null;
+  return { ok: true, value: data?.capabilities?.unfiltered_html === true };
+}
+
 /** Saves only the post body. Title, excerpt, status, slug, SEO fields and other meta are not sent. */
 export async function writeRawContent(site: CoreSite, postId: number, postType: string, content: string): Promise<CoreResult<CorePost>> {
   const route = await restBaseFor(site, postType);

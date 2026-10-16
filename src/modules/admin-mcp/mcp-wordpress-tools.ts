@@ -59,9 +59,9 @@ async function pluginGet(address: string, path: string): Promise<{ site: string 
 }
 
 /** "yoast", "rankmath" or "none": the SEO plugin active on the site (read from the plugin). */
-async function seoPlugin(address: string, postIdForMeta?: number): Promise<string> {
-  const r = postIdForMeta ? await pluginGet(address, `/posts/${postIdForMeta}/meta`) : await pluginGet(address, "/site-settings");
-  const data = (postIdForMeta ? (r.data.meta as Record<string, unknown> | undefined) : (r.data.settings as Record<string, unknown> | undefined) ?? r.data) ?? {};
+async function seoPlugin(address: string): Promise<string> {
+  const r = await pluginGet(address, "/site-settings");
+  const data = ((r.data.settings as Record<string, unknown> | undefined) ?? r.data) ?? {};
   return String(data.seo_plugin ?? "none");
 }
 
@@ -87,13 +87,13 @@ Every WordPress tool takes "site" (the site's address). Start with wp_list_sites
 4. Changes that remove things or can hurt search visibility need confirm: true, which you may only send after the user agreed in their own words: deleting posts, menus, menu items or media; hiding the site from search engines; changing the permalink structure.
 5. Suggest a backup (wp_run_backup) before big or risky changes.
 6. Write content in the site's own language. Keep the site's tone.
-7. Report exactly what a tool returned. If it failed or said "Not done yet", say so — never claim a change that did not happen.
+7. Report exactly what a tool returned. If it failed or said "Not done yet" or "NOT live", say so and give the user its Reason and What to do — never claim a change that did not happen, and never summarize a precise reason into a vague one.
 8. Post edits made here appear in Quasar → MCP Chat → History, where they can be undone. WordPress also keeps revisions (wp_list_revisions).
 
 ## Common tasks
 - Add a sentence after a paragraph: wp_read_paragraphs(site, post_id) → copy the exact paragraph text → wp_patch_post_content(site, post_id, find_text, insert_after, dry_run: true) → show the preview → same call without dry_run.
 - Add an internal link to existing words: wp_patch_post_content(site, post_id, link_text: "exact words", link_url: "https://…"). Add find_text to pick the right paragraph when the words appear more than once.
-- Improve SEO title / meta description / focus keyword: wp_get_post (see current values and SEO plugin) → wp_update_seo.
+- Improve SEO title / meta description / focus keyword: wp_get_post (see current values and what the page uses) → wp_update_seo. It works with any SEO plugin, none, and Quasar custom page designs, and checks the live page: report "live" only when it says live = "visible"; otherwise pass on its Reason and What to do.
 - Write a new post: wp_create_post (status "draft" unless the user asked to publish; add image_prompts for AI images). Then wp_publish_post or wp_schedule_post.
 - Many posts on a schedule: wp_schedule_many_posts, then wp_post_queue to follow progress.
 - Put a page in the main menu: wp_list_menus (find the menu shown in the main location) → wp_list_pages (page ID) → wp_manage_menus(action "add_item", menu_id, object_id).
@@ -108,7 +108,8 @@ Every WordPress tool takes "site" (the site's address). Start with wp_list_sites
 - Pages built with Elementor or with a Quasar custom page design can't be edited with wp_patch_post_content (it explains why).
 - Custom page designs (wp_update_custom_render) accept HTML and CSS; WordPress filters the HTML (removed tags are reported) and JavaScript / <head> code are not accepted through this connection — say so when a reply mentions it. Needs plugin 2.2.1+.
 - Tools marked as changing the site need an access key with "manage" access.
-- The site needs the Quasar AI SEO plugin 2.2.0 or newer for paragraph edits, menus, setup, media editing, plugins and backups; tools say so when a site is older.`;
+- The site needs the Quasar AI SEO plugin 2.2.0 or newer for paragraph edits, menus, setup, media editing, plugins and backups; tools say so when a site is older.
+- Plugin 2.2.2 or newer: SEO fields reach custom-designed pages, title/slug/publish changes no longer strip embeds or <style> blocks from the body, and paragraph edits work in posts that contain embeds, styles or scripts (that markup is kept exactly as it is). With an older plugin the tools say what is missing.`;
 
 export const WORDPRESS_TOOLS: McpTool[] = [
   // ─── Orientation ───
@@ -183,7 +184,7 @@ export const WORDPRESS_TOOLS: McpTool[] = [
     name: "wp_get_post",
     title: "Get a post with its SEO fields",
     description:
-      "One post or page in full: title, content (HTML), excerpt, slug, link, categories, tags, and the SEO fields of the site's SEO plugin (Yoast or Rank Math: SEO title, meta description, focus keyword). Use before changing SEO fields or when you need the whole content.",
+      "One post or page in full: title, content (HTML), excerpt, slug, link, categories, tags, the SEO fields of the site's SEO plugin (Yoast or Rank Math), and (plugin 2.2.2+) the SEO title, meta description and focus keyword in effect on the page — also for Quasar custom page designs. Use before changing SEO fields or when you need the whole content.",
     input: z.object({ site, post_id: postId }),
     run: (a) => run("get_post_meta", { site: a.site }, { postId: a.post_id }),
   }),
@@ -224,7 +225,7 @@ export const WORDPRESS_TOOLS: McpTool[] = [
     description:
       "The safe way to change part of an existing post or page: insert a sentence or paragraph before/after existing text, and/or turn existing words into a link. Everything else (blocks, images, tables, links, SEO fields, design) stays byte-for-byte the same, and only the body is saved.\n" +
       "How: 1) wp_read_paragraphs to see the text. 2) Copy an exact sentence or whole paragraph into find_text (must be unique, or pass occurrence). 3) insert_after or insert_before with the new text (simple HTML allowed, e.g. a link <a href=\"https://…\">anchor</a>), and/or link_text + link_url. 4) Use dry_run: true to preview, then call again without it.\n" +
-      "placement: auto (default) adds a new paragraph when find_text is a whole paragraph or heading, otherwise inserts in the same paragraph. The tool refuses instead of guessing: text not found (it suggests close matches), found more than once, Elementor or custom-design pages, or text already present. Recorded in Quasar History with Undo.",
+      "placement: auto (default) adds a new paragraph when find_text is a whole paragraph or heading, otherwise inserts in the same paragraph. The tool refuses instead of guessing: text not found (it suggests close matches), found more than once, Elementor or custom-design pages, or text already present. Posts with embeds, <style> blocks, scripts or forms: with plugin 2.2.2+ that markup is kept exactly as it is around the edit; an edit that would change it, or new text containing such markup, is refused with a Reason naming the markup and What to do — pass both on to the user. Recorded in Quasar History with Undo.",
     input: z.object({
       site,
       post_id: postId,
@@ -248,7 +249,7 @@ export const WORDPRESS_TOOLS: McpTool[] = [
     name: "wp_update_seo",
     title: "Update SEO fields of a post",
     description:
-      "Change a post's title, slug, excerpt and SEO plugin fields: SEO title, meta description, focus keyword. The tool detects whether the site uses Yoast or Rank Math and writes those fields; with neither installed, SEO fields can't be stored (it says so). Read the current values with wp_get_post first and tell the user old → new. Changing the slug changes the post's address: only do it when asked. Recorded in History with Undo.",
+      "Change a post's or page's SEO title, meta description and focus keyword (and optionally its title, slug, excerpt). Works with Yoast, Rank Math, SEOPress, no SEO plugin, and Quasar custom page designs: the values are written wherever the page reads them, page caches are cleared, and the live page is checked. live = \"visible\" only when the page shows the new values; otherwise result explains the Reason and What to do — tell the user both, never say it is live. Read the current values with wp_get_post first and tell the user old → new. Changing the slug changes the post's address: only do it when asked. Recorded in History with Undo.",
     input: z.object({
       site,
       post_id: postId,
@@ -261,18 +262,13 @@ export const WORDPRESS_TOOLS: McpTool[] = [
     }),
     access: "manage",
     run: async (a) => {
-      const wantsSeo = !!(a.seo_title || a.meta_description || a.focus_keyword);
-      const plugin = wantsSeo ? await seoPlugin(a.site, a.post_id) : "none";
-      if (wantsSeo && plugin === "none" && !a.title && !a.slug && a.excerpt === undefined) {
-        return { notDone: "This site has no Yoast or Rank Math, so there is no SEO title, meta description or focus keyword to store. Nothing was changed." };
-      }
       const result = await run("update_post_meta", { site: a.site }, {
         postId: a.post_id, title: a.title, slug: a.slug, excerpt: a.excerpt,
-        ...seoFields(plugin, { title: a.seo_title, description: a.meta_description, keyword: a.focus_keyword }, { title: "Title", description: "Description", keyword: "FocusKeyword" }),
+        seoTitle: a.seo_title, metaDescription: a.meta_description, focusKeyword: a.focus_keyword,
       });
-      return wantsSeo && plugin === "none"
-        ? { ...result, note: "SEO fields were skipped: the site has no Yoast or Rank Math." }
-        : { ...result, seoPlugin: plugin };
+      const first = result.result.split("\n", 1)[0];
+      const live = /^Saved and live/.test(first) ? "visible" : /NOT live/.test(first) ? "not_visible" : /^Saved in WordPress\./.test(first) ? "not_checked" : "not_applicable";
+      return { ...result, live };
     },
   }),
   tool({
