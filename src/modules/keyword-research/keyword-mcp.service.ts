@@ -32,6 +32,14 @@ import { saveSeoFields, seoInputFromArgs } from "./mcp-seo-fields.js";
 import { explainNetworkFailure, explainWpFailure, readWpError } from "../../lib/wp-errors.js";
 import { openContentChannel } from "../../lib/wp-content.js";
 import { SITE_TOOLS, SITE_TOOL_NAMES, executeSiteTool } from "./mcp-site-tools.js";
+import {
+  HISTORY_TOOL_RESULT_CHARS,
+  THREAD_MEMORY_TOOLS,
+  THREAD_MEMORY_TOOL_NAMES,
+  buildHistoryContext,
+  buildThreadMemoryPrompt,
+  executeThreadMemoryTool,
+} from "./mcp-thread-memory.js";
 import * as cheerio from "cheerio";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -339,7 +347,7 @@ function renderAttachedMessage(content: string, attachments?: ChatAttachment[]):
   const blocks = attachments.map((attachment) => {
     const header = attachment.mediaId
       ? `Image "${attachment.fileName}" from the website media library. URL: ${attachment.url}. Media ID: ${attachment.mediaId}.`
-      : `File "${attachment.fileName}" (${attachment.kind}). URL: ${attachment.url}.`;
+      : `File "${attachment.fileName}" (${attachment.kind}, file_id ${attachment.id}). URL: ${attachment.url}.`;
     return attachment.excerpt ? `${header}\n${attachment.excerpt}` : header;
   });
   return `${content}\n\nAttached in this message:\n${blocks.join("\n\n")}`.trim();
@@ -372,6 +380,7 @@ const TOOLS = [
   ...(PUBLISHING_TOOLS as unknown as Array<{ type: string; function: { name: string; description: string; parameters: Record<string, unknown> } }>),
   ...(PATCH_CONTENT_TOOLS as unknown as Array<{ type: string; function: { name: string; description: string; parameters: Record<string, unknown> } }>),
   ...(SITE_TOOLS as unknown as Array<{ type: string; function: { name: string; description: string; parameters: Record<string, unknown> } }>),
+  ...(THREAD_MEMORY_TOOLS as unknown as Array<{ type: string; function: { name: string; description: string; parameters: Record<string, unknown> } }>),
   {
     type: "function",
     function: {
@@ -5549,6 +5558,7 @@ export const keywordMcpService = {
     }
 
     systemPrompt += `\n\nFiles and website images listed under "Attached in this message" belong to that chat thread. When the user asks to create a post, page, or other content, use that material. Place image URLs in the content, and use a selected website image as the featured image when the user wants that image used.\n`;
+    systemPrompt += buildThreadMemoryPrompt(userId, sessionId, session.lastReport);
 
     // Additional MCP: if the user or session has an MCP connection, route WordPress tools through it.
     // Prioritize the session's specifically configured mcpConnectionId if set, otherwise match by site name or first enabled.
@@ -5583,35 +5593,11 @@ export const keywordMcpService = {
       { role: "system", content: systemPrompt },
     ];
 
-    // Rebuild history with tool responses (AI providers require tool_calls → tool responses)
-    // Keep up to 60 previous turns in context so long conversations retain their full history
-    for (const m of history.slice(-60)) {
-      if (m.role === "user" || m.role === "system") {
-        aiMessages.push({ role: m.role, content: m.role === "user" ? renderAttachedMessage(m.content, m.attachments) : m.content });
-      } else if (m.role === "assistant") {
-        const msg: Record<string, unknown> = { role: "assistant", content: m.content || "" };
-        if (m.toolCalls && m.toolCalls.length > 0) {
-          msg.tool_calls = m.toolCalls.map((tc, i) => ({
-            id: `hist_tc_${m.timestamp}_${i}`,
-            type: "function",
-            function: { name: tc.name, arguments: JSON.stringify(tc.args) },
-          }));
-        }
-        aiMessages.push(msg);
-
-        // MUST add tool response messages after assistant tool_calls
-        if (m.toolCalls && m.toolCalls.length > 0) {
-          for (let i = 0; i < m.toolCalls.length; i++) {
-            const tc = m.toolCalls[i];
-            aiMessages.push({
-              role: "tool",
-              content: tc.result || "Tool completed.",
-              tool_call_id: `hist_tc_${m.timestamp}_${i}`,
-            });
-          }
-        }
-      }
-    }
+    // Rebuild history with tool responses (AI providers require tool_calls → tool responses).
+    // The newest messages go in full; older ones are summarised in the system prompt.
+    const historyContext = buildHistoryContext(history);
+    aiMessages[0].content = `${systemPrompt}${historyContext.digest}`;
+    aiMessages.push(...historyContext.messages);
 
     const threadAttachments = (attachments || []).slice(0, 8);
     const userText = renderAttachedMessage(userMessage, threadAttachments);
@@ -5859,6 +5845,8 @@ export const keywordMcpService = {
             result = await executeCreatePost(args, userId, sessionId);
           } else if (toolName === "update_post") {
             result = await executeUpdatePost(args, userId);
+          } else if (THREAD_MEMORY_TOOL_NAMES.has(toolName)) {
+            result = await executeThreadMemoryTool(toolName, args, userId, sessionId);
           } else if (SITE_TOOL_NAMES.has(toolName)) {
             if (!args.siteUrl && !args.siteId && siteUrl) args.siteUrl = siteUrl;
             const connectedSites = await prisma.wordPressSite.count({ where: { userId, connected: true } });
@@ -5916,7 +5904,7 @@ export const keywordMcpService = {
           if (pageId && pageSite) await recordCreated({ userId, sessionId, site: pageSite, postId: pageId, tool: "publish_landing_page", postType: "page", title: String(args.pageTitle || "Landing page") });
         }
 
-        allToolCalls.push({ name: toolName, args, result: result.slice(0, 200) });
+        allToolCalls.push({ name: toolName, args, result: result.slice(0, HISTORY_TOOL_RESULT_CHARS) });
         if (file) allFiles.push(file);
 
         // Add tool result to AI messages
@@ -5958,6 +5946,9 @@ export const keywordMcpService = {
     const latest = await prisma.keywordChatSession.findUnique({ where: { id: sessionId }, select: { lastReport: true } });
     const latestProfile = (latest?.lastReport as any)?._siteProfile;
     if (latestProfile) lastReport = { ...(lastReport || {}), _siteProfile: latestProfile };
+    // Notes pinned with remember during this turn are saved straight away.
+    const latestMemory = (latest?.lastReport as any)?._memory;
+    if (latestMemory) lastReport = { ...(lastReport || {}), _memory: latestMemory };
 
     await prisma.keywordChatSession.update({
       where: { id: sessionId },

@@ -7,7 +7,7 @@ import fs from "fs";
 import multer from "multer";
 import {
   MAX_ATTACHMENT_BYTES,
-  attachmentText,
+  attachmentPromptText,
   loadOwnedAttachment,
   publicAttachmentUrl,
   readChatAttachment,
@@ -144,7 +144,7 @@ keywordMcpRouter.post("/chat", requireAuth, async (request: Request, response: R
       if (item.source === "upload") {
         const owned = loadOwnedAttachment(request.user.sub, sid!, item.id);
         if (!owned) continue;
-        const text = attachmentText(item.id);
+        const text = attachmentPromptText(item.id);
         resolvedAttachments.push({ ...owned, url: publicAttachmentUrl(owned.id), excerpt: text || owned.excerpt });
       } else if (item.source === "website" && item.url) {
         resolvedAttachments.push({
