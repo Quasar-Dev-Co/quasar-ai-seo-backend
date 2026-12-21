@@ -16,6 +16,7 @@ import { buildKeywordPdfHtml } from "./build-pdf-html.js";
 import { webBuilderService } from "../web-builder/web-builder.service.js";
 import { mcpCallTool, mcpListTools } from "../mcp-connections/mcp-client.js";
 import { attachmentImageDataUrl } from "../../lib/mcp-chat-attachments.js";
+import { putObject, readStoredText, saveFile, storageConfigured, storeFile } from "../../lib/storage.js";
 import { setUsageSession } from "../../lib/ai-usage.js";
 import { applySlugAfterCreate, checkLiveUrl, chooseSlug, inspectPermalink, slugify } from "../../lib/permalink.js";
 import { HISTORY_TOOLS, beginChange, commitChange, looksFailed, recordCreated } from "./mcp-history.js";
@@ -1963,6 +1964,7 @@ async function executeGeneratePdf(args: Record<string, unknown>, sessionId: stri
     if (!result.ok) return { result: `PDF generation failed: ${result.error}` };
 
     const stat = fs.statSync(outputPath);
+    await storeFile(outputPath);
 
     // Create a dummy AgentJob to satisfy the foreign key constraint
     const agentJob = await prisma.agentJob.create({
@@ -2023,6 +2025,7 @@ async function executeGenerateCsv(args: Record<string, unknown>, sessionId: stri
     if (!result.ok) return { result: `CSV generation failed: ${result.error}` };
 
     const stat = fs.statSync(outputPath);
+    await storeFile(outputPath);
 
     // Create a dummy AgentJob to satisfy the foreign key constraint
     const agentJob = await prisma.agentJob.create({
@@ -2125,8 +2128,7 @@ async function executeSaveContentFile(args: Record<string, unknown>, sessionId: 
 
   try {
     const outputPath = path.join(OUTPUTS_DIR, `${filename}_${Date.now()}.md`);
-    fs.writeFileSync(outputPath, content, "utf-8");
-    const stat = fs.statSync(outputPath);
+    const fileSize = await saveFile(outputPath, content);
 
     const agentJob = await prisma.agentJob.create({
       data: { userId, prompt: `MCP ${fileType} page - session ${sessionId}`, status: "completed" },
@@ -2139,7 +2141,7 @@ async function executeSaveContentFile(args: Record<string, unknown>, sessionId: 
         filePath: outputPath,
         fileType: "other",
         mimeType: "text/markdown",
-        fileSize: stat.size,
+        fileSize,
       },
     });
 
@@ -2178,7 +2180,9 @@ async function executeUpdateContentPage(args: Record<string, unknown>, sessionId
     if (!job) return { result: "Update failed: you don't own this file." };
 
     // Read current content
-    let content = fs.readFileSync(file.filePath, "utf-8");
+    const saved = await readStoredText(file.filePath);
+    if (saved === null) return { result: "Update failed: the saved file could not be found in storage. Save the page again as a new file." };
+    let content = saved;
 
     // Apply the edit based on action type
     switch (action) {
@@ -2274,13 +2278,12 @@ async function executeUpdateContentPage(args: Record<string, unknown>, sessionId
     }
 
     // Save updated content
-    fs.writeFileSync(file.filePath, content, "utf-8");
-    const stat = fs.statSync(file.filePath);
+    const fileSize = await saveFile(file.filePath, content);
 
     // Update file size in DB
     await prisma.generatedFile.update({
       where: { id: fileId },
-      data: { fileSize: stat.size },
+      data: { fileSize },
     });
 
     return {
@@ -2696,36 +2699,23 @@ async function executeGenerateLandingPageMockup(args: Record<string, unknown>, u
       return { result: "Image generation returned no usable image data" };
     }
 
-    // Save to S3 if configured, otherwise save locally
+    // Store as a public image if storage is configured, otherwise save as a file
     let imageUrl = "";
-    if (env.AWS_S3_BUCKET && env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY) {
+    if (storageConfigured()) {
       try {
-        const { S3Client, PutObjectCommand } = await import("@aws-sdk/client-s3");
-        const s3Client = new S3Client({
-          region: env.AWS_REGION,
-          credentials: { accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY },
-        });
-        const s3Prefix = env.AWS_S3_IMAGES_PREFIX || "generated-images/";
         const filename = `${Date.now()}-landing-${variationName.replace(/[^a-z0-9]/gi, "-").toLowerCase()}.png`;
-        const s3Key = `${s3Prefix}${filename}`;
-        await s3Client.send(new PutObjectCommand({
-          Bucket: env.AWS_S3_BUCKET,
-          Key: s3Key,
-          Body: buffer,
-          ContentType: "image/png",
-        }));
+        await putObject(`${env.AWS_S3_IMAGES_PREFIX}${filename}`, buffer, { contentType: "image/png" });
         imageUrl = `${env.APP_URL}/api/wordpress/images/${filename}`;
-      } catch (s3Err) {
-        logger.warn({ s3Err }, "S3 upload failed for landing page mockup, saving locally");
+      } catch (storageError) {
+        logger.warn({ storageError }, "Storing the image failed for landing page mockup, saving locally");
       }
     }
 
-    // If no S3 URL, save locally and create a file record
+    // If it has no public URL, save it as a file and create a file record
     if (!imageUrl) {
       const filename = `${Date.now()}-landing-${variationName.replace(/[^a-z0-9]/gi, "-").toLowerCase()}.png`;
       const outputPath = path.join(OUTPUTS_DIR, filename);
-      fs.writeFileSync(outputPath, buffer);
-      const stat = fs.statSync(outputPath);
+      const fileSize = await saveFile(outputPath, buffer);
 
       const agentJob = await prisma.agentJob.create({
         data: { userId, prompt: `Landing page mockup: ${variationName}`, status: "completed" },
@@ -2737,7 +2727,7 @@ async function executeGenerateLandingPageMockup(args: Record<string, unknown>, u
           filePath: outputPath,
           fileType: "image",
           mimeType: "image/png",
-          fileSize: stat.size,
+          fileSize,
         },
       });
       return {
@@ -2761,8 +2751,7 @@ async function executeSaveLandingPageDesign(args: Record<string, unknown>, sessi
 
   try {
     const outputPath = path.join(OUTPUTS_DIR, `${filename}_${Date.now()}.md`);
-    fs.writeFileSync(outputPath, content, "utf-8");
-    const stat = fs.statSync(outputPath);
+    const fileSize = await saveFile(outputPath, content);
 
     const agentJob = await prisma.agentJob.create({
       data: { userId, prompt: `MCP landing page design - session ${sessionId}`, status: "completed" },
@@ -2774,7 +2763,7 @@ async function executeSaveLandingPageDesign(args: Record<string, unknown>, sessi
         filePath: outputPath,
         fileType: "other",
         mimeType: "text/markdown",
-        fileSize: stat.size,
+        fileSize,
       },
     });
 

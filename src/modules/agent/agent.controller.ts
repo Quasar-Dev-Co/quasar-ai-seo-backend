@@ -4,6 +4,8 @@ import { agentService } from "./agent.service.js";
 import { createAgentJobSchema, uploadSkillSchema } from "./agent.schema.js";
 import fs from "node:fs";
 
+import { openFile } from "../../lib/storage.js";
+
 export async function listModelsController(request: Request, response: Response) {
   const userId = request.user?.sub;
   try {
@@ -113,14 +115,15 @@ export async function downloadFileController(request: Request, response: Respons
     return;
   }
 
-  if (!fs.existsSync(file.filePath)) {
-    response.status(404).json({ message: "File no longer exists on disk." });
+  const stored = await openFile(file.filePath);
+  if (!stored) {
+    response.status(404).json({ message: "File no longer exists." });
     return;
   }
 
   response.setHeader("Content-Type", file.mimeType);
   response.setHeader("Content-Disposition", `attachment; filename="${file.fileName}"`);
-  fs.createReadStream(file.filePath).pipe(response);
+  fs.createReadStream(stored).pipe(response);
 }
 
 export async function deleteAgentJobController(request: Request, response: Response) {

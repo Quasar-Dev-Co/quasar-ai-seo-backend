@@ -7,6 +7,7 @@ import path from "node:path";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { prisma } from "../../lib/prisma.js";
+import { deleteFile, deleteFolder, localPath, openFolder, storeFile, storeFolder } from "../../lib/storage.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
 import { SEO_AUDIT_PDF_DESIGN_SYSTEM } from "./report-design-system.js";
 
@@ -123,6 +124,26 @@ function getMimeType(ext: string): string {
   return types[ext.toLowerCase()] || "application/octet-stream";
 }
 
+/** Delete reports from storage. One that cannot be deleted does not stop the rest. */
+async function deleteGeneratedFiles(files: Array<{ id: string; filePath: string }>) {
+  for (const file of files) {
+    try {
+      await deleteFile(file.filePath);
+    } catch (error) {
+      logger.warn({ fileId: file.id, error: error instanceof Error ? error.message : error }, "Could not delete a report from storage");
+    }
+  }
+}
+
+/** True for a path under STORAGE_DIR, so the audit agent's own scratch files elsewhere are not uploaded. */
+function isInStorage(filePath: string): boolean {
+  try {
+    return localPath(filePath) === path.resolve(filePath);
+  } catch {
+    return false;
+  }
+}
+
 export const agentService = {
   async uploadSkill(userId: string, filename: string, base64Data: string) {
     const safeName = path.basename(filename, ".zip").replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase();
@@ -168,6 +189,7 @@ export const agentService = {
       const stat = fs.statSync(tmpZip);
 
       fs.unlinkSync(tmpZip);
+      await storeFolder(skillDir);
 
       const skill = await prisma.skill.create({
         data: {
@@ -210,8 +232,10 @@ export const agentService = {
     if (!skill) return null;
 
     try {
-      fs.rmSync(skill.filePath, { recursive: true, force: true });
-    } catch {}
+      await deleteFolder(skill.filePath);
+    } catch (error) {
+      logger.warn({ skillId, error: error instanceof Error ? error.message : error }, "Could not delete a skill's files from storage");
+    }
 
     await prisma.skill.delete({ where: { id: skillId } });
     return skill;
@@ -250,12 +274,13 @@ export const agentService = {
           where: { id: skillId, userId },
         });
         if (skill) {
-          const mainFilePath = path.join(skill.filePath, skill.mainFile);
+          const skillDir = await openFolder(skill.filePath);
+          const mainFilePath = path.join(skillDir, skill.mainFile);
           if (fs.existsSync(mainFilePath)) {
             // Pass FULL skill content — no truncation
             skillContent = fs.readFileSync(mainFilePath, "utf8");
           }
-          const allFiles = listSkillFiles(skill.filePath);
+          const allFiles = listSkillFiles(skillDir);
           if (allFiles.length > 1) {
             skillFileList = allFiles.map((f) => `- ${f}`).join("\n");
           }
@@ -733,6 +758,7 @@ ${SEO_AUDIT_PDF_DESIGN_SYSTEM}`;
         try {
           await fs.promises.mkdir(path.dirname(args.path as string), { recursive: true });
           await fs.promises.writeFile(args.path as string, args.content as string, "utf8");
+          if (isInStorage(args.path as string)) await storeFile(args.path as string);
           return `Wrote ${(args.content as string).length} bytes to ${args.path}`;
         } catch (e) {
           return `Error: ${(e as Error).message}`;
@@ -792,6 +818,7 @@ ${SEO_AUDIT_PDF_DESIGN_SYSTEM}`;
       if (!result.ok) return `Document creation failed: ${result.error}`;
 
       const stat = fs.statSync(outputPath);
+      await storeFile(outputPath);
       const fileType = getFileType(`.${ext}`);
 
       await prisma.generatedFile.create({
@@ -827,6 +854,7 @@ ${SEO_AUDIT_PDF_DESIGN_SYSTEM}`;
       if (!result.ok) return `Spreadsheet creation failed: ${result.error}`;
 
       const stat = fs.statSync(outputPath);
+      await storeFile(outputPath);
       const fileType = getFileType(`.${ext}`);
 
       await prisma.generatedFile.create({
@@ -900,14 +928,7 @@ ${SEO_AUDIT_PDF_DESIGN_SYSTEM}`;
     });
     if (!job) return null;
 
-    // Delete generated files from disk
-    for (const file of job.outputFiles) {
-      try {
-        if (fs.existsSync(file.filePath)) {
-          fs.unlinkSync(file.filePath);
-        }
-      } catch {}
-    }
+    await deleteGeneratedFiles(job.outputFiles);
 
     // Delete job (outputFiles cascade delete in DB)
     await prisma.agentJob.delete({ where: { id: jobId } });
@@ -931,16 +952,7 @@ ${SEO_AUDIT_PDF_DESIGN_SYSTEM}`;
       include: { outputFiles: true },
     });
 
-    // Delete all generated files from disk
-    for (const job of jobs) {
-      for (const file of job.outputFiles) {
-        try {
-          if (fs.existsSync(file.filePath)) {
-            fs.unlinkSync(file.filePath);
-          }
-        } catch {}
-      }
-    }
+    await deleteGeneratedFiles(jobs.flatMap((job) => job.outputFiles));
 
     // Delete all jobs (outputFiles cascade delete)
     const result = await prisma.agentJob.deleteMany({ where: { userId } });

@@ -38,6 +38,9 @@ const envSchema = z.object({
   AWS_SECRET_ACCESS_KEY: z.string().optional(),
   AWS_REGION: z.string().default("us-east-1"),
   AWS_S3_BUCKET: z.string().optional(),
+  // Our own S3-compatible storage on the VPS (e.g. http://127.0.0.1:3900). Empty = AWS S3.
+  S3_ENDPOINT: z.string().optional(),
+  S3_FORCE_PATH_STYLE: z.string().default("true").transform((value) => value !== "false"),
   AWS_S3_IMAGES_PREFIX: z.string().default("generated-images/"),
   AWS_S3_LOGOS_PREFIX: z.string().default("branding-logos/"),
   SERPAPI_KEY: z.string().optional(),

@@ -11,9 +11,12 @@ import {
   loadOwnedAttachment,
   publicAttachmentUrl,
   readChatAttachment,
+  restoreChatAttachment,
+  restoreSessionAttachments,
   saveChatAttachment,
   type ChatAttachment,
 } from "../../lib/mcp-chat-attachments.js";
+import { openFile } from "../../lib/storage.js";
 
 export const keywordMcpRouter = Router();
 
@@ -139,6 +142,8 @@ keywordMcpRouter.post("/chat", requireAuth, async (request: Request, response: R
       const session = await keywordMcpService.getOrCreateSession(request.user.sub);
       sid = session.id;
     }
+    // Files of older turns may only be in the bucket (e.g. after moving servers).
+    await restoreSessionAttachments(request.user.sub, sid!);
     const resolvedAttachments: ChatAttachment[] = [];
     for (const item of (attachments || []).slice(0, 8)) {
       if (item.source === "upload") {
@@ -257,6 +262,7 @@ keywordMcpRouter.get("/session/:sessionId/website-media", requireAuth, async (re
 });
 
 keywordMcpRouter.get("/attachments/:fileId", async (request: Request, response: Response) => {
+  await restoreChatAttachment(String(request.params.fileId));
   const stored = readChatAttachment(String(request.params.fileId));
   if (!stored || !fs.existsSync(stored.filePath)) {
     response.status(404).json({ message: "File not found" });
@@ -275,10 +281,11 @@ keywordMcpRouter.get("/files/:fileId", requireAuth, async (request: Request, res
     const fileId = String(request.params.fileId);
     const file = await keywordMcpService.getGeneratedFile(request.user.sub, fileId);
     if (!file) { response.status(404).json({ message: "File not found" }); return; }
-    if (!fs.existsSync(file.filePath)) { response.status(404).json({ message: "File no longer exists" }); return; }
+    const stored = await openFile(file.filePath);
+    if (!stored) { response.status(404).json({ message: "File no longer exists" }); return; }
     response.setHeader("Content-Type", file.mimeType);
     response.setHeader("Content-Disposition", `attachment; filename="${file.fileName}"`);
-    fs.createReadStream(file.filePath).pipe(response);
+    fs.createReadStream(stored).pipe(response);
   } catch {
     response.status(500).json({ message: "Failed to download file" });
   }

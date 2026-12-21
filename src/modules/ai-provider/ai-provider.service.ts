@@ -627,7 +627,7 @@ export const aiProviderService = {
       "qwen/qwen-2.5-72b-instruct:free",            // Qwen free
       "meta-llama/llama-3.3-70b-instruct",          // Fallback: paid but very cheap (~$0.23/1M)
     ];
-    const openaiTestModel = "gpt-5-nano";  // $0.05/$0.40 per 1M — cheapest OpenAI model, test costs ~$0.0001
+    const openaiTestModel = "gpt-5.4-nano";  // small and cheap; gpt-5-nano was removed by OpenAI
 
     const headers: Record<string, string> = {
       Authorization: `Bearer ${apiKey}`,

@@ -41,6 +41,8 @@ yarn-error.log*
 
 # Quasar MCP chat uploads (per thread, stored on the server disk)
 /storage/mcp-chat
+/storage/post-skills
+/storage/outputs
 
 # vercel
 .vercel

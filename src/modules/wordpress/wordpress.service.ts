@@ -5,7 +5,6 @@ import path from "node:path";
 
 import * as cheerio from "cheerio";
 
-import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
 import { env } from "../../config/env.js";
@@ -13,6 +12,7 @@ import { imageGenerationQueue } from "../../queues/image-generation.queue.js";
 import { aiProviderService, buildChatRequestBody } from "../ai-provider/ai-provider.service.js";
 import { applySlugAfterCreate, checkLiveUrl, chooseSlug, inspectPermalink } from "../../lib/permalink.js";
 import { generateOpenAiImage, logoAsPng } from "../../lib/openai-image.js";
+import { deleteFile, deleteFolder, getObject, openFolder, putObject, readStoredText, saveFile, storageConfigured, storeFolder } from "../../lib/storage.js";
 import { compressBlogImage } from "../../lib/compress-blog-image.js";
 import { normalizeScheduledDate } from "../../lib/schedule-date.js";
 import { explainNetworkFailure, explainWpFailure, readWpError } from "../../lib/wp-errors.js";
@@ -222,8 +222,7 @@ export const wordpressService = {
       include: { agentJob: { select: { userId: true } } },
     });
     if (!file || file.agentJob?.userId !== userId) return null;
-    if (!fs.existsSync(file.filePath)) return null;
-    return fs.readFileSync(file.filePath, "utf-8");
+    return readStoredText(file.filePath);
   },
 
   /**
@@ -237,9 +236,10 @@ export const wordpressService = {
     if (!file || file.agentJob?.userId !== userId) {
       throw new WordPressServiceError("File not found or not accessible.", 404);
     }
-    // Delete the file from disk
-    if (fs.existsSync(file.filePath)) {
-      try { fs.unlinkSync(file.filePath); } catch {}
+    try {
+      await deleteFile(file.filePath);
+    } catch (error) {
+      logger.warn({ fileId, error: error instanceof Error ? error.message : error }, "Could not delete a content file from storage");
     }
     // Delete the database record
     await prisma.generatedFile.delete({ where: { id: fileId } });
@@ -1031,6 +1031,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         const descMatch = content.match(/^description:\s*(.+)$/m);
         const stat = fs.statSync(tmpZip);
         fs.unlinkSync(tmpZip);
+        await storeFolder(skillDir);
 
         const skill = await prisma.postSkill.create({
           data: {
@@ -1058,12 +1059,11 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       fs.mkdirSync(skillDir, { recursive: true });
       const mdPath = path.join(skillDir, filename);
       const buffer = Buffer.from(base64Data, "base64");
-      fs.writeFileSync(mdPath, buffer);
+      const fileSize = await saveFile(mdPath, buffer);
 
       const content = buffer.toString("utf8");
       const nameMatch = content.match(/^name:\s*(.+)$/m);
       const descMatch = content.match(/^description:\s*(.+)$/m);
-      const stat = fs.statSync(mdPath);
 
       const skill = await prisma.postSkill.create({
         data: {
@@ -1073,7 +1073,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
           description: descMatch ? descMatch[1].trim() : "",
           fileName: filename,
           filePath: skillDir,
-          fileSize: stat.size,
+          fileSize,
           fileCount: 1,
           mainFile: filename,
         },
@@ -1095,9 +1095,8 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     for (const id of skillIds) {
       const skill = skills.find((sk) => sk.id === id);
       if (!skill) continue;
-      const mainFilePath = path.join(skill.filePath, skill.mainFile);
-      if (!fs.existsSync(mainFilePath)) continue;
-      const raw = fs.readFileSync(mainFilePath, "utf8");
+      const raw = await readStoredText(`${skill.filePath}/${skill.mainFile}`);
+      if (raw === null) continue;
       out.push({
         id: skill.id,
         name: skill.name,
@@ -1118,7 +1117,11 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
     const skill = await prisma.postSkill.findFirst({ where: { id: skillId, userId } });
     if (!skill) throw new WordPressServiceError("Skill not found.", 404);
 
-    try { fs.rmSync(skill.filePath, { recursive: true, force: true }); } catch {}
+    try {
+      await deleteFolder(skill.filePath);
+    } catch (error) {
+      logger.warn({ skillId, error: error instanceof Error ? error.message : error }, "Could not delete a skill's files from storage");
+    }
     await prisma.postSkill.delete({ where: { id: skillId } });
     return { success: true };
   },
@@ -1470,14 +1473,15 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       if (skillId) {
         const skill = await prisma.postSkill.findFirst({ where: { id: skillId, userId } });
         if (skill) {
-          const mainFilePath = path.join(skill.filePath, skill.mainFile);
+          const skillDir = await openFolder(skill.filePath);
+          const mainFilePath = path.join(skillDir, skill.mainFile);
           if (fs.existsSync(mainFilePath)) {
             const rawContent = fs.readFileSync(mainFilePath, "utf8");
             skillContent = rawContent.length > 12000
               ? rawContent.slice(0, 12000) + "\n\n... (truncated)"
               : rawContent;
           }
-          const allFiles = listSkillFiles(skill.filePath);
+          const allFiles = listSkillFiles(skillDir);
           if (allFiles.length > 1) {
             skillContent += `\n\n## Additional skill files:\n${allFiles.map((f) => `- ${f}`).join("\n")}`;
           }
@@ -1935,20 +1939,9 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
       throw new WordPressServiceError("No image prompts provided.", 400);
     }
 
-    if (!env.AWS_S3_BUCKET || !env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) {
-      throw new WordPressServiceError("AWS S3 is not configured for image storage.", 500);
+    if (!storageConfigured()) {
+      throw new WordPressServiceError("Image storage is not configured on the server.", 500);
     }
-
-    const s3Client = new S3Client({
-      region: env.AWS_REGION,
-      credentials: {
-        accessKeyId: env.AWS_ACCESS_KEY_ID,
-        secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
-      },
-    });
-
-    const s3Prefix = env.AWS_S3_IMAGES_PREFIX || "generated-images/";
-    const bucket = env.AWS_S3_BUCKET;
 
     // Fetch brand info for image styling
     let brandContext = "";
@@ -1966,24 +1959,20 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
           if (parts.length > 0) {
             brandContext = "\n\nBrand context: " + parts.join(", ") + ". Use the brand color " + brand.defaultColor + " as the dominant color in the image. Match the brand industry visual style. The provided logo image is the brand logo — incorporate it naturally into the generated image (e.g. as a watermark, on a product, on signage, or integrated into the design).";
           }
-          // Fetch logo from S3 if available
+          // Fetch the logo from storage if available
           if (brand.logoUrl) {
             try {
               const logoFilename = brand.logoUrl.split("/").pop() || "";
               if (logoFilename) {
                 const logoS3Key = `${env.AWS_S3_LOGOS_PREFIX}${logoFilename}`;
-                const logoResp = await s3Client.send(new GetObjectCommand({
-                  Bucket: bucket,
-                  Key: logoS3Key,
-                }));
-                if (logoResp.Body) {
-                  const logoBytes = await logoResp.Body.transformToByteArray();
-                  logoBuffer = Buffer.from(logoBytes);
-                  logger.info({ brandingId, logoS3Key, size: logoBuffer.length }, "Brand logo fetched from S3 for image generation");
+                const logo = await getObject(logoS3Key);
+                if (logo) {
+                  logoBuffer = logo.body;
+                  logger.info({ brandingId, logoS3Key, size: logoBuffer.length }, "Brand logo fetched from storage for image generation");
                 }
               }
             } catch (logoErr) {
-              logger.warn({ brandingId, logoUrl: brand.logoUrl, error: logoErr }, "Failed to fetch brand logo from S3");
+              logger.warn({ brandingId, logoUrl: brand.logoUrl, error: logoErr }, "Failed to fetch brand logo from storage");
             }
           }
         }
@@ -2007,15 +1996,12 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
         const compressed = await compressBlogImage(raw);
         const timestamp = Date.now();
         const filename = `${timestamp}-${imgPrompt.placement.replace(/[^a-z0-9]/gi, "-")}.${compressed.extension}`;
-        const s3Key = `${s3Prefix}${filename}`;
+        const s3Key = `${env.AWS_S3_IMAGES_PREFIX}${filename}`;
 
-        await s3Client.send(new PutObjectCommand({
-          Bucket: bucket,
-          Key: s3Key,
-          Body: compressed.buffer,
-          ContentType: compressed.contentType,
-          CacheControl: "public, max-age=31536000",
-        }));
+        await putObject(s3Key, compressed.buffer, {
+          contentType: compressed.contentType,
+          cacheControl: "public, max-age=31536000",
+        });
 
         const proxyUrl = `${env.APP_URL}/api/wordpress/images/${filename}`;
 
@@ -2032,7 +2018,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences, no extra t
           originalBytes: raw.length,
           compressedBytes: compressed.buffer.length,
           contentType: compressed.contentType,
-        }, "Image generated, compressed, and uploaded to S3");
+        }, "Image generated, compressed, and stored");
       } catch (error) {
         logger.error({ error, placement: imgPrompt.placement }, "Image generation error for placement");
       }

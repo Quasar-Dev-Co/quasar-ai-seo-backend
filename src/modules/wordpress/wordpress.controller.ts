@@ -1,8 +1,8 @@
 import type { Request, Response } from "express";
-import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { prisma } from "../../lib/prisma.js";
+import { getObject } from "../../lib/storage.js";
 import { wordpressService, WordPressServiceError } from "./wordpress.service.js";
 
 export async function generateContentController(request: Request, response: Response) {
@@ -478,15 +478,7 @@ export async function generateImagesController(request: Request, response: Respo
   }
 }
 
-// ─── Serve S3 Images (proxy) ───
-
-const s3ClientForImages = new S3Client({
-  region: env.AWS_REGION,
-  credentials: env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY ? {
-    accessKeyId: env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
-  } : undefined,
-});
+// ─── Serve stored images (proxy) ───
 
 const SERVED_IMAGE_TYPES: Record<string, string> = {
   png: "image/png",
@@ -504,21 +496,17 @@ export async function serveImageController(request: Request, response: Response)
     response.status(400).json({ message: "Invalid filename." });
     return;
   }
-  const s3Key = `${env.AWS_S3_IMAGES_PREFIX || "generated-images/"}${filename}`;
   try {
-    const s3Response = await s3ClientForImages.send(new GetObjectCommand({
-      Bucket: env.AWS_S3_BUCKET!,
-      Key: s3Key,
-    }));
-    response.setHeader("Content-Type", s3Response.ContentType || contentType);
-    response.setHeader("Cache-Control", "public, max-age=31536000");
-    if (s3Response.Body) {
-      const bytes = await s3Response.Body.transformToByteArray();
-      response.send(Buffer.from(bytes));
-    } else {
+    const image = await getObject(`${env.AWS_S3_IMAGES_PREFIX}${filename}`);
+    if (!image) {
       response.status(404).json({ message: "Image not found." });
+      return;
     }
-  } catch {
-    response.status(404).json({ message: "Image not found." });
+    response.setHeader("Content-Type", image.contentType || contentType);
+    response.setHeader("Cache-Control", "public, max-age=31536000");
+    response.send(image.body);
+  } catch (error) {
+    logger.error({ filename, error: error instanceof Error ? error.message : error }, "Could not read an image from storage");
+    response.status(502).json({ message: "File storage could not be reached." });
   }
 }

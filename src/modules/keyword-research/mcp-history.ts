@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import fs from "node:fs";
 
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../config/logger.js";
+import { readStoredText, saveFile } from "../../lib/storage.js";
 import { openContentChannel } from "../../lib/wp-content.js";
 
 // Change history for MCP Chat: before the chat edits a post, page or saved content
@@ -247,7 +247,8 @@ export async function beginChange(tool: string, args: Record<string, unknown>, u
       if (!file) return null;
       const owner = await prisma.agentJob.findFirst({ where: { id: file.agentJobId, userId } });
       if (!owner) return null;
-      const content = fs.readFileSync(file.filePath, "utf-8");
+      const content = await readStoredText(file.filePath);
+      if (content === null) return null;
       return { type: "file", tool, before: { fileId, fileName: file.fileName, content } };
     }
     const postId = Number(args.postId || args.post_id || 0);
@@ -268,7 +269,7 @@ export async function commitChange(pending: PendingChange, ctx: { userId: string
   try {
     if (pending.type === "file") {
       const file = await prisma.generatedFile.findUnique({ where: { id: pending.before.fileId } });
-      const now = file ? fs.readFileSync(file.filePath, "utf-8") : "";
+      const now = (file && (await readStoredText(file.filePath))) ?? "";
       if (now === pending.before.content) return; // nothing actually changed
       await insertRow({
         userId: ctx.userId, sessionId: ctx.sessionId, ref: pending.before.fileId, kind: "content_file", tool: pending.tool,
@@ -353,7 +354,8 @@ export async function revertChange(userId: string, changeId: string, force: bool
     if (!snap) return { ok: false, message: "No saved copy to restore." };
     const file = await prisma.generatedFile.findUnique({ where: { id: snap.fileId } });
     if (!file) return { ok: false, message: "The saved content file no longer exists." };
-    const current = fs.readFileSync(file.filePath, "utf-8");
+    const current = await readStoredText(file.filePath);
+    if (current === null) return { ok: false, message: "The saved content file could not be found in storage." };
     if (!force && change.afterHash && createHash("sha1").update(current).digest("hex") !== change.afterHash) {
       return { ok: false, needsConfirm: true, message: "This page was edited again after that change. Undoing will replace those newer edits (they are kept in history, so you can undo this too)." };
     }
@@ -362,8 +364,8 @@ export async function revertChange(userId: string, changeId: string, force: bool
       before: { fileId: snap.fileId, fileName: snap.fileName, content: current }, revertOf: change.id,
       afterHash: createHash("sha1").update(snap.content).digest("hex"),
     });
-    fs.writeFileSync(file.filePath, snap.content, "utf-8");
-    await prisma.generatedFile.update({ where: { id: file.id }, data: { fileSize: fs.statSync(file.filePath).size } });
+    const fileSize = await saveFile(file.filePath, snap.content);
+    await prisma.generatedFile.update({ where: { id: file.id }, data: { fileSize } });
     await markReverted(undoId);
     return { ok: true, message: `Restored “${snap.fileName}” to how it was before.` };
   }

@@ -1,5 +1,4 @@
 import type { Request, Response } from "express";
-import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 
 type MulterFile = {
   originalname: string;
@@ -12,6 +11,7 @@ type MulterRequest = Request & { file?: MulterFile };
 import { brandingService, BrandingServiceError } from "./branding.service.js";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
+import { getObject, putObject, storageConfigured } from "../../lib/storage.js";
 
 export async function getBrandingsController(request: Request, response: Response) {
   if (!request.user) {
@@ -107,16 +107,6 @@ export async function deleteBrandingController(request: Request, response: Respo
   }
 }
 
-function getS3Client() {
-  return new S3Client({
-    region: env.AWS_REGION,
-    credentials: {
-      accessKeyId: env.AWS_ACCESS_KEY_ID!,
-      secretAccessKey: env.AWS_SECRET_ACCESS_KEY!,
-    },
-  });
-}
-
 export async function uploadLogoController(request: MulterRequest, response: Response) {
   if (!request.user) {
     response.status(401).json({ message: "Not authenticated." });
@@ -128,8 +118,8 @@ export async function uploadLogoController(request: MulterRequest, response: Res
     return;
   }
 
-  if (!env.AWS_S3_BUCKET || !env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) {
-    response.status(500).json({ message: "S3 not configured." });
+  if (!storageConfigured()) {
+    response.status(500).json({ message: "File storage is not configured on the server." });
     return;
   }
 
@@ -138,16 +128,10 @@ export async function uploadLogoController(request: MulterRequest, response: Res
     const filename = `${Date.now()}-${request.user.sub}.${ext}`;
     const s3Key = `${env.AWS_S3_LOGOS_PREFIX}${filename}`;
 
-    const s3Client = getS3Client();
-    await s3Client.send(new PutObjectCommand({
-      Bucket: env.AWS_S3_BUCKET,
-      Key: s3Key,
-      Body: request.file.buffer,
-      ContentType: request.file.mimetype,
-    }));
+    await putObject(s3Key, request.file.buffer, { contentType: request.file.mimetype });
 
     const logoUrl = `/api/branding/logos/${filename}`;
-    logger.info({ userId: request.user.sub, s3Key }, "Logo uploaded to S3");
+    logger.info({ userId: request.user.sub, s3Key }, "Logo stored");
     response.json({ logoUrl });
   } catch (error) {
     logger.error({ error }, "Logo upload failed");
@@ -180,30 +164,22 @@ export async function serveLogoController(request: Request, response: Response) 
     return;
   }
 
-  if (!env.AWS_S3_BUCKET || !env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) {
-    response.status(500).json({ message: "S3 not configured." });
+  if (!storageConfigured()) {
+    response.status(500).json({ message: "File storage is not configured on the server." });
     return;
   }
 
   try {
-    const s3Key = `${env.AWS_S3_LOGOS_PREFIX}${filename}`;
-    const s3Client = getS3Client();
-    const s3Response = await s3Client.send(new GetObjectCommand({
-      Bucket: env.AWS_S3_BUCKET,
-      Key: s3Key,
-    }));
-
-    const contentType = s3Response.ContentType || "image/png";
-    response.setHeader("Content-Type", contentType);
-    response.setHeader("Cache-Control", "public, max-age=31536000");
-
-    if (s3Response.Body) {
-      const bytes = await s3Response.Body.transformToByteArray();
-      response.send(Buffer.from(bytes));
-    } else {
+    const logo = await getObject(`${env.AWS_S3_LOGOS_PREFIX}${filename}`);
+    if (!logo) {
       response.status(404).json({ message: "Logo not found." });
+      return;
     }
-  } catch {
-    response.status(404).json({ message: "Logo not found." });
+    response.setHeader("Content-Type", logo.contentType || "image/png");
+    response.setHeader("Cache-Control", "public, max-age=31536000");
+    response.send(logo.body);
+  } catch (error) {
+    logger.error({ filename, error: error instanceof Error ? error.message : error }, "Could not read a logo from storage");
+    response.status(502).json({ message: "File storage could not be reached." });
   }
 }

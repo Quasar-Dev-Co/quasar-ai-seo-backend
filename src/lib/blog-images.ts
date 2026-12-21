@@ -1,14 +1,13 @@
-import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
-
 import { prisma } from "./prisma.js";
 import { logger } from "../config/logger.js";
 import { env } from "../config/env.js";
 import { aiProviderService } from "../modules/ai-provider/ai-provider.service.js";
 import { compressBlogImage } from "./compress-blog-image.js";
 import { generateOpenAiImage, logoAsPng, mapWithLimit } from "./openai-image.js";
+import { getObject, putObject, storageConfigured } from "./storage.js";
 
 // The one AI-image flow for blog posts and pages: brand context + logo, OpenAI image,
-// compress, store in S3. Used by the Post Writer's background worker and by the
+// compress, store in the bucket. Used by the Post Writer's background worker and by the
 // MCP Chat tools, so both make the same kind of images.
 
 export type ImagePrompt = { placement: string; prompt: string };
@@ -49,8 +48,8 @@ export async function resolveOpenAiKey(userId?: string): Promise<string | null> 
 
 export function assertImageSetup(apiKey: string | null): asserts apiKey is string {
   if (!apiKey) throw new BlogImageSetupError("No OpenAI API key is saved. Add it in Settings → AI Provider (images always use OpenAI).");
-  if (!env.AWS_S3_BUCKET || !env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) {
-    throw new BlogImageSetupError("Image storage (AWS S3) is not configured on the server.");
+  if (!storageConfigured()) {
+    throw new BlogImageSetupError("Image storage is not configured on the server.");
   }
 }
 
@@ -65,12 +64,6 @@ export async function generateBlogImages(opts: {
   jobId?: string;
 }): Promise<{ images: MadeImage[]; errors: string[] }> {
   const { apiKey, brandingId, title, headings, imagePrompts, jobId } = opts;
-  const s3Client = new S3Client({
-    region: env.AWS_REGION,
-    credentials: { accessKeyId: env.AWS_ACCESS_KEY_ID!, secretAccessKey: env.AWS_SECRET_ACCESS_KEY! },
-  });
-  const s3Prefix = env.AWS_S3_IMAGES_PREFIX || "generated-images/";
-  const bucket = env.AWS_S3_BUCKET!;
 
   // Brand info for image styling; the logo (any format) is rasterised to PNG.
   let brandContext = "";
@@ -91,10 +84,10 @@ export async function generateBlogImages(opts: {
         const logoFilename = brand.logoUrl?.split("/").pop() || "";
         if (logoFilename) {
           try {
-            const logoResp = await s3Client.send(new GetObjectCommand({ Bucket: bucket, Key: `${env.AWS_S3_LOGOS_PREFIX}${logoFilename}` }));
-            if (logoResp.Body) logoPng = await logoAsPng(Buffer.from(await logoResp.Body.transformToByteArray()));
+            const logo = await getObject(`${env.AWS_S3_LOGOS_PREFIX}${logoFilename}`);
+            if (logo) logoPng = await logoAsPng(logo.body);
           } catch (logoErr) {
-            logger.warn({ brandingId, logoUrl: brand.logoUrl, error: logoErr }, "Failed to fetch brand logo from S3");
+            logger.warn({ brandingId, logoUrl: brand.logoUrl, error: logoErr }, "Failed to fetch brand logo from storage");
           }
         }
       }
@@ -121,14 +114,11 @@ export async function generateBlogImages(opts: {
       const raw = await generateOpenAiImage({ apiKey, prompt: fullPrompt, size: "1536x1024", logoPng });
       const compressed = await compressBlogImage(raw);
       const filename = `${Date.now()}-${imgPrompt.placement.replace(/[^a-z0-9]/gi, "-")}.${compressed.extension}`;
-      await s3Client.send(new PutObjectCommand({
-        Bucket: bucket,
-        Key: `${s3Prefix}${filename}`,
-        Body: compressed.buffer,
-        ContentType: compressed.contentType,
-        CacheControl: "public, max-age=31536000",
-      }));
-      logger.info({ jobId, placement: imgPrompt.placement, filename, originalBytes: raw.length, compressedBytes: compressed.buffer.length }, "Image generated, compressed, and uploaded to S3");
+      await putObject(`${env.AWS_S3_IMAGES_PREFIX}${filename}`, compressed.buffer, {
+        contentType: compressed.contentType,
+        cacheControl: "public, max-age=31536000",
+      });
+      logger.info({ jobId, placement: imgPrompt.placement, filename, originalBytes: raw.length, compressedBytes: compressed.buffer.length }, "Image generated, compressed, and stored");
       return { placement: imgPrompt.placement, url: `${env.APP_URL}/api/wordpress/images/${filename}` };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Image generation failed.";

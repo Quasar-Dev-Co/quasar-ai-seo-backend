@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 
 import { env } from "../config/env.js";
+import { localPath, openFile, openFolder, saveFile, storeFile } from "./storage.js";
 
 const require = createRequire(import.meta.url);
 
@@ -187,10 +188,8 @@ export async function saveChatAttachment(
 
   const id = randomUUID();
   const storedName = `${id}-${safeName(fileName)}`;
-  const dir = path.join(rootDir(), userId, sessionId);
-  fs.mkdirSync(dir, { recursive: true });
-  const filePath = path.join(dir, storedName);
-  fs.writeFileSync(filePath, buffer);
+  const filePath = path.join(rootDir(), userId, sessionId, storedName);
+  await saveFile(filePath, buffer);
 
   let text = "";
   try {
@@ -234,10 +233,23 @@ export async function saveChatAttachment(
     uploadedAt: new Date().toISOString(),
     sheets,
   };
-  const indexDir = path.dirname(indexPath(id));
-  fs.mkdirSync(indexDir, { recursive: true });
-  fs.writeFileSync(indexPath(id), JSON.stringify(index));
+  await saveFile(indexPath(id), JSON.stringify(index));
   return attachment;
+}
+
+/** Bring an upload back from storage if this server's working copy is missing. */
+export async function restoreChatAttachment(id: string): Promise<void> {
+  if (!/^[0-9a-f-]{36}$/i.test(id) || !(await openFile(indexPath(id)))) return;
+  const stored = readChatAttachment(id);
+  if (stored) await openFile(stored.filePath);
+}
+
+/** The same for every file of a thread. Call before a turn reads them. */
+export async function restoreSessionAttachments(userId: string, sessionId: string): Promise<void> {
+  if (!/^[\w-]+$/.test(userId) || !/^[\w-]+$/.test(sessionId)) return;
+  const dir = await openFolder(path.join(rootDir(), userId, sessionId));
+  if (!fs.existsSync(dir)) return;
+  await Promise.all(fs.readdirSync(dir).map((name) => openFile(indexPath(name.slice(0, 36)))));
 }
 
 export function readChatAttachment(id: string): AttachmentIndex | null {
@@ -245,7 +257,9 @@ export function readChatAttachment(id: string): AttachmentIndex | null {
   const file = indexPath(id);
   if (!fs.existsSync(file)) return null;
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8")) as AttachmentIndex;
+    const stored = JSON.parse(fs.readFileSync(file, "utf8")) as AttachmentIndex;
+    // Files uploaded on an earlier server carry that server's path.
+    return { ...stored, filePath: localPath(stored.filePath) };
   } catch {
     return null;
   }
@@ -320,7 +334,10 @@ export function attachmentSheetInfo(stored: ThreadAttachment): SheetInfo[] | und
   stored.sheets = sheetInfo(sheets);
   try {
     const index = readChatAttachment(stored.id);
-    if (index) fs.writeFileSync(indexPath(stored.id), JSON.stringify({ ...index, sheets: stored.sheets }));
+    if (index) {
+      fs.writeFileSync(indexPath(stored.id), JSON.stringify({ ...index, sheets: stored.sheets }));
+      storeFile(indexPath(stored.id)).catch(() => undefined);
+    }
   } catch {
     // Only a cache; it is worked out again next time.
   }
