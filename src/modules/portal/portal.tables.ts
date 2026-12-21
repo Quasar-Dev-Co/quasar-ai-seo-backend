@@ -1,0 +1,152 @@
+import { prisma } from "../../lib/prisma.js";
+
+// Like the other newer tables, these create themselves. They only ever add: nothing here
+// changes or reads the structure of the main app's tables.
+
+const TABLES = [
+  // A client website. Numbers and posts are read live through the ids on the right.
+  `CREATE TABLE IF NOT EXISTS "PortalSite" (
+     "id" TEXT PRIMARY KEY,
+     "slug" TEXT NOT NULL UNIQUE,
+     "name" TEXT NOT NULL,
+     "url" TEXT NOT NULL,
+     "wordpressSiteId" TEXT,
+     "gscSiteUrl" TEXT,
+     "gaPropertyId" TEXT,
+     "active" BOOLEAN NOT NULL DEFAULT TRUE,
+     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  // A client's login. Team members use their main app account instead.
+  `CREATE TABLE IF NOT EXISTS "PortalUser" (
+     "id" TEXT PRIMARY KEY,
+     "email" TEXT NOT NULL UNIQUE CHECK ("email" = LOWER("email")),
+     "name" TEXT NOT NULL,
+     "passwordHash" TEXT,
+     "lang" TEXT NOT NULL DEFAULT 'nl' CHECK ("lang" IN ('nl', 'en')),
+     "active" BOOLEAN NOT NULL DEFAULT TRUE,
+     "linkHash" TEXT,
+     "linkExpires" TIMESTAMPTZ,
+     "lastLoginAt" TIMESTAMPTZ,
+     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  // Which client may see which website.
+  `CREATE TABLE IF NOT EXISTS "PortalMember" (
+     "siteId" TEXT NOT NULL REFERENCES "PortalSite" ON DELETE CASCADE,
+     "userId" TEXT NOT NULL REFERENCES "PortalUser" ON DELETE CASCADE,
+     PRIMARY KEY ("siteId", "userId")
+   )`,
+  // Monthly report: the PDF (in file storage) and the AI figures, which no Google API provides.
+  `CREATE TABLE IF NOT EXISTS "PortalReport" (
+     "id" TEXT PRIMARY KEY,
+     "siteId" TEXT NOT NULL REFERENCES "PortalSite" ON DELETE CASCADE,
+     "reportDate" DATE NOT NULL,
+     "title" JSONB,
+     "note" JSONB,
+     "ai" JSONB,
+     "fileKey" TEXT,
+     "fileName" TEXT,
+     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     UNIQUE ("siteId", "reportDate")
+   )`,
+  `CREATE TABLE IF NOT EXISTS "PortalFix" (
+     "id" TEXT PRIMARY KEY,
+     "siteId" TEXT NOT NULL REFERENCES "PortalSite" ON DELETE CASCADE,
+     "category" TEXT NOT NULL CHECK ("category" IN ('indexing', 'content', 'links', 'geo', 'speed')),
+     "status" TEXT NOT NULL CHECK ("status" IN ('open', 'progress', 'fixed')),
+     "title" JSONB NOT NULL,
+     "was" JSONB,
+     "now" JSONB,
+     "impact" JSONB,
+     "foundOn" DATE NOT NULL,
+     "fixedOn" DATE,
+     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE TABLE IF NOT EXISTS "PortalGoal" (
+     "siteId" TEXT NOT NULL REFERENCES "PortalSite" ON DELETE CASCADE,
+     "metric" TEXT NOT NULL CHECK ("metric" IN ('impr', 'clicks', 'ai')),
+     "target" INTEGER NOT NULL CHECK ("target" > 0),
+     PRIMARY KEY ("siteId", "metric")
+   )`,
+  // Planned articles that are not in WordPress's own schedule yet, and the client's approval.
+  `CREATE TABLE IF NOT EXISTS "PortalContent" (
+     "id" TEXT PRIMARY KEY,
+     "siteId" TEXT NOT NULL REFERENCES "PortalSite" ON DELETE CASCADE,
+     "wpPostId" INTEGER,
+     "title" TEXT NOT NULL,
+     "kind" TEXT NOT NULL DEFAULT 'article' CHECK ("kind" IN ('article', 'region', 'story')),
+     "status" TEXT NOT NULL CHECK ("status" IN ('planned', 'writing', 'review', 'scheduled')),
+     "publishOn" DATE NOT NULL,
+     "link" TEXT,
+     "approvedAt" TIMESTAMPTZ,
+     "approvedBy" TEXT,
+     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE TABLE IF NOT EXISTS "PortalThread" (
+     "id" TEXT PRIMARY KEY,
+     "siteId" TEXT NOT NULL REFERENCES "PortalSite" ON DELETE CASCADE,
+     "type" TEXT NOT NULL CHECK ("type" IN ('update', 'question', 'comment')),
+     "status" TEXT NOT NULL DEFAULT 'new' CHECK ("status" IN ('new', 'progress', 'done')),
+     "title" TEXT NOT NULL,
+     "linked" TEXT,
+     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE TABLE IF NOT EXISTS "PortalMessage" (
+     "id" TEXT PRIMARY KEY,
+     "threadId" TEXT NOT NULL REFERENCES "PortalThread" ON DELETE CASCADE,
+     "fromTeam" BOOLEAN NOT NULL,
+     "authorId" TEXT NOT NULL,
+     "authorName" TEXT NOT NULL,
+     "body" TEXT NOT NULL,
+     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  // Last answer from Google and WordPress, so pages open fast and keep working when they are down.
+  `CREATE TABLE IF NOT EXISTS "PortalCache" (
+     "siteId" TEXT NOT NULL REFERENCES "PortalSite" ON DELETE CASCADE,
+     "key" TEXT NOT NULL,
+     "data" JSONB NOT NULL,
+     "fetchedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     PRIMARY KEY ("siteId", "key")
+   )`,
+  // Links from the main dashboard that open one website's portal without a login.
+  `CREATE TABLE IF NOT EXISTS "PortalLink" (
+     "id" TEXT PRIMARY KEY,
+     "siteId" TEXT NOT NULL REFERENCES "PortalSite" ON DELETE CASCADE,
+     "name" TEXT NOT NULL,
+     "email" TEXT NOT NULL,
+     "lang" TEXT NOT NULL DEFAULT 'nl' CHECK ("lang" IN ('nl', 'en')),
+     "active" BOOLEAN NOT NULL DEFAULT TRUE,
+     "expiresAt" TIMESTAMPTZ,
+     "createdBy" TEXT NOT NULL,
+     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     "sentAt" TIMESTAMPTZ,
+     "openedAt" TIMESTAMPTZ,
+     "opens" INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE INDEX IF NOT EXISTS "PortalLink_site_idx" ON "PortalLink" ("siteId")`,
+  `CREATE INDEX IF NOT EXISTS "PortalMember_user_idx" ON "PortalMember" ("userId")`,
+  `CREATE INDEX IF NOT EXISTS "PortalFix_site_idx" ON "PortalFix" ("siteId")`,
+  `CREATE INDEX IF NOT EXISTS "PortalContent_site_idx" ON "PortalContent" ("siteId", "publishOn")`,
+  `CREATE INDEX IF NOT EXISTS "PortalThread_site_idx" ON "PortalThread" ("siteId", "createdAt" DESC)`,
+  `CREATE INDEX IF NOT EXISTS "PortalMessage_thread_idx" ON "PortalMessage" ("threadId", "createdAt")`,
+];
+
+let ready: Promise<void> | null = null;
+
+export function ensurePortalTables(): Promise<void> {
+  ready ??= prisma
+    .$transaction(TABLES.map((sql) => prisma.$executeRawUnsafe(sql)))
+    .then(() => undefined)
+    .catch((error) => { ready = null; throw error; });
+  return ready;
+}
+
+/** Rows of a query on the portal tables. Values always go in as parameters ($1, $2, ...). */
+export async function rows<T>(sql: string, ...params: unknown[]): Promise<T[]> {
+  await ensurePortalTables();
+  return prisma.$queryRawUnsafe<T[]>(sql, ...params);
+}
+
+export async function run(sql: string, ...params: unknown[]): Promise<number> {
+  await ensurePortalTables();
+  return prisma.$executeRawUnsafe(sql, ...params);
+}
