@@ -159,3 +159,12 @@ clientLinksRouter.patch("/:id", async (request, response) => {
   await run(`UPDATE "PortalLink" SET "active" = $2 WHERE "id" = $1`, link.id, active);
   response.json({ ok: true });
 });
+
+/** Only a link that no longer works (turned off or expired) can be deleted, so a working one is never removed by mistake. */
+clientLinksRouter.delete("/:id", async (request, response) => {
+  const link = await linkOf(request);
+  const { id } = link;
+  if (usable(link)) throw new AuthError("Turn this link off first, then delete it.", 409);
+  await run(`DELETE FROM "PortalLink" WHERE "id" = $1`, id);
+  response.json({ ok: true });
+});
