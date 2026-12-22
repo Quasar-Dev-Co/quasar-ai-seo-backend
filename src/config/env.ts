@@ -48,7 +48,11 @@ const envSchema = z.object({
   // Email (SMTP) for password reset and transactional emails
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().int().positive().default(587),
-  SMTP_SECURE: z.coerce.boolean().default(false),
+  // Only "true", "1" or "yes" mean a direct TLS connection (port 465). z.coerce.boolean() turned the text "false" into true.
+  SMTP_SECURE: z.preprocess(
+    (value) => (typeof value === "string" ? ["true", "1", "yes"].includes(value.trim().toLowerCase()) : value),
+    z.boolean().default(false),
+  ),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().optional(),
