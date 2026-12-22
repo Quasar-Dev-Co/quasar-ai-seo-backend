@@ -33,9 +33,12 @@ export function sitesFor(person: PortalPerson): Promise<SiteRow[]> {
        WHERE m."userId" = $1 AND s."active" ORDER BY s."name"`, person.id);
 }
 
-/** The website, if this person may see it. Otherwise the same "not found" as a website that does not exist. */
-export async function siteFor(person: PortalPerson, slug: string): Promise<SiteRow> {
-  const site = (await sitesFor(person)).find((s) => s.slug === slug);
+/**
+ * The website, if this person may see it. Otherwise the same "not found" as a website that does not exist.
+ * Found by its id (what the portal uses in its addresses) or by its slug (older versions of the portal).
+ */
+export async function siteFor(person: PortalPerson, key: string): Promise<SiteRow> {
+  const site = (await sitesFor(person)).find((s) => s.id === key || s.slug === key);
   if (!site) throw new AuthError("Website not found.", 404);
   return site;
 }
@@ -147,7 +150,7 @@ export async function sitePage(site: SiteRow) {
 
   const aiReport = reports.find((r) => r.ai);
   return {
-    id: site.slug,
+    id: site.id,
     name: site.name,
     url: site.url,
     connected: { google: Boolean(site.gscSiteUrl), posts: Boolean(site.wordpressSiteId) },

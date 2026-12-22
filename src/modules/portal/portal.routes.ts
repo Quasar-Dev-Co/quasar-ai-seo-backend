@@ -76,7 +76,7 @@ portalRouter.get("/me", async (request, response) => {
     sites.map((s) => s.id));
   response.json({
     user: request.portal,
-    sites: sites.map((s) => ({ id: s.slug, name: s.name, url: s.url, seen: seen.find((x) => x.siteId === s.id)?.seen ?? null })),
+    sites: sites.map((s) => ({ id: s.id, name: s.name, url: s.url, seen: seen.find((x) => x.siteId === s.id)?.seen ?? null })),
   });
 });
 
