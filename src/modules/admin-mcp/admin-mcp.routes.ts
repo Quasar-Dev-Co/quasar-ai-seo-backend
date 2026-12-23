@@ -6,11 +6,16 @@ import { logger } from "../../config/logger.js";
 import { requireAuth, requireSuperUser } from "../auth/auth.middleware.js";
 import { runWithUsageContext } from "../../lib/ai-usage.js";
 import { createMcpKey, listMcpKeys, revokeMcpKey, userForMcpKey, type McpAccess } from "./mcp-keys.js";
-import { MCP_TOOLS as DATA_TOOLS, type McpTool, type McpToolContext } from "./mcp-tools.js";
+import { MCP_TOOLS as DATA_TOOLS, type McpTool, type McpToolContext, type TrackedChange } from "./mcp-tools.js";
 import { WORDPRESS_TOOLS } from "./mcp-wordpress-tools.js";
+import { SYSTEM_TOOLS } from "../external-mcp/system-tools.js";
+import { recordActivity } from "../external-mcp/activity.js";
+import { protectedResourceMetadataUrl, userForOAuthToken } from "../external-mcp/oauth.js";
 
-const MCP_TOOLS: McpTool[] = [...DATA_TOOLS, ...WORDPRESS_TOOLS];
-const toolsFor = (access: McpAccess) => MCP_TOOLS.filter((t) => access === "manage" || t.access === "read");
+const MCP_TOOLS: McpTool[] = [...DATA_TOOLS, ...WORDPRESS_TOOLS, ...SYSTEM_TOOLS];
+const RANK: Record<McpTool["access"], number> = { read: 0, manage: 1, full: 2 };
+const allowed = (access: McpAccess, t: McpTool) => RANK[t.access] <= RANK[access];
+const toolsFor = (access: McpAccess) => MCP_TOOLS.filter((t) => allowed(access, t));
 
 // The admin MCP server: Claude, ChatGPT, Cursor or any MCP client connects to
 // POST /mcp with an access key. Every key can read analytics, team activity,
@@ -40,7 +45,7 @@ adminMcpRouter.get("/", async (_request: Request, response: Response) => {
 const createKeySchema = z.object({
   name: z.string().trim().min(1, "Give the key a name.").max(80),
   expiresInDays: z.number().int().min(1).max(3650).nullable(),
-  access: z.enum(["read", "manage"]).default("read"),
+  access: z.enum(["read", "manage", "full"]).default("read"),
 });
 
 adminMcpRouter.post("/keys", async (request: Request, response: Response) => {
@@ -87,7 +92,12 @@ function instructions(access: McpAccess): string {
     "WordPress: call quasar_guide first for the rules and step-by-step recipes. Every wp_ tool takes \"site\" (an address from wp_list_sites). " +
     "Read before you write. For small edits to an existing post use wp_patch_post_content (dry_run first), never wp_update_post with the whole body. " +
     "Deleting and hiding from search engines need confirm: true, sent only after the user agreed. Report exactly what each tool returned; edits can be undone in Quasar → MCP Chat → History.";
-  return data + wp + (access === "manage" ? "" : "\nThis access key is read-only: tools that change sites are not available. An admin can create a key with manage access in Quasar → Settings → MCP access.");
+  const full =
+    "\nFull system access: db_ tools read and change the PostgreSQL database (start with db_list_tables and db_describe_table; prefer db_update/db_delete/db_insert, which can be undone, over db_execute_sql), " +
+    "storage_ tools read and change stored files, server_ tools show the VPS status and logs and run shell commands. Ask the user before deleting, dropping or restarting anything. " +
+    "Every call is recorded in Quasar → External MCP → Tracker, where the admin can undo database and file changes.";
+  if (access === "full") return data + wp + full;
+  return data + wp + (access === "manage" ? "" : "\nThis connection is read-only: tools that change sites are not available. An admin can give more access in Quasar → External MCP.");
 }
 
 const RATE_LIMIT_PER_MINUTE = 120;
@@ -117,10 +127,15 @@ function describeError(error: unknown): string {
   if (error instanceof z.ZodError) {
     return error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ");
   }
-  return error instanceof Error ? error.message : "The tool failed.";
+  const message = error instanceof Error ? error.message : "The tool failed.";
+  // Prisma wraps database errors in a long text; the AI app needs only PostgreSQL's own message.
+  const db = /Code: `(\w+)`\. Message: `([\s\S]*?)`\s*$/.exec(message.trim());
+  return db ? `Database error ${db[1]}: ${db[2]}` : message;
 }
 
-async function handleMessage(message: unknown, ctx: McpToolContext & { keyPrefix: string; access: McpAccess }): Promise<object | null> {
+type CallerContext = McpToolContext & { keyPrefix: string; access: McpAccess; connectionId: string; connectionKind: "key" | "oauth"; connectionName: string };
+
+async function handleMessage(message: unknown, ctx: CallerContext): Promise<object | null> {
   const msg = (message && typeof message === "object" ? message : {}) as JsonRpcMessage;
   // Replies the client sends back to us need no answer.
   if (msg.method === undefined && ("result" in msg || "error" in msg)) return null;
@@ -161,21 +176,33 @@ async function handleMessage(message: unknown, ctx: McpToolContext & { keyPrefix
       if (!tool) {
         return { jsonrpc: "2.0", id, error: { code: -32602, message: `Unknown tool: ${String(params.name)}` } };
       }
-      if (tool.access === "manage" && ctx.access !== "manage") {
+      if (!allowed(ctx.access, tool)) {
+        const need = tool.access === "full" ? "full system access" : "access to change WordPress sites";
         return reply({
-          content: [{ type: "text", text: `${tool.name} changes a WordPress site, and this access key is read-only. An admin can create a key with manage access in Quasar → Settings → MCP access. Nothing was changed.` }],
+          content: [{ type: "text", text: `${tool.name} needs ${need}, and this connection does not have it. An admin can change the access in Quasar → External MCP. Nothing was changed.` }],
           isError: true,
         });
       }
       const started = Date.now();
+      const changes: TrackedChange[] = [];
+      // Every call goes to the External MCP tracker, with what it changed.
+      const track = (status: "ok" | "error", error?: string) =>
+        recordActivity({
+          connectionId: ctx.connectionId, connectionKind: ctx.connectionKind, connectionName: ctx.connectionName, userEmail: ctx.email,
+          tool: tool.name, access: tool.access, args: params.arguments ?? {}, changes,
+          changesSomething: !tool.annotations.readOnlyHint, status, error, ms: Date.now() - started,
+        }).catch((e) => logger.warn({ error: describeError(e), tool: tool.name }, "Could not record MCP activity"));
       try {
         // Attribute any AI or API cost to the admin who made the key.
-        const data = await runWithUsageContext({ userId: ctx.userId, feature: "MCP server" }, () => tool.run(params.arguments ?? {}, ctx));
+        const data = await runWithUsageContext({ userId: ctx.userId, feature: "MCP server" }, () =>
+          tool.run(params.arguments ?? {}, { userId: ctx.userId, email: ctx.email, track: (c) => changes.push(c) }));
         logger.info({ key: ctx.keyPrefix, tool: tool.name, access: tool.access, ms: Date.now() - started }, "MCP tool call");
+        await track("ok");
         const text = JSON.stringify(data, (_k, v) => (typeof v === "bigint" ? Number(v) : v));
         return reply({ content: [{ type: "text", text }] });
       } catch (error) {
         logger.warn({ key: ctx.keyPrefix, tool: tool.name, error: describeError(error) }, "MCP tool call failed");
+        await track("error", describeError(error));
         return reply({ content: [{ type: "text", text: describeError(error) }], isError: true });
       }
     }
@@ -187,21 +214,28 @@ async function handleMessage(message: unknown, ctx: McpToolContext & { keyPrefix
 // Mounted before the request logger in app.ts, so a key in ?key= is never logged.
 mcpServerRouter.post("/", async (request: Request, response: Response) => {
   const key = keyFrom(request);
-  const who = key ? await userForMcpKey(key).catch(() => null) : null;
-  if (!who) {
-    response.status(401).json({
-      jsonrpc: "2.0",
-      id: null,
-      error: { code: -32001, message: "Missing or invalid access key. An admin can create one in Quasar under Settings → MCP access." },
-    });
+  const byKey = key ? await userForMcpKey(key).catch(() => null) : null;
+  const byOAuth = key && !byKey ? await userForOAuthToken(key).catch(() => null) : null;
+  if (!byKey && !byOAuth) {
+    // Tells apps where to sign in (MCP authorization), so they can connect with just this address.
+    response
+      .status(401)
+      .set("WWW-Authenticate", `Bearer resource_metadata="${protectedResourceMetadataUrl()}"${key ? ', error="invalid_token"' : ""}`)
+      .json({
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32001, message: "Sign in to connect, or use an access key. An admin connects apps in Quasar under External MCP." },
+      });
     return;
   }
-  if (!withinRateLimit(who.keyId)) {
+  const ctx: CallerContext = byKey
+    ? { userId: byKey.userId, email: byKey.email, keyPrefix: byKey.prefix, access: byKey.access, connectionId: byKey.keyId, connectionKind: "key", connectionName: `${byKey.name} (key ${byKey.prefix}…)` }
+    : { userId: byOAuth!.userId, email: byOAuth!.email, keyPrefix: byOAuth!.appName, access: byOAuth!.access, connectionId: byOAuth!.connectionId, connectionKind: "oauth", connectionName: byOAuth!.appName };
+  if (!withinRateLimit(ctx.connectionId)) {
     response.status(429).json({ jsonrpc: "2.0", id: null, error: { code: -32002, message: "Too many requests. Try again in a minute." } });
     return;
   }
 
-  const ctx = { userId: who.userId, email: who.email, keyPrefix: who.prefix, access: who.access };
   const body: unknown = request.body;
   const batch = Array.isArray(body);
   const replies = (await Promise.all((batch ? body : [body]).map((m) => handleMessage(m, ctx)))).filter((r) => r !== null);

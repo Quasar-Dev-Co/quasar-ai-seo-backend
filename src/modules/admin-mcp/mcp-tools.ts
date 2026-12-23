@@ -14,7 +14,23 @@ import { ensureScheduledPostTable } from "../keyword-research/mcp-publishing.js"
 // Keep names and descriptions in step with PLANNED_MCP_TOOLS in the frontend
 // (quasaraiseo/lib/admin-mcp-api.ts).
 
-export type McpToolContext = { userId: string; email: string };
+export type McpToolContext = {
+  userId: string;
+  email: string;
+  /** Tools that change something report what they changed, for the External MCP tracker. */
+  track?: (change: TrackedChange) => void;
+};
+
+export type TrackedChange = {
+  /** What was changed, for example 'table "User"' or 'file skills/a.md'. */
+  target: string;
+  /** One line in plain words: "Updated 2 rows in User". */
+  summary: string;
+  before?: unknown;
+  after?: unknown;
+  /** How to take the change back; absent when it cannot be undone. */
+  undo?: Record<string, unknown>;
+};
 
 export type McpToolAnnotations = { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean };
 
@@ -23,8 +39,8 @@ export interface McpTool {
   title: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  /** "manage" tools change WordPress sites and need a key with manage access. Default "read". */
-  access: "read" | "manage";
+  /** "manage" tools change WordPress sites and need manage or full access; "full" tools reach the database, storage and server. Default "read". */
+  access: "read" | "manage" | "full";
   annotations: McpToolAnnotations;
   run(args: unknown, ctx: McpToolContext): Promise<unknown>;
 }
@@ -34,7 +50,9 @@ export function tool<S extends z.ZodType>(def: {
   title: string;
   description: string;
   input: S;
-  access?: "read" | "manage";
+  access?: "read" | "manage" | "full";
+  /** Full tools that only look (database reads, server status). */
+  readOnly?: boolean;
   destructive?: boolean;
   idempotent?: boolean;
   run: (args: z.output<S>, ctx: McpToolContext) => Promise<unknown>;
@@ -48,9 +66,9 @@ export function tool<S extends z.ZodType>(def: {
     inputSchema,
     access: def.access ?? "read",
     annotations: {
-      readOnlyHint: (def.access ?? "read") === "read",
+      readOnlyHint: (def.access ?? "read") === "read" || def.readOnly === true,
       destructiveHint: def.destructive === true,
-      idempotentHint: def.idempotent ?? (def.access ?? "read") === "read",
+      idempotentHint: def.idempotent ?? ((def.access ?? "read") === "read" || def.readOnly === true),
     },
     run: (args, ctx) => def.run(def.input.parse(args ?? {}), ctx),
   };

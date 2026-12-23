@@ -5,9 +5,15 @@ import { prisma } from "../../lib/prisma.js";
 // Access keys for the admin MCP server. Only a SHA-256 hash of each key is
 // stored; the full key is shown to the admin once, when it is created.
 // access: "read" keys only see read-only tools; "manage" keys may also change
-// connected WordPress sites. Keys made before access levels existed are "read".
+// connected WordPress sites; "full" keys may also read and change the database,
+// the file storage and run commands on the server (External MCP page). Keys made
+// before access levels existed are "read".
 
-export type McpAccess = "read" | "manage";
+export type McpAccess = "read" | "manage" | "full";
+
+export function toAccess(value: unknown): McpAccess {
+  return value === "full" || value === "manage" ? value : "read";
+}
 
 export type McpKeyRow = {
   id: string;
@@ -88,11 +94,11 @@ export async function revokeMcpKey(id: string): Promise<boolean> {
  * The admin a key acts as, or null when the key is unknown, revoked or
  * expired, or its maker is no longer a super user.
  */
-export async function userForMcpKey(secret: string): Promise<{ keyId: string; prefix: string; userId: string; email: string; access: McpAccess } | null> {
+export async function userForMcpKey(secret: string): Promise<{ keyId: string; name: string; prefix: string; userId: string; email: string; access: McpAccess } | null> {
   if (!secret.startsWith(KEY_PREFIX)) return null;
   await ensureMcpKeyTable();
-  const [row] = await prisma.$queryRawUnsafe<Array<{ id: string; prefix: string; createdById: string; lastUsedAt: Date | null; role: string | null; email: string | null; access: string }>>(
-    `SELECT k."id", k."prefix", k."createdById", k."lastUsedAt", u."role"::text AS "role", u."email", k."access"
+  const [row] = await prisma.$queryRawUnsafe<Array<{ id: string; name: string; prefix: string; createdById: string; lastUsedAt: Date | null; role: string | null; email: string | null; access: string }>>(
+    `SELECT k."id", k."name", k."prefix", k."createdById", k."lastUsedAt", u."role"::text AS "role", u."email", k."access"
      FROM "McpAccessKey" k LEFT JOIN "User" u ON u."id" = k."createdById"
      WHERE k."keyHash" = $1 AND k."revokedAt" IS NULL AND (k."expiresAt" IS NULL OR k."expiresAt" > NOW())`,
     hashKey(secret));
@@ -102,5 +108,5 @@ export async function userForMcpKey(secret: string): Promise<{ keyId: string; pr
   if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() > 60_000) {
     await prisma.$executeRawUnsafe(`UPDATE "McpAccessKey" SET "lastUsedAt" = NOW() WHERE "id" = $1`, row.id).catch(() => undefined);
   }
-  return { keyId: row.id, prefix: row.prefix, userId: row.createdById, email: row.email, access: row.access === "manage" ? "manage" : "read" };
+  return { keyId: row.id, name: row.name, prefix: row.prefix, userId: row.createdById, email: row.email, access: toAccess(row.access) };
 }

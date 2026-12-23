@@ -101,6 +101,27 @@ export async function getObject(key: string): Promise<StoredObject | null> {
   }
 }
 
+/** One page of objects under a prefix, with size and date (External MCP storage tools). */
+export async function listObjects(prefix: string, opts: { limit?: number; after?: string } = {}) {
+  const page = await s3().send(new ListObjectsV2Command({
+    Bucket: env.AWS_S3_BUCKET, Prefix: prefix, MaxKeys: Math.min(opts.limit ?? 200, 1000), StartAfter: opts.after || undefined,
+  }));
+  return {
+    objects: (page.Contents ?? []).filter((item) => item.Key).map((item) => ({ key: item.Key!, size: item.Size ?? 0, modified: item.LastModified ?? null })),
+    more: Boolean(page.IsTruncated),
+  };
+}
+
+export async function deleteObject(key: string): Promise<void> {
+  await s3().send(new DeleteObjectCommand({ Bucket: env.AWS_S3_BUCKET, Key: key }));
+}
+
+/** Remove this server's working copy of a bucket key, so the next read fetches the bucket's version. */
+export function dropLocalCopy(key: string): void {
+  if (key.split("/").includes("..")) return;
+  fs.rmSync(path.join(ROOT, ...key.split("/")), { force: true });
+}
+
 async function listKeys(prefix: string): Promise<string[]> {
   const keys: string[] = [];
   let next: string | undefined;

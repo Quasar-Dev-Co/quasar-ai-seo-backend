@@ -28,6 +28,8 @@ import { workspaceRouter } from "./modules/workspace/workspace.routes.js";
 import { costsRouter } from "./modules/costs/costs.routes.js";
 import { insightsRouter } from "./modules/insights/insights.routes.js";
 import { adminMcpRouter, mcpServerRouter } from "./modules/admin-mcp/admin-mcp.routes.js";
+import { externalMcpRouter } from "./modules/external-mcp/external-mcp.routes.js";
+import { oauthPublicRouter } from "./modules/external-mcp/oauth.js";
 import { enquiriesRouter } from "./modules/portal/portal.enquiries.js";
 import { clientLinksRouter } from "./modules/portal/portal.links.js";
 import { portalRouter } from "./modules/portal/portal.routes.js";
@@ -57,7 +59,9 @@ export function createApp() {
   // because it is authenticated by an access key, not cookies, so any origin
   // may call it; and before the request logger because apps that only take a
   // URL put the key in ?key=, which must not be logged.
-  app.use("/mcp", cors(), express.json({ limit: "1mb" }), mcpServerRouter);
+  app.use("/mcp", cors({ exposedHeaders: ["WWW-Authenticate"] }), express.json({ limit: "1mb" }), mcpServerRouter);
+  // Sign-in for those apps (OAuth): /.well-known/… and /oauth/…, open to any origin like /mcp.
+  app.use(oauthPublicRouter);
 
   // Client portal: its own website, logins and tables (see src/modules/portal).
   app.use("/api/portal", portalRouter);
@@ -126,6 +130,7 @@ export function createApp() {
   app.use("/api/costs", costsRouter);
   app.use("/api/insights", insightsRouter);
   app.use("/api/admin-mcp", adminMcpRouter);
+  app.use("/api/external-mcp", externalMcpRouter);
   app.use("/api/client-links", clientLinksRouter);
   app.use("/api/enquiries", enquiriesRouter);
 
