@@ -8,6 +8,7 @@ import { getObject } from "../../lib/storage.js";
 import { AuthError } from "../auth/auth.service.js";
 import { changePassword, forgotPassword, requirePortalLogin, requireTeam, setPassword, signIn, visitorIp } from "./portal.auth.js";
 import { PORTAL_ORIGINS } from "./portal.config.js";
+import { saveEnquiry } from "./portal.enquiries.js";
 import { openLink } from "./portal.links.js";
 import { notifyTeam } from "./portal.mail.js";
 import { fileLinkValid, listThreads, siteFor, sitePage, sitesFor } from "./portal.sites.js";
@@ -45,6 +46,11 @@ portalRouter.post("/auth/set-password", async (request, response) => {
 
 portalRouter.post("/auth/open", async (request, response) => {
   response.json(await openLink(z.object({ token: z.string().min(20).max(200) }).parse(request.body).token));
+});
+
+portalRouter.post("/enquiries", async (request, response) => {
+  await saveEnquiry(request.body, visitorIp(request));
+  response.json({ ok: true });
 });
 
 portalRouter.get("/reports/:id/file", async (request, response) => {

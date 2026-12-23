@@ -122,6 +122,21 @@ const TABLES = [
      "openedAt" TIMESTAMPTZ,
      "opens" INTEGER NOT NULL DEFAULT 0
    )`,
+  // Visitors of the portal who have no link leave their details here; the team reads them under
+  // Enquiries in the main dashboard.
+  `CREATE TABLE IF NOT EXISTS "PortalEnquiry" (
+     "id" TEXT PRIMARY KEY,
+     "name" TEXT,
+     "email" TEXT NOT NULL,
+     "website" TEXT,
+     "message" TEXT,
+     "lang" TEXT NOT NULL DEFAULT 'nl' CHECK ("lang" IN ('nl', 'en')),
+     "status" TEXT NOT NULL DEFAULT 'new' CHECK ("status" IN ('new', 'done')),
+     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     "doneAt" TIMESTAMPTZ,
+     "doneBy" TEXT
+   )`,
+  `CREATE INDEX IF NOT EXISTS "PortalEnquiry_created_idx" ON "PortalEnquiry" ("createdAt" DESC)`,
   `CREATE INDEX IF NOT EXISTS "PortalLink_site_idx" ON "PortalLink" ("siteId")`,
   `CREATE INDEX IF NOT EXISTS "PortalMember_user_idx" ON "PortalMember" ("userId")`,
   `CREATE INDEX IF NOT EXISTS "PortalFix_site_idx" ON "PortalFix" ("siteId")`,

@@ -28,6 +28,7 @@ import { workspaceRouter } from "./modules/workspace/workspace.routes.js";
 import { costsRouter } from "./modules/costs/costs.routes.js";
 import { insightsRouter } from "./modules/insights/insights.routes.js";
 import { adminMcpRouter, mcpServerRouter } from "./modules/admin-mcp/admin-mcp.routes.js";
+import { enquiriesRouter } from "./modules/portal/portal.enquiries.js";
 import { clientLinksRouter } from "./modules/portal/portal.links.js";
 import { portalRouter } from "./modules/portal/portal.routes.js";
 import { featureForPath, runWithUsageContext } from "./lib/ai-usage.js";
@@ -126,6 +127,7 @@ export function createApp() {
   app.use("/api/insights", insightsRouter);
   app.use("/api/admin-mcp", adminMcpRouter);
   app.use("/api/client-links", clientLinksRouter);
+  app.use("/api/enquiries", enquiriesRouter);
 
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (error instanceof AuthError) {

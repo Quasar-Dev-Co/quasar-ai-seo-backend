@@ -12,7 +12,7 @@ export const canSendMail = () => !!env.SMTP_HOST && !!env.SMTP_USER && !/^https?
 const escape = (text: string) =>
   text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-async function send(to: string, subject: string, paragraphs: string[], button: { label: string; url: string }): Promise<boolean> {
+async function send(to: string, subject: string, paragraphs: string[], button: { label: string; url: string }, replyTo?: string): Promise<boolean> {
   if (!env.SMTP_HOST || !env.SMTP_USER) return false;
   const address = env.SMTP_FROM_EMAIL || /<([^>]+)>/.exec(env.SMTP_FROM ?? "")?.[1] || env.SMTP_FROM || env.SMTP_USER;
   const html = `<div style="font-family:system-ui,'Segoe UI',Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#0F172A">
@@ -23,7 +23,7 @@ async function send(to: string, subject: string, paragraphs: string[], button: {
   try {
     await nodemailer
       .createTransport({ host: env.SMTP_HOST, port: env.SMTP_PORT, secure: env.SMTP_SECURE, auth: { user: env.SMTP_USER, pass: env.SMTP_PASS } })
-      .sendMail({ from: { name: "QuasarAISEO", address }, to, subject, html, text: `${paragraphs.join("\n\n")}\n\n${button.url}` });
+      .sendMail({ from: { name: "QuasarAISEO", address }, to, subject, html, ...(replyTo && { replyTo }), text: `${paragraphs.join("\n\n")}\n\n${button.url}` });
     return true;
   } catch (error) {
     logger.error({ error: error instanceof Error ? error.message : error }, "Could not send a portal email");
@@ -48,6 +48,23 @@ export function sendLink(to: { email: string; name: string; lang: string; siteNa
   return to.lang === "en"
     ? send(to.email, `The results of ${to.siteName}`, [`Hello ${to.name},`, `See how ${to.siteName} is found in Google and in AI answers, what we have done and what is coming up. You do not need to sign in.`, `${until ? `The link works until ${until}. ` : ""}It is personal: anyone who has it can open the page.`], { label: "View the results", url })
     : send(to.email, `De resultaten van ${to.siteName}`, [`Beste ${to.name},`, `Bekijk hoe ${to.siteName} gevonden wordt in Google en in AI-antwoorden, wat wij hebben gedaan en wat eraan komt. U hoeft niet in te loggen.`, `${until ? `De link werkt tot en met ${until}. ` : ""}Hij is persoonlijk: iedereen die de link heeft, kan de pagina openen.`], { label: "Bekijk de resultaten", url });
+}
+
+/** Our own mailbox: PORTAL_TEAM_EMAIL, else the address the mail is sent from. */
+export const teamMailbox = () =>
+  PORTAL_TEAM_EMAIL || env.SMTP_FROM_EMAIL || /<([^>]+)>/.exec(env.SMTP_FROM ?? "")?.[1] || env.SMTP_FROM || env.SMTP_USER || "";
+
+/** A visitor without a link left their details. Replying to the email answers the visitor. */
+export function sendEnquiry(e: { name: string | null; email: string; website: string | null; message: string | null }, url: string): Promise<boolean> {
+  const to = teamMailbox();
+  if (!to) return Promise.resolve(false);
+  const who = (e.name || e.email).replace(/[\r\n]+/g, " ");
+  return send(to, `New enquiry from ${who}`, [
+    "Someone opened the client portal without a link and left their details.",
+    [`Name: ${e.name || "-"}`, `Email: ${e.email}`, `Website: ${e.website || "-"}`].join("\n"),
+    ...(e.message ? [`Message:\n${e.message}`] : []),
+    "Reply to this email to answer them.",
+  ], { label: "Open Enquiries", url }, e.email);
 }
 
 /** Tells the team about something a client did. Never blocks or fails the client's request. */
