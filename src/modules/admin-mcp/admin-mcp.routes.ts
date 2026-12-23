@@ -11,6 +11,7 @@ import { WORDPRESS_TOOLS } from "./mcp-wordpress-tools.js";
 import { SYSTEM_TOOLS } from "../external-mcp/system-tools.js";
 import { recordActivity } from "../external-mcp/activity.js";
 import { protectedResourceMetadataUrl, userForOAuthToken } from "../external-mcp/oauth.js";
+import { userForExternalKey } from "../external-mcp/keys.js";
 
 const MCP_TOOLS: McpTool[] = [...DATA_TOOLS, ...WORDPRESS_TOOLS, ...SYSTEM_TOOLS];
 const RANK: Record<McpTool["access"], number> = { read: 0, manage: 1, full: 2 };
@@ -35,7 +36,7 @@ adminMcpRouter.get("/", async (_request: Request, response: Response) => {
     response.json({
       serverUrl: serverUrl(),
       keys: await listMcpKeys(),
-      tools: MCP_TOOLS.map((t) => ({ name: t.name, title: t.title, description: t.description, access: t.access })),
+      tools: MCP_TOOLS.filter((t) => t.access !== "full").map((t) => ({ name: t.name, title: t.title, description: t.description, access: t.access })),
     });
   } catch (error) {
     response.status(500).json({ message: error instanceof Error ? error.message : "Could not load MCP access." });
@@ -45,7 +46,7 @@ adminMcpRouter.get("/", async (_request: Request, response: Response) => {
 const createKeySchema = z.object({
   name: z.string().trim().min(1, "Give the key a name.").max(80),
   expiresInDays: z.number().int().min(1).max(3650).nullable(),
-  access: z.enum(["read", "manage", "full"]).default("read"),
+  access: z.enum(["read", "manage"]).default("read"),
 });
 
 adminMcpRouter.post("/keys", async (request: Request, response: Response) => {
@@ -97,7 +98,7 @@ function instructions(access: McpAccess): string {
     "storage_ tools read and change stored files, server_ tools show the VPS status and logs and run shell commands. Ask the user before deleting, dropping or restarting anything. " +
     "Every call is recorded in Quasar → External MCP → Tracker, where the admin can undo database and file changes.";
   if (access === "full") return data + wp + full;
-  return data + wp + (access === "manage" ? "" : "\nThis connection is read-only: tools that change sites are not available. An admin can give more access in Quasar → External MCP.");
+  return data + wp + (access === "manage" ? "" : "\nThis connection is read-only: tools that change sites are not available. An admin can give more access in Quasar → External MCP (or, for an access key, Settings → MCP access).");
 }
 
 const RATE_LIMIT_PER_MINUTE = 120;
@@ -133,7 +134,7 @@ function describeError(error: unknown): string {
   return db ? `Database error ${db[1]}: ${db[2]}` : message;
 }
 
-type CallerContext = McpToolContext & { keyPrefix: string; access: McpAccess; connectionId: string; connectionKind: "key" | "oauth"; connectionName: string };
+type CallerContext = McpToolContext & { keyPrefix: string; access: McpAccess; connectionId: string; connectionKind: "settings" | "key" | "oauth"; connectionName: string };
 
 async function handleMessage(message: unknown, ctx: CallerContext): Promise<object | null> {
   const msg = (message && typeof message === "object" ? message : {}) as JsonRpcMessage;
@@ -179,19 +180,22 @@ async function handleMessage(message: unknown, ctx: CallerContext): Promise<obje
       if (!allowed(ctx.access, tool)) {
         const need = tool.access === "full" ? "full system access" : "access to change WordPress sites";
         return reply({
-          content: [{ type: "text", text: `${tool.name} needs ${need}, and this connection does not have it. An admin can change the access in Quasar → External MCP. Nothing was changed.` }],
+          content: [{ type: "text", text: `${tool.name} needs ${need}, and this connection does not have it. An admin can change the access in Quasar → External MCP (or, for an access key, Settings → MCP access). Nothing was changed.` }],
           isError: true,
         });
       }
       const started = Date.now();
       const changes: TrackedChange[] = [];
       // Every call goes to the External MCP tracker, with what it changed.
-      const track = (status: "ok" | "error", error?: string) =>
-        recordActivity({
+      // Keys from Settings → MCP access are not External MCP connections: not tracked there.
+      const track = async (status: "ok" | "error", error?: string) => {
+        if (ctx.connectionKind === "settings") return;
+        await recordActivity({
           connectionId: ctx.connectionId, connectionKind: ctx.connectionKind, connectionName: ctx.connectionName, userEmail: ctx.email,
           tool: tool.name, access: tool.access, args: params.arguments ?? {}, changes,
           changesSomething: !tool.annotations.readOnlyHint, status, error, ms: Date.now() - started,
         }).catch((e) => logger.warn({ error: describeError(e), tool: tool.name }, "Could not record MCP activity"));
+      };
       try {
         // Attribute any AI or API cost to the admin who made the key.
         const data = await runWithUsageContext({ userId: ctx.userId, feature: "MCP server" }, () =>
@@ -215,8 +219,9 @@ async function handleMessage(message: unknown, ctx: CallerContext): Promise<obje
 mcpServerRouter.post("/", async (request: Request, response: Response) => {
   const key = keyFrom(request);
   const byKey = key ? await userForMcpKey(key).catch(() => null) : null;
-  const byOAuth = key && !byKey ? await userForOAuthToken(key).catch(() => null) : null;
-  if (!byKey && !byOAuth) {
+  const byExtKey = key && !byKey ? await userForExternalKey(key).catch(() => null) : null;
+  const byOAuth = key && !byKey && !byExtKey ? await userForOAuthToken(key).catch(() => null) : null;
+  if (!byKey && !byExtKey && !byOAuth) {
     // Tells apps where to sign in (MCP authorization), so they can connect with just this address.
     response
       .status(401)
@@ -229,7 +234,10 @@ mcpServerRouter.post("/", async (request: Request, response: Response) => {
     return;
   }
   const ctx: CallerContext = byKey
-    ? { userId: byKey.userId, email: byKey.email, keyPrefix: byKey.prefix, access: byKey.access, connectionId: byKey.keyId, connectionKind: "key", connectionName: `${byKey.name} (key ${byKey.prefix}…)` }
+    // Settings → MCP access keys keep their old reach: read, or read + change WordPress.
+    ? { userId: byKey.userId, email: byKey.email, keyPrefix: byKey.prefix, access: byKey.access === "manage" ? "manage" : "read", connectionId: byKey.keyId, connectionKind: "settings", connectionName: byKey.name }
+    : byExtKey
+    ? { userId: byExtKey.userId, email: byExtKey.email, keyPrefix: byExtKey.prefix, access: byExtKey.access, connectionId: byExtKey.keyId, connectionKind: "key", connectionName: `${byExtKey.name} (key ${byExtKey.prefix}…)` }
     : { userId: byOAuth!.userId, email: byOAuth!.email, keyPrefix: byOAuth!.appName, access: byOAuth!.access, connectionId: byOAuth!.connectionId, connectionKind: "oauth", connectionName: byOAuth!.appName };
   if (!withinRateLimit(ctx.connectionId)) {
     response.status(429).json({ jsonrpc: "2.0", id: null, error: { code: -32002, message: "Too many requests. Try again in a minute." } });

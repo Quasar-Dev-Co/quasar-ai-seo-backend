@@ -4,8 +4,8 @@ import { z } from "zod";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { requireAuth, requireSuperUser } from "../auth/auth.middleware.js";
-import { createMcpKey, listMcpKeys, revokeMcpKey } from "../admin-mcp/mcp-keys.js";
 import { activityTotals, getActivity, listActivity, markUndone, recordActivity, type ActivityRow } from "./activity.js";
+import { createExternalKey, listExternalKeys, revokeExternalKey } from "./keys.js";
 import { approveRequest, changeConnectionAccess, denyRequest, disconnect, getPendingRequest, listOAuthConnections, mcpResourceUrl } from "./oauth.js";
 import { runUndo, UndoConflict } from "./system-tools.js";
 
@@ -44,7 +44,7 @@ function publicRow(row: ActivityRow) {
 
 externalMcpRouter.get("/", async (_request: Request, response: Response) => {
   try {
-    const [connections, keys, totals] = await Promise.all([listOAuthConnections(), listMcpKeys(), activityTotals()]);
+    const [connections, keys, totals] = await Promise.all([listOAuthConnections(), listExternalKeys(), activityTotals()]);
     response.json({ serverUrl: mcpResourceUrl(), connections, keys, totals });
   } catch (error) {
     fail(response, error, "Could not load External MCP.");
@@ -119,7 +119,7 @@ externalMcpRouter.post("/keys", async (request: Request, response: Response) => 
   const parsed = z.object({ name: z.string().trim().min(1, "Give the key a name.").max(80), access: accessInput.default("full") }).safeParse(request.body);
   if (!parsed.success) return void response.status(400).json({ message: parsed.error.issues[0]?.message ?? "Check the name." });
   try {
-    const created = await createMcpKey({ name: parsed.data.name, access: parsed.data.access, expiresInDays: null, createdById: request.user!.sub });
+    const created = await createExternalKey({ name: parsed.data.name, access: parsed.data.access, createdById: request.user!.sub });
     logger.info({ keyId: created.key?.id, access: parsed.data.access, by: request.user!.email }, "MCP access key created (External MCP)");
     response.status(201).json(created);
   } catch (error) {
@@ -129,7 +129,7 @@ externalMcpRouter.post("/keys", async (request: Request, response: Response) => 
 
 externalMcpRouter.delete("/keys/:id", async (request: Request, response: Response) => {
   try {
-    if (!(await revokeMcpKey(String(request.params.id)))) return void response.status(404).json({ message: "This key was not found." });
+    if (!(await revokeExternalKey(String(request.params.id)))) return void response.status(404).json({ message: "This key was not found." });
     response.json({ ok: true });
   } catch (error) {
     fail(response, error, "Could not revoke the key.");
