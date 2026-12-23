@@ -5,7 +5,7 @@ import jwt from "jsonwebtoken";
 import { z } from "zod";
 
 import { prisma } from "../../lib/prisma.js";
-import { requireAuth, requireSuperUser } from "../auth/auth.middleware.js";
+import { requireAuth } from "../auth/auth.middleware.js";
 import { AuthError } from "../auth/auth.service.js";
 import type { PortalPerson } from "./portal.auth.js";
 import { PORTAL_URL, portalKey } from "./portal.config.js";
@@ -59,10 +59,10 @@ export async function linkPerson(id: string): Promise<PortalPerson | null> {
   return usable(link) ? person(link) : null;
 }
 
-// ─── In the main dashboard: /api/client-links, for super users ───
+// ─── In the main dashboard: /api/client-links, for everyone signed in (owner's decision, 2026-12-23) ───
 
 export const clientLinksRouter = Router();
-clientLinksRouter.use(requireAuth, requireSuperUser);
+clientLinksRouter.use(requireAuth);
 
 const keyOf = (url: string) => hostOf(url) + pathOf(url);
 /** A Search Console property can be a whole domain instead of an address. */
