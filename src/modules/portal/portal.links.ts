@@ -29,6 +29,9 @@ const DAY_MS = 86_400_000;
 const secret = (id: string) => createHmac("sha256", portalKey("link")).update(id).digest("base64url");
 /** After the #, so the secret never reaches a web server's log. */
 const address = (id: string) => `${PORTAL_URL}/open#${id}.${secret(id)}`;
+/** The customer's own link, opening one page of the portal (used in emails and notifications about a message). */
+export const linkUrl = (id: string, page: string, thread?: string) =>
+  `${PORTAL_URL}/open?${new URLSearchParams({ to: page, ...(thread && { thread }) })}#${id}.${secret(id)}`;
 
 const usable = (link: LinkRow | undefined): link is LinkRow =>
   !!link?.active && (!link.expiresAt || link.expiresAt.getTime() > Date.now());

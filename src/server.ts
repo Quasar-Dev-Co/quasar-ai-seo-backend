@@ -7,6 +7,8 @@ import { startScheduledPostRunner } from "./modules/keyword-research/mcp-publish
 import { ensureUsageTables, installUsageTracking } from "./lib/ai-usage.js";
 import { ensureGoogleAccountTable } from "./modules/google/google-accounts.js";
 import { ensureMcpKeyTable } from "./modules/admin-mcp/mcp-keys.js";
+import { startReminderRunner } from "./modules/portal/portal.chat.js";
+import { attachRealtime } from "./modules/portal/portal.realtime.js";
 
 installUsageTracking();
 ensureUsageTables().catch((error) => logger.error({ error }, "Could not create API usage tables"));
@@ -19,7 +21,7 @@ ensureChangeTable().catch((error) => logger.error({ error }, "Could not create t
 ensureGoogleAccountTable().catch((error) => logger.error({ error }, "Could not create the Google accounts table"));
 ensureMcpKeyTable().catch((error) => logger.error({ error }, "Could not create the MCP access key table"));
 
-app.listen(env.PORT, () => {
+const server = app.listen(env.PORT, () => {
   logger.info(
     {
       port: env.PORT,
@@ -29,3 +31,7 @@ app.listen(env.PORT, () => {
     "Quasar AI SEO backend started",
   );
 });
+
+// Live portal messages (Socket.IO) and the email when a message waits too long for an answer.
+attachRealtime(server);
+startReminderRunner();

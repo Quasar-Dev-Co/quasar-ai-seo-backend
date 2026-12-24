@@ -14,6 +14,8 @@ import { notifyTeam } from "./portal.mail.js";
 import { fileLinkValid, listThreads, siteFor, sitePage, sitesFor } from "./portal.sites.js";
 import { rows, run } from "./portal.tables.js";
 import { portalTeamRouter } from "./portal.team.routes.js";
+import { afterMessage, hasPushSubscription, markRead, pushPublicKey, removePushSubscription, savePushSubscription } from "./portal.chat.js";
+import { announce } from "./portal.realtime.js";
 
 // Backend of the client portal: /api/portal/...
 export const portalRouter = Router();
@@ -134,6 +136,7 @@ portalRouter.post("/sites/:slug/threads", async (request, response) => {
      VALUES ($6, (SELECT "id" FROM t), $7, $8, $9, $10)`,
     id, site.id, body.type, body.title, body.linked || null, randomUUID(), fromTeam, person.id, person.name, body.text);
   if (!fromTeam) notifyTeam(`${site.name}: ${body.title}`, `${person.name}: ${body.text}`);
+  await afterMessage({ siteId: site.id, siteName: site.name, threadId: id, title: body.title, fromTeam, text: body.text, isNew: true });
   response.status(201).json({ id, threads: await listThreads(site.id) });
 });
 
@@ -158,6 +161,7 @@ portalRouter.post("/sites/:slug/threads/:id/messages", async (request, response)
     `UPDATE "PortalThread" SET "status" = 'progress' WHERE "id" = $1 AND "status" = ANY($2::text[])`,
     thread.id, fromTeam ? ["new", "done"] : ["done"]);
   if (!fromTeam) notifyTeam(`${site.name}: ${thread.title}`, `${person.name}: ${text}`);
+  await afterMessage({ siteId: site.id, siteName: site.name, threadId: thread.id, title: thread.title, fromTeam, text });
   response.status(201).json({ threads: await listThreads(site.id) });
 });
 
@@ -166,7 +170,50 @@ portalRouter.patch("/sites/:slug/threads/:id", async (request, response) => {
   const { status } = z.object({ status: z.enum(["progress", "done"]) }).parse(request.body);
   const thread = await threadOf(site.id, request.params.id);
   await run(`UPDATE "PortalThread" SET "status" = $2 WHERE "id" = $1`, thread.id, status);
+  announce(site.id, thread.id, "status");
   response.json({ threads: await listThreads(site.id) });
+});
+
+// ─── Live chat: the questions again after a live update, "seen", and push notifications ───
+
+portalRouter.get("/sites/:slug/threads", async (request, response) => {
+  const site = await siteFor(request.portal!, request.params.slug);
+  response.json({ threads: await listThreads(site.id) });
+});
+
+portalRouter.post("/sites/:slug/threads/:id/read", async (request, response) => {
+  const person = request.portal!;
+  const site = await siteFor(person, request.params.slug);
+  const thread = await threadOf(site.id, request.params.id);
+  await markRead(thread.id, person.role === "team" ? "team" : "client");
+  response.json({ ok: true });
+});
+
+const pushSubscription = z.object({
+  endpoint: z.string().url().max(1000).refine((u) => u.startsWith("https://"), "Not a push address."),
+  keys: z.object({ p256dh: z.string().min(20).max(200), auth: z.string().min(8).max(100) }),
+});
+
+portalRouter.get("/push/key", (_request, response) => {
+  response.json({ publicKey: pushPublicKey() });
+});
+
+portalRouter.post("/push/subscriptions", async (request, response) => {
+  const subscription = pushSubscription.parse(request.body);
+  const saved = await savePushSubscription(request.portal!, subscription, request.headers["user-agent"]);
+  if (!saved) throw new AuthError("Notifications are for clients.", 400);
+  response.status(201).json({ ok: true });
+});
+
+portalRouter.post("/push/subscriptions/check", async (request, response) => {
+  const { endpoint } = z.object({ endpoint: z.string().max(1000) }).parse(request.body);
+  response.json({ on: await hasPushSubscription(request.portal!, endpoint) });
+});
+
+portalRouter.delete("/push/subscriptions", async (request, response) => {
+  const { endpoint } = z.object({ endpoint: z.string().max(1000) }).parse(request.body);
+  await removePushSubscription(request.portal!, endpoint);
+  response.json({ ok: true });
 });
 
 portalRouter.use("/team", requireTeam, portalTeamRouter);

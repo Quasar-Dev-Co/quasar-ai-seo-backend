@@ -143,6 +143,25 @@ const TABLES = [
   `CREATE INDEX IF NOT EXISTS "PortalContent_site_idx" ON "PortalContent" ("siteId", "publishOn")`,
   `CREATE INDEX IF NOT EXISTS "PortalThread_site_idx" ON "PortalThread" ("siteId", "createdAt" DESC)`,
   `CREATE INDEX IF NOT EXISTS "PortalMessage_thread_idx" ON "PortalMessage" ("threadId", "createdAt")`,
+  // Live chat (portal.chat.ts): when each side last read a question, and the last message an
+  // email reminder was sent for, so each unanswered message is emailed once.
+  `ALTER TABLE "PortalThread" ADD COLUMN IF NOT EXISTS "teamReadAt" TIMESTAMPTZ`,
+  `ALTER TABLE "PortalThread" ADD COLUMN IF NOT EXISTS "clientReadAt" TIMESTAMPTZ`,
+  `ALTER TABLE "PortalThread" ADD COLUMN IF NOT EXISTS "remindedFor" TEXT`,
+  // Phones and browsers that get a push notification when the team answers.
+  `CREATE TABLE IF NOT EXISTS "PortalPushSubscription" (
+     "id" TEXT PRIMARY KEY,
+     "endpoint" TEXT NOT NULL UNIQUE,
+     "p256dh" TEXT NOT NULL,
+     "auth" TEXT NOT NULL,
+     "personKind" TEXT NOT NULL CHECK ("personKind" IN ('link', 'user')),
+     "personId" TEXT NOT NULL,
+     "lang" TEXT NOT NULL DEFAULT 'nl',
+     "userAgent" TEXT,
+     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     "lastSentAt" TIMESTAMPTZ
+   )`,
+  `CREATE INDEX IF NOT EXISTS "PortalPushSubscription_person_idx" ON "PortalPushSubscription" ("personKind", "personId")`,
 ];
 
 let ready: Promise<void> | null = null;

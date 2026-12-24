@@ -110,14 +110,16 @@ export const listContent = (siteId: string) => rows<ContentRow>(
 
 export async function listThreads(siteId: string) {
   const [threads, messages] = await Promise.all([
-    rows<{ id: string; type: string; status: string; title: string; linked: string | null }>(
-      `SELECT "id", "type", "status", "title", "linked" FROM "PortalThread" WHERE "siteId" = $1 ORDER BY "createdAt" DESC`, siteId),
+    rows<{ id: string; type: string; status: string; title: string; linked: string | null; teamReadAt: Date | null; clientReadAt: Date | null }>(
+      `SELECT "id", "type", "status", "title", "linked", "teamReadAt", "clientReadAt" FROM "PortalThread" WHERE "siteId" = $1 ORDER BY "createdAt" DESC`, siteId),
     rows<{ id: string; threadId: string; fromTeam: boolean; authorName: string; body: string; createdAt: Date }>(
       `SELECT m."id", m."threadId", m."fromTeam", m."authorName", m."body", m."createdAt" FROM "PortalMessage" m
        JOIN "PortalThread" t ON t."id" = m."threadId" WHERE t."siteId" = $1 ORDER BY m."createdAt", m."id"`, siteId),
   ]);
-  return threads.map((t) => ({
+  return threads.map(({ teamReadAt, clientReadAt, ...t }) => ({
     ...t,
+    // Live chat: when the other side last read this question, for "Seen".
+    seenByTeam: teamReadAt, seenByClient: clientReadAt,
     messages: messages
       .filter((m) => m.threadId === t.id)
       .map((m) => ({ id: m.id, from: m.fromTeam ? "team" : "client", name: m.authorName, text: m.body, at: m.createdAt })),

@@ -71,3 +71,7 @@ export function sendEnquiry(e: { name: string | null; email: string; website: st
 export function notifyTeam(subject: string, text: string): void {
   if (PORTAL_TEAM_EMAIL) void send(PORTAL_TEAM_EMAIL, subject, [text], { label: "Open the portal", url: `${PORTAL_URL}/team` });
 }
+
+/** An email about a portal message (portal.chat.ts). Never throws; false when it was not sent. */
+export const sendMessageEmail = (to: string, subject: string, paragraphs: string[], button: { label: string; url: string }) =>
+  send(to, subject, paragraphs, button);
