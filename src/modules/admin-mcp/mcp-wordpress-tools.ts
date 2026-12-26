@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../../lib/prisma.js";
 import { runWordPressTool } from "../keyword-research/keyword-mcp.service.js";
 import { looksFailed } from "../keyword-research/mcp-history.js";
+import { saveAudit } from "./mcp-client-tools.js";
 import { tool, type McpTool } from "./mcp-tools.js";
 
 // WordPress tools for the admin MCP server: an outside agent (Claude, ChatGPT,
@@ -618,8 +619,16 @@ export const WORDPRESS_TOOLS: McpTool[] = [
     name: "seo_analyze_url",
     title: "SEO audit of a page",
     description: "Checks a live page: title and meta description length, headings, word count, image alt texts, internal/external links, canonical, robots, schema, social tags. use_ai adds AI recommendations (uses credits). Works for any public URL. Needs \"site\" only to know whose AI settings to use — pass the site the page belongs to.",
-    input: z.object({ site, url: z.string().url(), use_ai: z.boolean().optional() }),
-    run: (a) => run("analyze_seo", { site: a.site }, { url: a.url, useAI: a.use_ai === true }),
+    input: z.object({
+      site, url: z.string().url(), use_ai: z.boolean().optional(),
+      save: z.boolean().optional().describe("true keeps the audit in Quasar → Site Audit → History. Default false."),
+    }),
+    writeOption: "save",
+    run: async (a, ctx) => {
+      const startedAt = new Date();
+      const audit = await run("analyze_seo", { site: a.site }, { url: a.url, useAI: a.use_ai === true });
+      return a.save === true ? { ...audit, saved: true, audit_id: await saveAudit(a.url, audit.result, startedAt, ctx) } : audit;
+    },
   }),
   tool({
     name: "seo_get_page_schema",

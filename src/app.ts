@@ -30,6 +30,7 @@ import { insightsRouter } from "./modules/insights/insights.routes.js";
 import { adminMcpRouter, mcpServerRouter } from "./modules/admin-mcp/admin-mcp.routes.js";
 import { externalMcpRouter } from "./modules/external-mcp/external-mcp.routes.js";
 import { oauthPublicRouter } from "./modules/external-mcp/oauth.js";
+import { clientApprovalsRouter } from "./modules/portal/portal.approvals.js";
 import { enquiriesRouter } from "./modules/portal/portal.enquiries.js";
 import { clientMessagesRouter } from "./modules/portal/portal.inbox.js";
 import { clientLinksRouter } from "./modules/portal/portal.links.js";
@@ -135,6 +136,7 @@ export function createApp() {
   app.use("/api/client-links", clientLinksRouter);
   app.use("/api/enquiries", enquiriesRouter);
   app.use("/api/client-messages", clientMessagesRouter);
+  app.use("/api/client-approvals", clientApprovalsRouter);
 
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (error instanceof AuthError) {

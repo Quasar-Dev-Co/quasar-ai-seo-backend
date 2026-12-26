@@ -162,6 +162,36 @@ const TABLES = [
      "lastSentAt" TIMESTAMPTZ
    )`,
   `CREATE INDEX IF NOT EXISTS "PortalPushSubscription_person_idx" ON "PortalPushSubscription" ("personKind", "personId")`,
+  // Approval (portal.approvals.ts): what an AI app adds through MCP is a draft until the team approves
+  // it; the portal shows approved rows only. "pending" holds an AI app's change to an improvement the
+  // client already sees: the old text stays visible until the change is approved.
+  `ALTER TABLE "PortalFix" ADD COLUMN IF NOT EXISTS "approval" TEXT NOT NULL DEFAULT 'approved' CHECK ("approval" IN ('draft', 'approved'))`,
+  `ALTER TABLE "PortalFix" ADD COLUMN IF NOT EXISTS "pending" JSONB`,
+  `ALTER TABLE "PortalFix" ADD COLUMN IF NOT EXISTS "source" TEXT NOT NULL DEFAULT 'team'`,
+  `ALTER TABLE "PortalFix" ADD COLUMN IF NOT EXISTS "approvedAt" TIMESTAMPTZ`,
+  `ALTER TABLE "PortalFix" ADD COLUMN IF NOT EXISTS "approvedBy" TEXT`,
+  // One question asked to one AI platform, and whether it named the client.
+  `CREATE TABLE IF NOT EXISTS "GeoResult" (
+     "id" TEXT PRIMARY KEY,
+     "siteId" TEXT NOT NULL REFERENCES "PortalSite" ON DELETE CASCADE,
+     "siteUrl" TEXT NOT NULL,
+     "brandName" TEXT,
+     "query" TEXT NOT NULL,
+     "platform" TEXT NOT NULL CHECK ("platform" IN ('chatgpt', 'google_ai', 'perplexity', 'gemini', 'other')),
+     "mentioned" BOOLEAN NOT NULL,
+     "position" INTEGER CHECK ("position" > 0),
+     "citedUrl" TEXT,
+     "answerExcerpt" TEXT,
+     "checkedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     "source" TEXT NOT NULL DEFAULT 'mcp' CHECK ("source" IN ('manual', 'openaeo', 'mcp')),
+     "createdBy" TEXT,
+     "approval" TEXT NOT NULL DEFAULT 'draft' CHECK ("approval" IN ('draft', 'approved')),
+     "approvedAt" TIMESTAMPTZ,
+     "approvedBy" TEXT,
+     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS "GeoResult_site_idx" ON "GeoResult" ("siteId", "checkedAt" DESC)`,
+  `CREATE INDEX IF NOT EXISTS "GeoResult_url_idx" ON "GeoResult" ("siteUrl", "checkedAt" DESC)`,
 ];
 
 let ready: Promise<void> | null = null;

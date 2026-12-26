@@ -9,6 +9,7 @@ import { ensureGoogleAccountTable } from "./modules/google/google-accounts.js";
 import { ensureMcpKeyTable } from "./modules/admin-mcp/mcp-keys.js";
 import { startReminderRunner } from "./modules/portal/portal.chat.js";
 import { attachRealtime } from "./modules/portal/portal.realtime.js";
+import { ensurePortalTables } from "./modules/portal/portal.tables.js";
 
 installUsageTracking();
 ensureUsageTables().catch((error) => logger.error({ error }, "Could not create API usage tables"));
@@ -19,6 +20,7 @@ startImageGenerationWorker();
 startScheduledPostRunner();
 ensureChangeTable().catch((error) => logger.error({ error }, "Could not create the change history table"));
 ensureGoogleAccountTable().catch((error) => logger.error({ error }, "Could not create the Google accounts table"));
+ensurePortalTables().catch((error) => logger.error({ error }, "Could not create the client portal tables"));
 ensureMcpKeyTable().catch((error) => logger.error({ error }, "Could not create the MCP access key table"));
 
 const server = app.listen(env.PORT, () => {

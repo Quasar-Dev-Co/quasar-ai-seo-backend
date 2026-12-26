@@ -8,9 +8,10 @@ import { computeInsights, computeTeamInsights } from "../insights/insights.route
 import { ensureChangeTable } from "../keyword-research/mcp-history.js";
 import { ensureScheduledPostTable } from "../keyword-research/mcp-publishing.js";
 
-// The tools the admin MCP server offers here are all read-only. Each runs as the
+// The tools in this file are all read-only. Each runs as the
 // admin who made the access key and uses the same functions as the app's own pages.
-// The WordPress tools (some of which change sites) are in mcp-wordpress-tools.ts.
+// The WordPress tools (some of which change sites) are in mcp-wordpress-tools.ts; tasks,
+// improvements and AI answer checks are in mcp-client-tools.ts.
 // Keep names and descriptions in step with PLANNED_MCP_TOOLS in the frontend
 // (quasaraiseo/lib/admin-mcp-api.ts).
 
@@ -19,6 +20,8 @@ export type McpToolContext = {
   email: string;
   /** Tools that change something report what they changed, for the External MCP tracker. */
   track?: (change: TrackedChange) => void;
+  /** Name of the connected app, for example "Claude". */
+  appName?: string;
 };
 
 export type TrackedChange = {
@@ -41,6 +44,10 @@ export interface McpTool {
   inputSchema: Record<string, unknown>;
   /** "manage" tools change WordPress sites and need manage or full access; "full" tools reach the database, storage and server. Default "read". */
   access: "read" | "manage" | "full";
+  /** Only for connections whose calls are tracked: not for keys from Settings → MCP access. */
+  trackedOnly?: boolean;
+  /** Name of a true/false argument that makes a read tool save something; needs manage access and a tracked connection. */
+  writeOption?: string;
   annotations: McpToolAnnotations;
   run(args: unknown, ctx: McpToolContext): Promise<unknown>;
 }
@@ -55,6 +62,8 @@ export function tool<S extends z.ZodType>(def: {
   readOnly?: boolean;
   destructive?: boolean;
   idempotent?: boolean;
+  trackedOnly?: boolean;
+  writeOption?: string;
   run: (args: z.output<S>, ctx: McpToolContext) => Promise<unknown>;
 }): McpTool {
   const { $schema: _schema, ...inputSchema } = z.toJSONSchema(def.input) as Record<string, unknown>;
@@ -65,6 +74,8 @@ export function tool<S extends z.ZodType>(def: {
     description: def.description,
     inputSchema,
     access: def.access ?? "read",
+    trackedOnly: def.trackedOnly,
+    writeOption: def.writeOption,
     annotations: {
       readOnlyHint: (def.access ?? "read") === "read" || def.readOnly === true,
       destructiveHint: def.destructive === true,
@@ -343,7 +354,7 @@ export const MCP_TOOLS: McpTool[] = [
   tool({
     name: "list_tasks",
     title: "SEO tasks",
-    description: "SEO tasks with assignee, status, priority, website and due date. Most recently updated first.",
+    description: "SEO tasks of the team (Quasar → Tasks) with id, assignee, status, priority, website and due date. Most recently updated first. Use the id with update_task and add_task_comment.",
     input: z.object({
       status: z.enum(["todo", "in_progress", "review", "done"]).optional(),
       assignee: z.string().optional().describe("Part of the assignee's name."),
@@ -357,7 +368,7 @@ export const MCP_TOOLS: McpTool[] = [
       orderBy: { updatedAt: "desc" },
       take: args.limit ?? 100,
       select: {
-        title: true, assignee: true, status: true, priority: true, workType: true, websiteUrl: true,
+        id: true, title: true, description: true, assignee: true, status: true, priority: true, workType: true, websiteUrl: true,
         dueDate: true, progress: true, tags: true, updatedAt: true,
       },
     }),

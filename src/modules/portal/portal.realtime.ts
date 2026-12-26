@@ -108,6 +108,11 @@ export function announce(siteId: string, threadId: string, kind: "new" | "messag
   teamNs?.emit("thread", event);
 }
 
+/** Tells the team (never the portal) that something waits for approval, or was approved. They fetch the list again over HTTP. */
+export function announceApproval(): void {
+  teamNs?.emit("approval", {});
+}
+
 /** Tells the team (never the portal) that an enquiry came in or changed. Only the id: they fetch the list again over HTTP. */
 export function announceEnquiry(id: string, kind: "new" | "status" | "deleted"): void {
   teamNs?.emit("enquiry", { id, kind });

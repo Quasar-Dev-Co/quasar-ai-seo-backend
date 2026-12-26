@@ -4,6 +4,7 @@ import { env } from "../../config/env.js";
 import { AuthError } from "../auth/auth.service.js";
 import type { PortalPerson } from "./portal.auth.js";
 import { portalKey } from "./portal.config.js";
+import { geoForPortal } from "./portal.geo.js";
 import { hostOf, isoDay, liveData, matchGoogle, type LiveSite } from "./portal.live.js";
 import { rows, run } from "./portal.tables.js";
 
@@ -96,9 +97,10 @@ type FixRow = {
   id: string; category: string; status: string; title: Text; was: Text | null; now: Text | null; impact: Text | null;
   foundOn: string; fixedOn: string | null;
 };
+/** Approved ones only: drafts from AI apps wait under Client approvals in the main dashboard. */
 export const listFixes = (siteId: string) => rows<FixRow>(
   `SELECT "id", "category", "status", "title", "was", "now", "impact", ${DAY("foundOn")}, ${DAY("fixedOn")} FROM "PortalFix"
-   WHERE "siteId" = $1 ORDER BY "PortalFix"."fixedOn" DESC NULLS LAST, "createdAt" DESC, "id"`, siteId);
+   WHERE "siteId" = $1 AND "approval" = 'approved' ORDER BY "PortalFix"."fixedOn" DESC NULLS LAST, "createdAt" DESC, "id"`, siteId);
 
 type ContentRow = {
   id: string; wpPostId: number | null; title: string; kind: string; status: string; publishOn: string; link: string | null;
@@ -128,13 +130,14 @@ export async function listThreads(siteId: string) {
 
 /** Everything the portal shows for one website. */
 export async function sitePage(site: SiteRow) {
-  const [live, reports, fixes, goals, content, threads] = await Promise.all([
+  const [live, reports, fixes, goals, content, threads, geo] = await Promise.all([
     liveData(site),
     listReports(site.id),
     listFixes(site.id),
     rows<{ metric: string; target: number }>(`SELECT "metric", "target" FROM "PortalGoal" WHERE "siteId" = $1`, site.id),
     listContent(site.id),
     listThreads(site.id),
+    geoForPortal(site.id),
   ]);
 
   const online = new Set(live.posts?.published.map((p) => p.id));
@@ -160,6 +163,7 @@ export async function sitePage(site: SiteRow) {
     google: live.google,
     chatgpt: live.chatgpt,
     ai: aiReport ? { date: aiReport.reportDate, ...aiReport.ai } : null,
+    geo,
     reports: reports.map(({ ai: _ai, ...report }) => report),
     goals: Object.fromEntries(goals.map((g) => [g.metric, g.target])),
     fixes,

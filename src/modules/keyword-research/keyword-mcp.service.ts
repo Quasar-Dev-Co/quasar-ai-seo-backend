@@ -2929,12 +2929,7 @@ async function executeAnalyzeSeo(args: Record<string, unknown>, userId: string):
       }
     });
 
-    // Word count
-    $("script, style, nav, footer, header").remove();
-    const bodyText = $("body").text().replace(/\s+/g, " ").trim();
-    const words = bodyText.split(/\s+/).filter(Boolean).length;
-
-    // Schema detection
+    // Schema detection (before the scripts are removed for the word count)
     let hasSchema = false;
     let schemaTypes: string[] = [];
     $('script[type="application/ld+json"]').each((_, el) => {
@@ -2947,6 +2942,11 @@ async function executeAnalyzeSeo(args: Record<string, unknown>, userId: string):
         }
       } catch { /* skip invalid JSON */ }
     });
+
+    // Word count
+    $("script, style, nav, footer, header").remove();
+    const bodyText = $("body").text().replace(/\s+/g, " ").trim();
+    const words = bodyText.split(/\s+/).filter(Boolean).length;
 
     // Build metrics
     const metrics = {

@@ -7,16 +7,31 @@ import { requireAuth, requireSuperUser } from "../auth/auth.middleware.js";
 import { runWithUsageContext } from "../../lib/ai-usage.js";
 import { createMcpKey, listMcpKeys, revokeMcpKey, userForMcpKey, type McpAccess } from "./mcp-keys.js";
 import { MCP_TOOLS as DATA_TOOLS, type McpTool, type McpToolContext, type TrackedChange } from "./mcp-tools.js";
+import { CLIENT_TOOLS } from "./mcp-client-tools.js";
 import { WORDPRESS_TOOLS } from "./mcp-wordpress-tools.js";
 import { SYSTEM_TOOLS } from "../external-mcp/system-tools.js";
 import { recordActivity } from "../external-mcp/activity.js";
 import { protectedResourceMetadataUrl, userForOAuthToken } from "../external-mcp/oauth.js";
 import { userForExternalKey } from "../external-mcp/keys.js";
 
-const MCP_TOOLS: McpTool[] = [...DATA_TOOLS, ...WORDPRESS_TOOLS, ...SYSTEM_TOOLS];
+const MCP_TOOLS: McpTool[] = [...DATA_TOOLS, ...CLIENT_TOOLS, ...WORDPRESS_TOOLS, ...SYSTEM_TOOLS];
 const RANK: Record<McpTool["access"], number> = { read: 0, manage: 1, full: 2 };
 const allowed = (access: McpAccess, t: McpTool) => RANK[t.access] <= RANK[access];
-const toolsFor = (access: McpAccess) => MCP_TOOLS.filter((t) => allowed(access, t));
+/** Keys from Settings → MCP access are not tracked, so tools that must be tracked are not for them. */
+const toolsFor = (access: McpAccess, tracked: boolean) => MCP_TOOLS.filter((t) => allowed(access, t) && (tracked || !t.trackedOnly));
+const maySave = (access: McpAccess, tracked: boolean) => tracked && RANK[access] >= RANK.manage;
+
+/** A tool as this connection may use it: an option that saves something is only there for who may save. */
+function describeTool(t: McpTool, canSave: boolean) {
+  let { inputSchema, annotations } = t;
+  if (t.writeOption && canSave) annotations = { ...annotations, readOnlyHint: false, idempotentHint: false };
+  else if (t.writeOption) {
+    const { [t.writeOption]: _hidden, ...properties } = (inputSchema.properties ?? {}) as Record<string, unknown>;
+    void _hidden;
+    inputSchema = { ...inputSchema, properties };
+  }
+  return { inputSchema, annotations };
+}
 
 // The admin MCP server: Claude, ChatGPT, Cursor or any MCP client connects to
 // POST /mcp with an access key. Every key can read analytics, team activity,
@@ -36,7 +51,7 @@ adminMcpRouter.get("/", async (_request: Request, response: Response) => {
     response.json({
       serverUrl: serverUrl(),
       keys: await listMcpKeys(),
-      tools: MCP_TOOLS.filter((t) => t.access !== "full").map((t) => ({ name: t.name, title: t.title, description: t.description, access: t.access })),
+      tools: MCP_TOOLS.filter((t) => t.access !== "full" && !t.trackedOnly).map((t) => ({ name: t.name, title: t.title, description: t.description, access: t.access })),
     });
   } catch (error) {
     response.status(500).json({ message: error instanceof Error ? error.message : "Could not load MCP access." });
@@ -84,11 +99,14 @@ export const mcpServerRouter = Router();
 // Newest first; an unknown requested version gets the newest.
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-function instructions(access: McpAccess): string {
+function instructions(access: McpAccess, canSave: boolean): string {
   const data =
     "Quasar AI SEO: SEO data and the client WordPress sites connected to Quasar.\n" +
     "Data: start with list_websites (Search Console siteUrl, Analytics propertyId, WordPress sites), then search_console_report or analytics_report. " +
     "team_activity shows who works the most; list_scheduled_posts shows what will be published. Dates are YYYY-MM-DD; reports default to the last 28 days.\n";
+  const clients =
+    "Clients: list_tasks is the team's own task list. list_fixes (technical fixes) and geo_report (how often AI answers name the client) are what a client sees in the client portal." +
+    (canSave ? " create_fix, update_fix and geo_add_results save drafts: a client sees them only after the team approved them in Quasar → Client approvals, so never tell the user a client can already see them." : "") + "\n";
   const wp =
     "WordPress: call quasar_guide first for the rules and step-by-step recipes. Every wp_ tool takes \"site\" (an address from wp_list_sites). " +
     "Read before you write. For small edits to an existing post use wp_patch_post_content (dry_run first), never wp_update_post with the whole body. " +
@@ -97,8 +115,8 @@ function instructions(access: McpAccess): string {
     "\nFull system access: db_ tools read and change the PostgreSQL database (start with db_list_tables and db_describe_table; prefer db_update/db_delete/db_insert, which can be undone, over db_execute_sql), " +
     "storage_ tools read and change stored files, server_ tools show the VPS status and logs and run shell commands. Ask the user before deleting, dropping or restarting anything. " +
     "Every call is recorded in Quasar → MCP for Clients Portal → Tracker, where the admin can undo database and file changes.";
-  if (access === "full") return data + wp + full;
-  return data + wp + (access === "manage" ? "" : "\nThis connection is read-only: tools that change sites are not available. An admin can give more access in Quasar → MCP for Clients Portal (or, for an access key, Settings → MCP access).");
+  if (access === "full") return data + clients + wp + full;
+  return data + clients + wp + (access === "manage" ? "" : "\nThis connection is read-only: tools that change sites are not available. An admin can give more access in Quasar → MCP for Clients Portal (or, for an access key, Settings → MCP access).");
 }
 
 const RATE_LIMIT_PER_MINUTE = 120;
@@ -147,6 +165,7 @@ async function handleMessage(message: unknown, ctx: CallerContext): Promise<obje
   if (msg.id === undefined) return null;
 
   const id = msg.id;
+  const tracked = ctx.connectionKind !== "settings";
   const reply = (result: object) => ({ jsonrpc: "2.0", id, result });
 
   switch (msg.method) {
@@ -156,20 +175,23 @@ async function handleMessage(message: unknown, ctx: CallerContext): Promise<obje
         protocolVersion: typeof requested === "string" && PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "quasar-seo", title: "Quasar AI SEO", version: "2.0.0" },
-        instructions: instructions(ctx.access),
+        instructions: instructions(ctx.access, maySave(ctx.access, tracked)),
       });
     }
     case "ping":
       return reply({});
     case "tools/list":
       return reply({
-        tools: toolsFor(ctx.access).map((t) => ({
-          name: t.name,
-          title: t.title,
-          description: t.description,
-          inputSchema: t.inputSchema,
-          annotations: { title: t.title, ...t.annotations, openWorldHint: t.name.startsWith("wp_") || t.name.startsWith("seo_") },
-        })),
+        tools: toolsFor(ctx.access, tracked).map((t) => {
+          const { inputSchema, annotations } = describeTool(t, maySave(ctx.access, tracked));
+          return {
+            name: t.name,
+            title: t.title,
+            description: t.description,
+            inputSchema,
+            annotations: { title: t.title, ...annotations, openWorldHint: t.name.startsWith("wp_") || t.name.startsWith("seo_") },
+          };
+        }),
       });
     case "tools/call": {
       const params = (msg.params ?? {}) as { name?: unknown; arguments?: unknown };
@@ -177,10 +199,18 @@ async function handleMessage(message: unknown, ctx: CallerContext): Promise<obje
       if (!tool) {
         return { jsonrpc: "2.0", id, error: { code: -32602, message: `Unknown tool: ${String(params.name)}` } };
       }
-      if (!allowed(ctx.access, tool)) {
-        const need = tool.access === "full" ? "full system access" : "access to change WordPress sites";
+      const saves = tool.writeOption !== undefined && (params.arguments as Record<string, unknown> | undefined)?.[tool.writeOption] === true;
+      const name = saves ? `${tool.name} with ${tool.writeOption}: true` : tool.name;
+      if (!tracked && (tool.trackedOnly || saves)) {
         return reply({
-          content: [{ type: "text", text: `${tool.name} needs ${need}, and this connection does not have it. An admin can change the access in Quasar → MCP for Clients Portal (or, for an access key, Settings → MCP access). Nothing was changed.` }],
+          content: [{ type: "text", text: `${name} is not available with a key from Settings → MCP access, because calls with those keys are not tracked. An admin can connect this app in Quasar → MCP for Clients Portal. Nothing was changed.` }],
+          isError: true,
+        });
+      }
+      if (!allowed(ctx.access, tool) || (saves && !maySave(ctx.access, tracked))) {
+        const need = tool.access === "full" ? "full system access" : tool.trackedOnly || saves ? "access to make changes" : "access to change WordPress sites";
+        return reply({
+          content: [{ type: "text", text: `${name} needs ${need}, and this connection does not have it. An admin can change the access in Quasar → MCP for Clients Portal (or, for an access key, Settings → MCP access). Nothing was changed.` }],
           isError: true,
         });
       }
@@ -199,7 +229,7 @@ async function handleMessage(message: unknown, ctx: CallerContext): Promise<obje
       try {
         // Attribute any AI or API cost to the admin who made the key.
         const data = await runWithUsageContext({ userId: ctx.userId, feature: "MCP server" }, () =>
-          tool.run(params.arguments ?? {}, { userId: ctx.userId, email: ctx.email, track: (c) => changes.push(c) }));
+          tool.run(params.arguments ?? {}, { userId: ctx.userId, email: ctx.email, appName: ctx.connectionKind === "oauth" ? ctx.connectionName : undefined, track: (c) => changes.push(c) }));
         logger.info({ key: ctx.keyPrefix, tool: tool.name, access: tool.access, ms: Date.now() - started }, "MCP tool call");
         await track("ok");
         const text = JSON.stringify(data, (_k, v) => (typeof v === "bigint" ? Number(v) : v));

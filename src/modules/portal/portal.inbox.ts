@@ -7,6 +7,7 @@ import { logger } from "../../config/logger.js";
 import { requireAuth } from "../auth/auth.middleware.js";
 import { authRepository } from "../auth/auth.repository.js";
 import { AuthError } from "../auth/auth.service.js";
+import { WAITING } from "./portal.approvals.js";
 import { afterMessage, markRead } from "./portal.chat.js";
 import { announce } from "./portal.realtime.js";
 import { rows, run } from "./portal.tables.js";
@@ -50,14 +51,15 @@ clientMessagesRouter.get("/", async (_request, response) => {
   }
 });
 
-/** The numbers in the dashboard menu: customer messages the team has not read, and enquiries not marked done. */
+/** The numbers in the dashboard menu: unread customer messages, enquiries not marked done, and items waiting for approval. */
 clientMessagesRouter.get("/counts", async (_request, response) => {
   try {
-    const [counts] = await rows<{ messages: number; enquiries: number }>(
+    const [counts] = await rows<{ messages: number; enquiries: number; approvals: number }>(
       `SELECT
          (SELECT COUNT(*)::int FROM "PortalMessage" m JOIN "PortalThread" t ON t."id" = m."threadId" JOIN "PortalSite" s ON s."id" = t."siteId"
             WHERE s."active" AND NOT m."fromTeam" AND m."createdAt" > COALESCE(t."teamReadAt", 'epoch'::timestamptz)) AS "messages",
-         (SELECT COUNT(*)::int FROM "PortalEnquiry" WHERE "status" = 'new') AS "enquiries"`);
+         (SELECT COUNT(*)::int FROM "PortalEnquiry" WHERE "status" = 'new') AS "enquiries",
+         ${WAITING} AS "approvals"`);
     response.json(counts);
   } catch (error) {
     fail(response, error, "Could not count the messages.");

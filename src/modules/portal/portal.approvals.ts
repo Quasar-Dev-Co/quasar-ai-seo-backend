@@ -1,0 +1,105 @@
+import { Router } from "express";
+import { z } from "zod";
+
+import { logger } from "../../config/logger.js";
+import { requireAuth } from "../auth/auth.middleware.js";
+import { announceApproval } from "./portal.realtime.js";
+import { rows, run } from "./portal.tables.js";
+
+// Client approvals in the main dashboard (/api/client-approvals), for everyone signed in, like Client
+// links: improvements and AI answer checks that an AI app added through MCP. They are drafts until
+// someone here approves them; the client portal shows approved rows only.
+
+export const clientApprovalsRouter = Router();
+clientApprovalsRouter.use(requireAuth);
+clientApprovalsRouter.use((_request, response, next) => {
+  response.setHeader("Cache-Control", "no-store");
+  next();
+});
+
+/** The parts of an improvement an AI app may propose to change. */
+const FIX_FIELDS = ["category", "status", "title", "was", "now", "impact", "foundOn", "fixedOn"] as const;
+const FIX = `'category', f."category", 'status', f."status", 'title', f."title", 'was', f."was", 'now', f."now", 'impact', f."impact", 'foundOn', f."foundOn", 'fixedOn', f."fixedOn"`;
+/** Changes with the content, so nobody approves a text that was changed after they read it. */
+const VERSION = `md5(jsonb_build_object(${FIX}, 'pending', f."pending")::text)`;
+const FIX_ROW = `f."id", f."siteId", s."name" AS "siteName", s."url" AS "siteUrl", jsonb_build_object(${FIX}) AS "fix", f."pending", f."createdAt", f."approvedAt", f."approvedBy", ${VERSION} AS "version"`;
+const GEO_ROW = `g."id", g."siteId", s."name" AS "siteName", s."url" AS "siteUrl", g."query", g."platform", g."mentioned", g."position", g."citedUrl", g."answerExcerpt", g."checkedAt", g."createdAt", g."approvedAt", g."approvedBy"`;
+
+export const WAITING = `
+  (SELECT COUNT(*)::int FROM "PortalFix" f JOIN "PortalSite" s ON s."id" = f."siteId" WHERE s."active" AND (f."approval" = 'draft' OR f."pending" IS NOT NULL))
+  + (SELECT COUNT(*)::int FROM "GeoResult" g JOIN "PortalSite" s ON s."id" = g."siteId" WHERE s."active" AND g."approval" = 'draft')`;
+
+clientApprovalsRouter.get("/", async (_request, response) => {
+  const [fixes, geo, shownFixes, shownGeo, [total]] = await Promise.all([
+    rows(`SELECT ${FIX_ROW}, f."approval" = 'draft' AS "isNew" FROM "PortalFix" f JOIN "PortalSite" s ON s."id" = f."siteId"
+          WHERE s."active" AND (f."approval" = 'draft' OR f."pending" IS NOT NULL) ORDER BY f."createdAt" DESC, f."id" LIMIT 500`),
+    rows(`SELECT ${GEO_ROW} FROM "GeoResult" g JOIN "PortalSite" s ON s."id" = g."siteId"
+          WHERE s."active" AND g."approval" = 'draft' ORDER BY g."createdAt" DESC, g."checkedAt" DESC, g."id" LIMIT 1000`),
+    rows(`SELECT ${FIX_ROW} FROM "PortalFix" f JOIN "PortalSite" s ON s."id" = f."siteId"
+          WHERE s."active" AND f."approval" = 'approved' AND f."source" = 'mcp' ORDER BY f."approvedAt" DESC NULLS LAST, f."id" LIMIT 100`),
+    rows(`SELECT ${GEO_ROW} FROM "GeoResult" g JOIN "PortalSite" s ON s."id" = g."siteId"
+          WHERE s."active" AND g."approval" = 'approved' ORDER BY g."approvedAt" DESC NULLS LAST, g."id" LIMIT 200`),
+    rows<{ waiting: number }>(`SELECT ${WAITING} AS "waiting"`),
+  ]);
+  response.json({ waiting: total?.waiting ?? 0, fixes, geo, approved: { fixes: shownFixes, geo: shownGeo } });
+});
+
+const ids = z.array(z.string().uuid("Unknown item.")).max(1000).default([]);
+const choice = z.object({
+  fixes: z.array(z.object({ id: z.string().uuid("Unknown item."), version: z.string().max(64) })).max(500).default([]),
+  geo: ids,
+}).refine((c) => c.fixes.length + c.geo.length > 0, "Choose at least one item.");
+
+// "skipped": changed or already handled by someone else since this person loaded the page.
+const answer = (asked: number, done: number) => ({ ok: true, done, skipped: asked - done });
+
+clientApprovalsRouter.post("/approve", async (request, response) => {
+  const { fixes, geo } = choice.parse(request.body);
+  const by = request.user!.email;
+  let done = 0;
+  for (const { id, version } of fixes) {
+    // A proposed change replaces only the fields it contains.
+    const set = FIX_FIELDS.map((k) => {
+      const value = k === "foundOn" || k === "fixedOn" ? `(f."pending"->>'${k}')::date`
+        : k === "category" || k === "status" ? `f."pending"->>'${k}'` : `NULLIF(f."pending"->'${k}', 'null'::jsonb)`;
+      return `"${k}" = CASE WHEN f."pending" ? '${k}' THEN ${value} ELSE f."${k}" END`;
+    }).join(", ");
+    done += await run(
+      `UPDATE "PortalFix" f SET ${set}, "pending" = NULL, "approval" = 'approved', "approvedAt" = NOW(), "approvedBy" = $3
+       WHERE f."id" = $1 AND (f."approval" = 'draft' OR f."pending" IS NOT NULL) AND ${VERSION} = $2`, id, version, by);
+  }
+  if (geo.length) {
+    done += await run(
+      `UPDATE "GeoResult" SET "approval" = 'approved', "approvedAt" = NOW(), "approvedBy" = $2 WHERE "id" = ANY($1::text[]) AND "approval" = 'draft'`, geo, by);
+  }
+  logger.info({ by, done }, "Client approvals: approved");
+  announceApproval();
+  response.json(answer(fixes.length + geo.length, done));
+});
+
+/** Drafts are deleted; a proposed change is dropped and the client keeps seeing the old text. */
+clientApprovalsRouter.post("/reject", async (request, response) => {
+  const { fixes, geo } = choice.parse(request.body);
+  let done = 0;
+  for (const { id, version } of fixes) {
+    done += (await run(`DELETE FROM "PortalFix" f WHERE f."id" = $1 AND f."approval" = 'draft' AND ${VERSION} = $2`, id, version))
+      || (await run(`UPDATE "PortalFix" f SET "pending" = NULL WHERE f."id" = $1 AND f."pending" IS NOT NULL AND ${VERSION} = $2`, id, version));
+  }
+  if (geo.length) done += await run(`DELETE FROM "GeoResult" WHERE "id" = ANY($1::text[]) AND "approval" = 'draft'`, geo);
+  logger.info({ by: request.user!.email, done }, "Client approvals: rejected");
+  announceApproval();
+  response.json(answer(fixes.length + geo.length, done));
+});
+
+/** Hides approved items of AI apps from the client again: back to waiting. Improvements the team wrote are never touched. */
+clientApprovalsRouter.post("/hide", async (request, response) => {
+  const input = z.object({ fixes: ids, geo: ids }).parse(request.body);
+  const done =
+    (await run(`UPDATE "PortalFix" SET "approval" = 'draft', "approvedAt" = NULL, "approvedBy" = NULL
+                WHERE "id" = ANY($1::text[]) AND "approval" = 'approved' AND "source" = 'mcp' AND "pending" IS NULL`, input.fixes))
+    + (await run(`UPDATE "GeoResult" SET "approval" = 'draft', "approvedAt" = NULL, "approvedBy" = NULL
+                  WHERE "id" = ANY($1::text[]) AND "approval" = 'approved'`, input.geo));
+  logger.info({ by: request.user!.email, done }, "Client approvals: hidden again");
+  announceApproval();
+  response.json(answer(input.fixes.length + input.geo.length, done));
+});
