@@ -107,3 +107,8 @@ export function announce(siteId: string, threadId: string, kind: "new" | "messag
   portalNs?.to(`site:${siteId}`).emit("thread", event);
   teamNs?.emit("thread", event);
 }
+
+/** Tells the team (never the portal) that an enquiry came in or changed. Only the id: they fetch the list again over HTTP. */
+export function announceEnquiry(id: string, kind: "new" | "status" | "deleted"): void {
+  teamNs?.emit("enquiry", { id, kind });
+}

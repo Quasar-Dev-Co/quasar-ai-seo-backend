@@ -8,6 +8,7 @@ import { requireAuth } from "../auth/auth.middleware.js";
 import { AuthError } from "../auth/auth.service.js";
 import { visitorIp } from "./portal.auth.js";
 import { sendEnquiry } from "./portal.mail.js";
+import { announceEnquiry } from "./portal.realtime.js";
 import { rows, run } from "./portal.tables.js";
 
 // Enquiries: someone opens the portal without a link. They see that there is nothing for them yet
@@ -51,10 +52,12 @@ export async function saveEnquiry(body: unknown, ip: string): Promise<void> {
   if (input.company) return; // a bot: answer as if it worked
   if (!allow(`ip|${ip}`, 5) || !allow("all", 60)) throw new AuthError("Too many messages. Please try again in an hour.", 429);
   const enquiry = { name: input.name, email: input.email, website: input.website, message: input.message };
+  const id = randomUUID();
   await run(
     `INSERT INTO "PortalEnquiry" ("id", "name", "email", "website", "message", "lang") VALUES ($1, $2, $3, $4, $5, $6)`,
-    randomUUID(), enquiry.name, enquiry.email, enquiry.website, enquiry.message, input.lang,
+    id, enquiry.name, enquiry.email, enquiry.website, enquiry.message, input.lang,
   );
+  announceEnquiry(id, "new");
   void sendEnquiry(enquiry, `${env.FRONTEND_URL.replace(/\/+$/, "")}/enquiries`);
 }
 
@@ -81,11 +84,14 @@ enquiriesRouter.patch("/:id", async (request, response) => {
     id, done ? "done" : "new", done, request.user!.email,
   );
   if (!changed) throw new AuthError("This enquiry no longer exists.", 404);
+  announceEnquiry(id, "status");
   response.json({ ok: true });
 });
 
 enquiriesRouter.delete("/:id", async (request, response) => {
-  const changed = await run(`DELETE FROM "PortalEnquiry" WHERE "id" = $1`, idOf(request.params.id));
+  const id = idOf(request.params.id);
+  const changed = await run(`DELETE FROM "PortalEnquiry" WHERE "id" = $1`, id);
   if (!changed) throw new AuthError("This enquiry no longer exists.", 404);
+  announceEnquiry(id, "deleted");
   response.json({ ok: true });
 });
