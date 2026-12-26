@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import { z } from "zod";
 
@@ -11,8 +12,8 @@ import { taskService } from "../tasks/task.service.js";
 import { tool, type McpTool, type McpToolContext, type TrackedChange } from "./mcp-tools.js";
 
 // Tools for the team's task list and for what clients see in the client portal: improvements
-// ("Technical fixes", table PortalFix), AI answer checks (GEO, table GeoResult) and speed tests
-// (table PortalSpeed).
+// ("Technical fixes", table PortalFix), AI answer checks (GEO, table GeoResult), speed tests
+// (table PortalSpeed) and the monthly report with the AI answer figures (table PortalReport).
 //
 // What an AI app writes for the portal is a draft: the client sees it only after someone approved it
 // under Client approvals in the dashboard. Every write reports the full rows to the tracker, in the
@@ -27,7 +28,7 @@ const WAITING_NOTE = "Saved as a draft. The client does not see it yet: someone 
 type Row = Record<string, unknown>;
 
 /** Rows as the tracker stores them. The table name comes from this file only. */
-async function snapshot(table: "SeoTask" | "TaskComment" | "PortalFix" | "GeoResult" | "PortalSpeed", ids: string[]): Promise<Row[]> {
+async function snapshot(table: "SeoTask" | "TaskComment" | "PortalFix" | "GeoResult" | "PortalSpeed" | "PortalReport", ids: string[]): Promise<Row[]> {
   const found = await rows<{ row: Row }>(`SELECT to_jsonb(t.*) AS "row" FROM "${table}" t WHERE t."id" = ANY($1::text[])`, ids);
   return found.map((r) => r.row);
 }
@@ -377,7 +378,144 @@ const geoTools: McpTool[] = [
   }),
 ];
 
-export const CLIENT_TOOLS: McpTool[] = [...taskTools, ...fixTools, ...speedTools, ...geoTools];
+// ─── Monthly report: the figures under Results → AI answers ───
+
+const CHECK_STATUS = ["yes", "no", "source", "top"] as const;
+const both = (max: number) => {
+  const part = z.string("Send this text in Dutch (nl) and in English (en).").trim().min(1, "Send this text in Dutch (nl) and in English (en).").max(max);
+  return z.strictObject({ nl: part, en: part }, "Send { nl, en }: the text in Dutch and in English.");
+};
+const amount = z.number("Send a number.").int("Send a whole number.").min(0, "Must be 0 or more.").max(2_000_000_000);
+// Not a tuple: several AI apps refuse tools whose schema has one.
+const channel = z.array(z.union([z.enum(CHECK_STATUS), both(300)], 'Use one of "yes", "no", "source", "top", then { nl, en } with both languages.')).length(2)
+  .refine((v) => typeof v[0] === "string" && typeof v[1] === "object", 'Send [status, { nl, en }] with status "yes", "no", "source" or "top", or null when it was not checked.')
+  .nullable();
+const noRepeats = <T>(key: (item: T) => string, message: string) => (list: T[] | null | undefined, ctx: z.RefinementCtx) => {
+  const seen = new Set<string>();
+  list?.forEach((item, i) => { if (seen.has(key(item))) ctx.addIssue({ code: "custom", message, path: [i] }); seen.add(key(item)); });
+};
+
+const aiFigures = z.strictObject({
+  now: amount.describe("Seen in AI answers: how often in the 28 days up to report_date."),
+  prev: amount.nullish().describe("The same for the 28 days before. Leave out when it was not measured."),
+  chatgpt: z.array(amount).length(2, "Send [now, prev].").nullish().describe("Visitors via ChatGPT: [now, prev]. Shown only when the website has no Google Analytics connected."),
+  weekly: z.array(z.strictObject({ start: day.describe("First day of the week."), value: amount.nullable().describe("null when it was not measured.") })).max(106).nullish()
+    .describe("Seen in AI answers per week, oldest first. The client sees the last 4, 13 or 26 weeks."),
+  pages: z.array(z.strictObject({
+    title: words(300), url: webAddress.nullish(), now: amount, prev: amount.nullish().describe("Leave out when it was not measured. 0 shows the page as new."),
+  })).max(50).superRefine(noRepeats((p) => p.title, "This title is in the list twice.")).nullish()
+    .describe("Pages AI shows most. The homepage must be the first one: the client sees it as \"Homepage in AI answers\"."),
+  checks: z.array(z.strictObject({
+    question: words(500),
+    aio: channel.describe("Google AI: [status, { nl, en }], or null when it was not checked."),
+    gpt: channel.describe("ChatGPT, the same way."),
+    google: channel.describe("Normal Google results, the same way."),
+  })).max(50).superRefine(noRepeats((c) => c.question, "This question is in the list twice.")).nullish()
+    .describe('Questions checked by hand. status: "yes" (named), "no" (not named), "source" (the website is the source of the answer), "top" (at the top of the results).'),
+});
+
+/** What depends on the website and the date: mistakes that would show the client a wrong figure. */
+function checkFigures(ai: z.output<typeof aiFigures>, site: PortalSiteRow, reportDate: string): void {
+  if (reportDate > new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)) throw new Error("report_date is in the future. Use the last day that was measured.");
+  ai.weekly?.forEach((w, i, all) => {
+    if (i && w.start <= all[i - 1].start) throw new Error(`ai.weekly: send the weeks oldest first, each once (see ${w.start}).`);
+    if (w.start > reportDate) throw new Error(`ai.weekly: the week of ${w.start} starts after report_date.`);
+  });
+  const home = host(site.url);
+  for (const { url } of ai.pages ?? []) {
+    if (url && host(url) !== home && !host(url).endsWith(`.${home}`)) throw new Error(`ai.pages: ${url} is not a page of ${site.url}.`);
+  }
+  const first = ai.pages?.[0], path = (url: string) => new URL(url).pathname.replace(/\/+$/, "");
+  if (first && !(first.url && [path(site.url), ""].includes(path(first.url).replace(/^\/[a-z]{2}(-[a-z]{2})?$/i, "")))) {
+    throw new Error('ai.pages: the first page must be the homepage with its url, because the client sees it as "Homepage in AI answers". Leave pages out when the homepage was not measured.');
+  }
+}
+
+const REPORT_SELECT = `r."id", TO_CHAR(r."reportDate", 'YYYY-MM-DD') AS "report_date", r."title", r."note", r."ai", r."fileKey" IS NOT NULL AS "has_pdf",
+  CASE WHEN r."approval" = 'draft' THEN 'waiting for approval' WHEN r."pending" IS NOT NULL THEN 'visible, with a change waiting for approval' ELSE 'visible' END AS "client_sees", r."pending" AS "waiting_change"`;
+const findReport = async (siteId: string, date?: string) => (await rows<Row & { id: string }>(
+  `SELECT ${REPORT_SELECT} FROM "PortalReport" r WHERE r."siteId" = $1 AND ($2::date IS NULL OR r."reportDate" = $2::date) ORDER BY r."reportDate" DESC LIMIT 1`, siteId, date ?? null))[0];
+
+const reportTools: McpTool[] = [
+  tool({
+    name: "portal_report_list",
+    title: "Monthly reports of a client",
+    description: "The monthly reports of a client website in the client portal, newest first, including drafts: date, title and whether the client sees it. Read one with portal_report_get.",
+    input: z.object({ site: portalSiteArg }),
+    run: async (a) => {
+      const site = await portalSite(a.site);
+      const list = await rows<Row>(`SELECT ${REPORT_SELECT} FROM "PortalReport" r WHERE r."siteId" = $1 ORDER BY r."reportDate" DESC LIMIT 120`, site.id);
+      return { site: site.url, reports: list.map(({ report_date, title, ai, has_pdf, client_sees }) => ({ report_date, title, has_ai_figures: ai !== null, has_pdf, client_sees })) };
+    },
+  }),
+  tool({
+    name: "portal_report_get",
+    title: "Read a monthly report of a client",
+    description: "One monthly report of a client website with the figures under Results → AI answers in the client portal: seen in AI answers, visitors via ChatGPT, weeks, pages and checked questions. Without report_date the newest one, drafts included; client_sees says whether the client sees it. title, note and ai have the form portal_report_upsert takes.",
+    input: z.object({ site: portalSiteArg, report_date: day.optional().describe("YYYY-MM-DD, see portal_report_list.") }),
+    run: async (a) => {
+      const site = await portalSite(a.site), report = await findReport(site.id, a.report_date);
+      if (!report && a.report_date) throw new Error(`${site.name} has no report of ${a.report_date}. See portal_report_list.`);
+      return { site: site.url, report: report ?? null };
+    },
+  }),
+  tool({
+    name: "portal_report_upsert",
+    title: "Save a monthly report for a client",
+    description: "Saves the monthly report of a client website: the figures under Results → AI answers in the client portal. Send only numbers that were really measured, for example from Search Console, Analytics or checks done by hand. Never guess, estimate or invent a number; leave out what you do not have. One report per website and date: the same date again changes that report, and ai replaces all its figures, so send them complete. It is a draft: the client sees it after the team approved it, and until then keeps seeing the old version.",
+    input: z.object({
+      site: portalSiteArg,
+      report_date: day.describe("Last day the figures are about, YYYY-MM-DD."),
+      title: both(300).describe("Title of the report, in plain words for the client."),
+      note: both(2000).optional().describe("Explanation for the client under the charts, for example about a busy season. When left out, an existing note stays."),
+      ai: aiFigures,
+    }),
+    access: "manage",
+    trackedOnly: true,
+    idempotent: true,
+    run: async (a, ctx) => {
+      const site = await portalSite(a.site), date = a.report_date;
+      checkFigures(a.ai, site, date);
+      const sent: Row = clean({ title: a.title, note: a.note, ai: a.ai });
+      const json = (v: unknown) => (v ? JSON.stringify(v) : null);
+      const done = async (id: string, change: (after: Row[]) => TrackedChange, note: string) => {
+        ctx.track?.(change(await snapshot("PortalReport", [id])));
+        announceApproval();
+        return { site: site.url, report: await findReport(site.id, date), note };
+      };
+
+      const id = randomUUID();
+      // The table allows one report per website and date, so nothing is added when there already is one.
+      if (await execute(
+        `INSERT INTO "PortalReport" ("id", "siteId", "reportDate", "title", "note", "ai", "approval", "source")
+         VALUES ($1, $2, $3::date, $4::jsonb, $5::jsonb, $6::jsonb, 'draft', 'mcp') ON CONFLICT ("siteId", "reportDate") DO NOTHING`,
+        id, site.id, date, json(sent.title), json(sent.note), json(sent.ai))) {
+        return done(id, (after) => added("PortalReport", after, `Added the draft report of ${date} for ${site.name}`), WAITING_NOTE);
+      }
+
+      const old = await findReport(site.id, date);
+      const before = old ? await snapshot("PortalReport", [old.id]) : [];
+      if (!before.length) throw new Error("The report was changed at the same moment. Try again.");
+      const row = before[0], draft = row.approval === "draft";
+      // On a draft: change the draft itself. Otherwise keep what differs from what the client sees as the waiting change.
+      const wanted: Row = { ...(draft ? {} : (row.pending as Row | null)), ...sent };
+      const different = Object.fromEntries(Object.entries(wanted).filter(([k, v]) => !isDeepStrictEqual(v, row[k])));
+      const pending = !draft && Object.keys(different).length ? different : null;
+      if (draft ? !Object.keys(different).length : isDeepStrictEqual(pending, row.pending)) {
+        return { site: site.url, report: old, note: draft ? `Nothing changed. ${WAITING_NOTE}` : "Nothing changed: the report already has these figures." };
+      }
+      const next = { ...row, ...different };
+      const saved = draft
+        ? await execute(`UPDATE "PortalReport" SET "title" = $2::jsonb, "note" = $3::jsonb, "ai" = $4::jsonb WHERE "id" = $1 AND "approval" = 'draft'`, old.id, json(next.title), json(next.note), json(next.ai))
+        : await execute(`UPDATE "PortalReport" SET "pending" = $2::jsonb WHERE "id" = $1 AND "approval" = 'approved'`, old.id, json(pending));
+      if (!saved) throw new Error("The report was changed at the same moment. Try again.");
+      return done(old.id, (after) => changed("PortalReport", before, after, `${draft ? "Changed the draft report" : "Proposed a change to the report"} of ${date} for ${site.name}`),
+        draft ? WAITING_NOTE : pending ? "The change waits for approval in Quasar → Client approvals. Until then the client keeps seeing the old report. Tell the user this." : "This is what the client already sees, so the change that was waiting is dropped.");
+    },
+  }),
+];
+
+export const CLIENT_TOOLS: McpTool[] = [...taskTools, ...fixTools, ...speedTools, ...geoTools, ...reportTools];
 
 /** Keeps a page check in Site Audit → History of the admin whose connection this is. */
 export async function saveAudit(url: string, result: string, startedAt: Date, ctx: McpToolContext): Promise<string> {

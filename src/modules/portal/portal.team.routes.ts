@@ -220,11 +220,13 @@ portalTeamRouter.post("/sites/:slug/reports", pdfUpload, async (request, respons
   const file = request.file;
   if (file && file.buffer.subarray(0, 5).toString("latin1") !== "%PDF-") throw new AuthError("Please choose a PDF file.", 400);
 
+  const [old] = await rows<{ fileKey: string | null; approval: string }>(
+    `SELECT "fileKey", "approval" FROM "PortalReport" WHERE "siteId" = $1 AND "reportDate" = $2::date`, current.id, body.reportDate);
+  if (old?.approval === "draft") throw new AuthError("A report from an AI app for this date waits in Quasar → Client approvals. Approve or reject it first.", 409);
+
   const id = randomUUID();
   const fileKey = file ? `client-portal/reports/${current.id}/${id}.pdf` : null;
   if (file) await putObject(fileKey!, file.buffer, { contentType: "application/pdf" });
-  const [old] = await rows<{ fileKey: string | null }>(
-    `SELECT "fileKey" FROM "PortalReport" WHERE "siteId" = $1 AND "reportDate" = $2::date`, current.id, body.reportDate);
   // Saving a report for the same date again replaces only what was filled in this time.
   await run(
     `INSERT INTO "PortalReport" ("id", "siteId", "reportDate", "title", "ai", "fileKey", "fileName")
@@ -233,7 +235,8 @@ portalTeamRouter.post("/sites/:slug/reports", pdfUpload, async (request, respons
        "title" = COALESCE(EXCLUDED."title", "PortalReport"."title"),
        "ai" = CASE WHEN EXCLUDED."ai" IS NULL THEN "PortalReport"."ai" ELSE COALESCE("PortalReport"."ai", '{}'::jsonb) || EXCLUDED."ai" END,
        "fileKey" = COALESCE(EXCLUDED."fileKey", "PortalReport"."fileKey"),
-       "fileName" = COALESCE(EXCLUDED."fileName", "PortalReport"."fileName")`,
+       "fileName" = COALESCE(EXCLUDED."fileName", "PortalReport"."fileName"),
+       "source" = 'team'`,
     id, current.id, body.reportDate,
     body.titleNl ? json({ nl: body.titleNl, en: body.titleEn || undefined }) : null,
     body.aiNow === undefined ? null : json({ now: body.aiNow, prev: body.aiPrev }),

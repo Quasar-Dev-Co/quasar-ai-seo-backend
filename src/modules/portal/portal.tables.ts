@@ -170,6 +170,12 @@ const TABLES = [
   `ALTER TABLE "PortalFix" ADD COLUMN IF NOT EXISTS "source" TEXT NOT NULL DEFAULT 'team'`,
   `ALTER TABLE "PortalFix" ADD COLUMN IF NOT EXISTS "approvedAt" TIMESTAMPTZ`,
   `ALTER TABLE "PortalFix" ADD COLUMN IF NOT EXISTS "approvedBy" TEXT`,
+  // The same for monthly reports; "pending" can hold a new title, note and ai.
+  `ALTER TABLE "PortalReport" ADD COLUMN IF NOT EXISTS "approval" TEXT NOT NULL DEFAULT 'approved' CHECK ("approval" IN ('draft', 'approved'))`,
+  `ALTER TABLE "PortalReport" ADD COLUMN IF NOT EXISTS "pending" JSONB`,
+  `ALTER TABLE "PortalReport" ADD COLUMN IF NOT EXISTS "source" TEXT NOT NULL DEFAULT 'team'`,
+  `ALTER TABLE "PortalReport" ADD COLUMN IF NOT EXISTS "approvedAt" TIMESTAMPTZ`,
+  `ALTER TABLE "PortalReport" ADD COLUMN IF NOT EXISTS "approvedBy" TEXT`,
   // One question asked to one AI platform, and whether it named the client.
   `CREATE TABLE IF NOT EXISTS "GeoResult" (
      "id" TEXT PRIMARY KEY,

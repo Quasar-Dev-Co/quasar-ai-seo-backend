@@ -7,8 +7,8 @@ import { announceApproval } from "./portal.realtime.js";
 import { rows, run } from "./portal.tables.js";
 
 // Client approvals in the main dashboard (/api/client-approvals), for everyone signed in, like Client
-// links: improvements, AI answer checks and speed tests that an AI app added through MCP. They are drafts until
-// someone here approves them; the client portal shows approved rows only.
+// links: improvements, monthly reports, AI answer checks and speed tests that an AI app added through MCP. They
+// are drafts until someone here approves them; the client portal shows approved rows only.
 
 export const clientApprovalsRouter = Router();
 clientApprovalsRouter.use(requireAuth);
@@ -26,15 +26,20 @@ const FIX_ROW = `f."id", f."siteId", s."name" AS "siteName", s."url" AS "siteUrl
 const GEO_ROW = `g."id", g."siteId", s."name" AS "siteName", s."url" AS "siteUrl", g."query", g."platform", g."mentioned", g."position", g."citedUrl", g."answerExcerpt", g."checkedAt", g."createdAt", g."approvedAt", g."approvedBy"`;
 const SPEED_ROW = `p."id", p."siteId", s."name" AS "siteName", s."url" AS "siteUrl", p."score", p."lcpMs", p."tbtMs", p."cls", p."checkedAt", p."createdAt", p."approvedAt", p."approvedBy"`;
 
+const REPORT = `'reportDate', r."reportDate", 'title', r."title", 'note', r."note", 'ai', r."ai"`;
+const REPORT_VERSION = `md5(jsonb_build_object(${REPORT}, 'pending', r."pending")::text)`;
+const REPORT_ROW = `r."id", r."siteId", s."name" AS "siteName", s."url" AS "siteUrl", jsonb_build_object(${REPORT}) AS "report", r."pending", r."createdAt", r."approvedAt", r."approvedBy", ${REPORT_VERSION} AS "version"`;
+
 export const WAITING = `
   (SELECT COUNT(*)::int FROM "PortalFix" f JOIN "PortalSite" s ON s."id" = f."siteId" WHERE s."active" AND (f."approval" = 'draft' OR f."pending" IS NOT NULL))
+  + (SELECT COUNT(*)::int FROM "PortalReport" r JOIN "PortalSite" s ON s."id" = r."siteId" WHERE s."active" AND (r."approval" = 'draft' OR r."pending" IS NOT NULL))
   + (SELECT COUNT(*)::int FROM "GeoResult" g JOIN "PortalSite" s ON s."id" = g."siteId" WHERE s."active" AND g."approval" = 'draft')
   + (SELECT COUNT(*)::int FROM "PortalSpeed" p JOIN "PortalSite" s ON s."id" = p."siteId" WHERE s."active" AND p."approval" = 'draft')`;
 
 clientApprovalsRouter.get("/", async (_request, response) => {
   const speedRows = (approval: "draft" | "approved") => rows(`SELECT ${SPEED_ROW} FROM "PortalSpeed" p JOIN "PortalSite" s ON s."id" = p."siteId"
     WHERE s."active" AND p."approval" = $1 ORDER BY p."checkedAt" DESC, p."id" LIMIT 100`, approval);
-  const [fixes, geo, shownFixes, shownGeo, speed, shownSpeed, [total]] = await Promise.all([
+  const [fixes, geo, shownFixes, shownGeo, speed, shownSpeed, reports, shownReports, [total]] = await Promise.all([
     rows(`SELECT ${FIX_ROW}, f."approval" = 'draft' AS "isNew" FROM "PortalFix" f JOIN "PortalSite" s ON s."id" = f."siteId"
           WHERE s."active" AND (f."approval" = 'draft' OR f."pending" IS NOT NULL) ORDER BY f."createdAt" DESC, f."id" LIMIT 500`),
     rows(`SELECT ${GEO_ROW} FROM "GeoResult" g JOIN "PortalSite" s ON s."id" = g."siteId"
@@ -45,15 +50,21 @@ clientApprovalsRouter.get("/", async (_request, response) => {
           WHERE s."active" AND g."approval" = 'approved' ORDER BY g."approvedAt" DESC NULLS LAST, g."id" LIMIT 200`),
     speedRows("draft"),
     speedRows("approved"),
+    rows(`SELECT ${REPORT_ROW}, r."approval" = 'draft' AS "isNew" FROM "PortalReport" r JOIN "PortalSite" s ON s."id" = r."siteId"
+          WHERE s."active" AND (r."approval" = 'draft' OR r."pending" IS NOT NULL) ORDER BY r."reportDate" DESC, r."id" LIMIT 100`),
+    rows(`SELECT ${REPORT_ROW} FROM "PortalReport" r JOIN "PortalSite" s ON s."id" = r."siteId"
+          WHERE s."active" AND r."approval" = 'approved' AND r."source" = 'mcp' ORDER BY r."reportDate" DESC, r."id" LIMIT 100`),
     rows<{ waiting: number }>(`SELECT ${WAITING} AS "waiting"`),
   ]);
-  response.json({ waiting: total?.waiting ?? 0, fixes, geo, speed, approved: { fixes: shownFixes, geo: shownGeo, speed: shownSpeed } });
+  response.json({ waiting: total?.waiting ?? 0, fixes, reports, geo, speed, approved: { fixes: shownFixes, reports: shownReports, geo: shownGeo, speed: shownSpeed } });
 });
 
-const size = (c: { fixes: unknown[]; geo: unknown[]; speed: unknown[] }) => c.fixes.length + c.geo.length + c.speed.length;
+const size = (c: { fixes: unknown[]; reports: unknown[]; geo: unknown[]; speed: unknown[] }) => c.fixes.length + c.reports.length + c.geo.length + c.speed.length;
 const ids = z.array(z.string().uuid("Unknown item.")).max(1000).default([]);
+const versions = z.array(z.object({ id: z.string().uuid("Unknown item."), version: z.string().max(64) })).max(500).default([]);
 const choice = z.object({
-  fixes: z.array(z.object({ id: z.string().uuid("Unknown item."), version: z.string().max(64) })).max(500).default([]),
+  fixes: versions,
+  reports: versions,
   geo: ids,
   speed: ids,
 }).refine((c) => size(c) > 0, "Choose at least one item.");
@@ -62,7 +73,7 @@ const choice = z.object({
 const answer = (asked: number, done: number) => ({ ok: true, done, skipped: asked - done });
 
 clientApprovalsRouter.post("/approve", async (request, response) => {
-  const input = choice.parse(request.body), { fixes, geo, speed } = input;
+  const input = choice.parse(request.body), { fixes, reports, geo, speed } = input;
   const by = request.user!.email;
   let done = 0;
   for (const { id, version } of fixes) {
@@ -76,6 +87,12 @@ clientApprovalsRouter.post("/approve", async (request, response) => {
       `UPDATE "PortalFix" f SET ${set}, "pending" = NULL, "approval" = 'approved', "approvedAt" = NOW(), "approvedBy" = $3
        WHERE f."id" = $1 AND (f."approval" = 'draft' OR f."pending" IS NOT NULL) AND ${VERSION} = $2`, id, version, by);
   }
+  for (const { id, version } of reports) {
+    const set = ["title", "note", "ai"].map((k) => `"${k}" = CASE WHEN r."pending" ? '${k}' THEN NULLIF(r."pending"->'${k}', 'null'::jsonb) ELSE r."${k}" END`).join(", ");
+    done += await run(
+      `UPDATE "PortalReport" r SET ${set}, "pending" = NULL, "approval" = 'approved', "approvedAt" = NOW(), "approvedBy" = $3
+       WHERE r."id" = $1 AND (r."approval" = 'draft' OR r."pending" IS NOT NULL) AND ${REPORT_VERSION} = $2`, id, version, by);
+  }
   for (const [table, list] of [["GeoResult", geo], ["PortalSpeed", speed]] as const) {
     if (list.length) done += await run(`UPDATE "${table}" SET "approval" = 'approved', "approvedAt" = NOW(), "approvedBy" = $2 WHERE "id" = ANY($1::text[]) AND "approval" = 'draft'`, list, by);
   }
@@ -86,11 +103,15 @@ clientApprovalsRouter.post("/approve", async (request, response) => {
 
 /** Drafts are deleted; a proposed change is dropped and the client keeps seeing the old text. */
 clientApprovalsRouter.post("/reject", async (request, response) => {
-  const input = choice.parse(request.body), { fixes, geo, speed } = input;
+  const input = choice.parse(request.body), { fixes, reports, geo, speed } = input;
   let done = 0;
   for (const { id, version } of fixes) {
     done += (await run(`DELETE FROM "PortalFix" f WHERE f."id" = $1 AND f."approval" = 'draft' AND ${VERSION} = $2`, id, version))
       || (await run(`UPDATE "PortalFix" f SET "pending" = NULL WHERE f."id" = $1 AND f."pending" IS NOT NULL AND ${VERSION} = $2`, id, version));
+  }
+  for (const { id, version } of reports) {
+    done += (await run(`DELETE FROM "PortalReport" r WHERE r."id" = $1 AND r."approval" = 'draft' AND ${REPORT_VERSION} = $2`, id, version))
+      || (await run(`UPDATE "PortalReport" r SET "pending" = NULL WHERE r."id" = $1 AND r."pending" IS NOT NULL AND ${REPORT_VERSION} = $2`, id, version));
   }
   if (geo.length) done += await run(`DELETE FROM "GeoResult" WHERE "id" = ANY($1::text[]) AND "approval" = 'draft'`, geo);
   if (speed.length) done += await run(`DELETE FROM "PortalSpeed" WHERE "id" = ANY($1::text[]) AND "approval" = 'draft'`, speed);
@@ -99,12 +120,14 @@ clientApprovalsRouter.post("/reject", async (request, response) => {
   response.json(answer(size(input), done));
 });
 
-/** Hides approved items of AI apps from the client again: back to waiting. Improvements the team wrote are never touched. */
+/** Hides approved items of AI apps from the client again: back to waiting. Improvements and reports of the team are never touched. */
 clientApprovalsRouter.post("/hide", async (request, response) => {
-  const input = z.object({ fixes: ids, geo: ids, speed: ids }).parse(request.body);
+  const input = z.object({ fixes: ids, reports: ids, geo: ids, speed: ids }).parse(request.body);
   const done =
     (await run(`UPDATE "PortalFix" SET "approval" = 'draft', "approvedAt" = NULL, "approvedBy" = NULL
                 WHERE "id" = ANY($1::text[]) AND "approval" = 'approved' AND "source" = 'mcp' AND "pending" IS NULL`, input.fixes))
+    + (await run(`UPDATE "PortalReport" SET "approval" = 'draft', "approvedAt" = NULL, "approvedBy" = NULL
+                  WHERE "id" = ANY($1::text[]) AND "approval" = 'approved' AND "source" = 'mcp' AND "pending" IS NULL`, input.reports))
     + (await run(`UPDATE "GeoResult" SET "approval" = 'draft', "approvedAt" = NULL, "approvedBy" = NULL
                   WHERE "id" = ANY($1::text[]) AND "approval" = 'approved'`, input.geo))
     + (await run(`UPDATE "PortalSpeed" SET "approval" = 'draft', "approvedAt" = NULL, "approvedBy" = NULL

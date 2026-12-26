@@ -15,11 +15,11 @@ export type SiteRow = LiveSite & { slug: string; name: string; active: boolean }
 /** Figures from the monthly report; Google has no API for how often its AI answers show a website. */
 export type AiFigures = {
   now?: number;
-  prev?: number;
-  chatgpt?: [number, number];
-  weekly?: Array<{ start: string; value: number | null }>;
-  pages?: Array<{ title: string; url?: string; now: number; prev: number }>;
-  checks?: Array<{ question: string; aio: [string, Text] | null; gpt: [string, Text] | null; google: [string, Text] | null }>;
+  prev?: number | null;
+  chatgpt?: [number, number] | null;
+  weekly?: Array<{ start: string; value: number | null }> | null;
+  pages?: Array<{ title: string; url?: string | null; now: number; prev?: number | null }> | null;
+  checks?: Array<{ question: string; aio: [string, Text] | null; gpt: [string, Text] | null; google: [string, Text] | null }> | null;
 };
 
 export const SITE = `s."id", s."slug", s."name", s."url", s."wordpressSiteId", s."gscSiteUrl", s."gaPropertyId", s."active"`;
@@ -87,10 +87,11 @@ type ReportRow = {
   id: string; reportDate: string; title: Text | null; note: Text | null; ai: AiFigures | null; fileKey: string | null; fileName: string | null;
 };
 
+/** Approved ones only, like listFixes. */
 export async function listReports(siteId: string) {
   const list = await rows<ReportRow>(
     `SELECT "id", ${DAY("reportDate")}, "title", "note", "ai", "fileKey", "fileName" FROM "PortalReport"
-     WHERE "siteId" = $1 ORDER BY "PortalReport"."reportDate" DESC`, siteId);
+     WHERE "siteId" = $1 AND "approval" = 'approved' ORDER BY "PortalReport"."reportDate" DESC`, siteId);
   return list.map(({ fileKey, ...report }) => ({ ...report, file: fileKey ? fileLink(report.id) : null }));
 }
 
