@@ -15,8 +15,9 @@ import { addSite } from "./portal.sites.js";
 import { rows, run } from "./portal.tables.js";
 
 // Client links: made in the main dashboard, they open the portal without a login. One link is for
-// one customer and shows one website. Whoever has the link can open it, so it can be turned off and
-// can expire; both are checked on every request.
+// one customer and one website, and also shows the other websites that have a working link for the same
+// email address (sitesFor). Whoever has the link can open it, so it can be turned off and can expire;
+// both are checked on every request.
 
 type LinkRow = {
   id: string; siteId: string; name: string; email: string; lang: "nl" | "en"; active: boolean; expiresAt: Date | null;
@@ -30,8 +31,8 @@ const secret = (id: string) => createHmac("sha256", portalKey("link")).update(id
 /** After the #, so the secret never reaches a web server's log. */
 const address = (id: string) => `${PORTAL_URL}/open#${id}.${secret(id)}`;
 /** The customer's own link, opening one page of the portal (used in emails and notifications about a message). */
-export const linkUrl = (id: string, page: string, thread?: string) =>
-  `${PORTAL_URL}/open?${new URLSearchParams({ to: page, ...(thread && { thread }) })}#${id}.${secret(id)}`;
+export const linkUrl = (id: string, page: string, thread?: string, siteId?: string) =>
+  `${PORTAL_URL}/open?${new URLSearchParams({ to: page, ...(thread && { thread }), ...(siteId && { site: siteId }) })}#${id}.${secret(id)}`;
 
 const usable = (link: LinkRow | undefined): link is LinkRow =>
   !!link?.active && (!link.expiresAt || link.expiresAt.getTime() > Date.now());

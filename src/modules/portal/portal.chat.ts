@@ -7,6 +7,7 @@ import { logger } from "../../config/logger.js";
 import type { PortalPerson } from "./portal.auth.js";
 import { PORTAL_URL } from "./portal.config.js";
 import { linkUrl } from "./portal.links.js";
+import { LINKS_FOR_SITE } from "./portal.sites.js";
 import { canSendMail, sendMessageEmail, teamMailbox } from "./portal.mail.js";
 import { announce } from "./portal.realtime.js";
 import { rows, run } from "./portal.tables.js";
@@ -88,8 +89,7 @@ type PushTarget = { id: string; endpoint: string; p256dh: string; auth: string; 
 function pushTargets(siteId: string): Promise<PushTarget[]> {
   return rows<PushTarget>(
     `SELECT p."id", p."endpoint", p."p256dh", p."auth", p."personKind", p."personId", p."lang" FROM "PortalPushSubscription" p
-     WHERE (p."personKind" = 'link' AND p."personId" IN (
-              SELECT l."id" FROM "PortalLink" l WHERE l."siteId" = $1 AND l."active" AND (l."expiresAt" IS NULL OR l."expiresAt" > NOW())))
+     WHERE (p."personKind" = 'link' AND p."personId" IN (${LINKS_FOR_SITE}))
         OR (p."personKind" = 'user' AND p."personId" IN (
               SELECT m."userId" FROM "PortalMember" m JOIN "PortalUser" u ON u."id" = m."userId" WHERE m."siteId" = $1 AND u."active"))`,
     siteId);
@@ -108,7 +108,7 @@ export async function pushToClients(site: { id: string; name: string }, thread: 
         tag: `thread-${thread.id}`,
         url: path,
         // A browser tab keeps no login: from a notification, the customer's own link opens the message.
-        open: t.personKind === "link" ? linkUrl(t.personId, "comments", thread.id) : path,
+        open: t.personKind === "link" ? linkUrl(t.personId, "comments", thread.id, site.id) : path,
       });
       try {
         await webpush.sendNotification({ endpoint: t.endpoint, keys: { p256dh: t.p256dh, auth: t.auth } }, payload, {
@@ -220,7 +220,7 @@ export async function remindUnanswered(options: { dryRun?: boolean } = {}): Prom
         if (!c.email || seen.has(c.email.toLowerCase())) continue;
         seen.add(c.email.toLowerCase());
         const en = c.lang === "en";
-        const url = c.kind === "link" ? linkUrl(c.id, "comments", thread.id) : `${PORTAL_URL}/${thread.siteId}/comments?thread=${thread.id}`;
+        const url = c.kind === "link" ? linkUrl(c.id, "comments", thread.id, thread.siteId) : `${PORTAL_URL}/${thread.siteId}/comments?thread=${thread.id}`;
         emails.push({
           threadId: thread.id, to: c.email,
           subject: en ? `New message about ${thread.title}` : `Nieuw bericht over ${thread.title}`,

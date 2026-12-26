@@ -26,8 +26,19 @@ export const SITE = `s."id", s."slug", s."name", s."url", s."wordpressSiteId", s
 /** A date column as plain YYYY-MM-DD, without time zone surprises. */
 const DAY = (column: string) => `TO_CHAR("${column}", 'YYYY-MM-DD') AS "${column}"`;
 
+const WORKS = (l: string) => `${l}."active" AND (${l}."expiresAt" IS NULL OR ${l}."expiresAt" > NOW())`;
+/** Ids of the working links that show website $1: its own links, and the other links of the same email addresses. */
+export const LINKS_FOR_SITE = `SELECT a."id" FROM "PortalLink" a WHERE ${WORKS("a")} AND EXISTS (
+  SELECT 1 FROM "PortalLink" b WHERE b."siteId" = $1 AND ${WORKS("b")} AND LOWER(b."email") = LOWER(a."email"))`;
+
 export function sitesFor(person: PortalPerson): Promise<SiteRow[]> {
-  if (person.siteId) return rows<SiteRow>(`SELECT ${SITE} FROM "PortalSite" s WHERE s."id" = $1 AND s."active"`, person.siteId);
+  // Someone with a link sees every website that has a working link for the same email address, the one of this link first.
+  if (person.siteId) {
+    return rows<SiteRow>(
+      `SELECT ${SITE} FROM "PortalSite" s WHERE s."active" AND (s."id" = $1 OR EXISTS (
+         SELECT 1 FROM "PortalLink" l WHERE l."siteId" = s."id" AND ${WORKS("l")} AND LOWER(l."email") = LOWER($2)))
+       ORDER BY (s."id" = $1) DESC, s."name"`, person.siteId, person.email);
+  }
   return person.role === "team"
     ? rows<SiteRow>(`SELECT ${SITE} FROM "PortalSite" s WHERE s."active" ORDER BY s."name"`)
     : rows<SiteRow>(

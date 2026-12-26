@@ -10,6 +10,7 @@ import { AuthError } from "../auth/auth.service.js";
 import { WAITING } from "./portal.approvals.js";
 import { afterMessage, markRead } from "./portal.chat.js";
 import { announce } from "./portal.realtime.js";
+import { LINKS_FOR_SITE } from "./portal.sites.js";
 import { rows, run } from "./portal.tables.js";
 
 // Client messages in the main dashboard (/api/client-messages), for everyone signed in, like
@@ -90,7 +91,7 @@ clientMessagesRouter.get("/:id", async (request, response) => {
     ]);
     const [push] = await rows<{ devices: number }>(
       `SELECT COUNT(*)::int AS "devices" FROM "PortalPushSubscription" p
-       WHERE (p."personKind" = 'link' AND p."personId" IN (SELECT "id" FROM "PortalLink" WHERE "siteId" = $1 AND "active"))
+       WHERE (p."personKind" = 'link' AND p."personId" IN (${LINKS_FOR_SITE}))
           OR (p."personKind" = 'user' AND p."personId" IN (SELECT "userId" FROM "PortalMember" WHERE "siteId" = $1))`, thread.siteId);
     response.json({ thread, messages, clients, pushDevices: push?.devices ?? 0 });
   } catch (error) {

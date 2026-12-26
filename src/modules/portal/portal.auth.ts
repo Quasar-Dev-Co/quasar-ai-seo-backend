@@ -15,7 +15,7 @@ import { rows, run } from "./portal.tables.js";
 // Who uses the portal:
 //   client  an account in PortalUser, sees only the websites in PortalMember
 //   team    a super user of the main app, sees every website and the Team page
-//   link    a client who opened a link from the main dashboard, see portal.links.ts: no login, one website
+//   link    a client who opened a link from the main dashboard, see portal.links.ts: no login, the websites of that email address
 
 export type PortalPerson = { id: string; name: string; email: string; lang: "nl" | "en" | null; role: "client" | "team"; siteId?: string };
 

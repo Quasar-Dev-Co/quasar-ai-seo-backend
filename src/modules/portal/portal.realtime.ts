@@ -63,9 +63,13 @@ export function attachRealtime(server: HttpServer): Server {
     const sites = new Set((await sitesFor(person).catch(() => [])).map((s) => s.id));
     socket.data.sites = sites;
     for (const id of sites) void socket.join(`site:${id}`);
-    // A link can be turned off or expire while the page is open: then the socket closes.
+    // Links can be turned off, expire or be added while the page is open: then the websites change, or the socket closes.
     const recheck = setInterval(() => {
-      portalPerson(socket.handshake.auth?.token).catch(() => socket.disconnect(true));
+      portalPerson(socket.handshake.auth?.token).then(async (now) => {
+        const allowed = new Set((await sitesFor(now)).map((s) => s.id));
+        for (const id of sites) if (!allowed.has(id)) { sites.delete(id); void socket.leave(`site:${id}`); }
+        for (const id of allowed) if (!sites.has(id)) { sites.add(id); void socket.join(`site:${id}`); }
+      }).catch(() => socket.disconnect(true));
     }, RECHECK_MS);
     socket.on("disconnect", () => clearInterval(recheck));
     socket.on("typing", async (data: { threadId?: unknown }) => {
