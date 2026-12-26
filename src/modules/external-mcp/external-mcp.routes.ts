@@ -47,7 +47,7 @@ externalMcpRouter.get("/", async (_request: Request, response: Response) => {
     const [connections, keys, totals] = await Promise.all([listOAuthConnections(), listExternalKeys(), activityTotals()]);
     response.json({ serverUrl: mcpResourceUrl(), connections, keys, totals });
   } catch (error) {
-    fail(response, error, "Could not load External MCP.");
+    fail(response, error, "Could not load MCP for Clients Portal.");
   }
 });
 
@@ -78,7 +78,7 @@ externalMcpRouter.post("/activity/:id/undo", async (request: Request, response: 
   try {
     const result = await runUndo(row.undo, force);
     const undoId = await recordActivity({
-      connectionId: "admin", connectionKind: "admin", connectionName: "Undo in External MCP", userEmail: request.user!.email,
+      connectionId: "admin", connectionKind: "admin", connectionName: "Undo in MCP for Clients Portal", userEmail: request.user!.email,
       tool: "undo", access: "full", args: { of: row.id, tool: row.tool, force },
       changes: [{ target: row.target ?? "", summary: `Undo: ${result.summary}`, before: result.before, after: result.after }],
       changesSomething: true, status: "ok", ms: Date.now() - started, undoOfId: row.id,

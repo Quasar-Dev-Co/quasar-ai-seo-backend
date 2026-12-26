@@ -96,9 +96,9 @@ function instructions(access: McpAccess): string {
   const full =
     "\nFull system access: db_ tools read and change the PostgreSQL database (start with db_list_tables and db_describe_table; prefer db_update/db_delete/db_insert, which can be undone, over db_execute_sql), " +
     "storage_ tools read and change stored files, server_ tools show the VPS status and logs and run shell commands. Ask the user before deleting, dropping or restarting anything. " +
-    "Every call is recorded in Quasar → External MCP → Tracker, where the admin can undo database and file changes.";
+    "Every call is recorded in Quasar → MCP for Clients Portal → Tracker, where the admin can undo database and file changes.";
   if (access === "full") return data + wp + full;
-  return data + wp + (access === "manage" ? "" : "\nThis connection is read-only: tools that change sites are not available. An admin can give more access in Quasar → External MCP (or, for an access key, Settings → MCP access).");
+  return data + wp + (access === "manage" ? "" : "\nThis connection is read-only: tools that change sites are not available. An admin can give more access in Quasar → MCP for Clients Portal (or, for an access key, Settings → MCP access).");
 }
 
 const RATE_LIMIT_PER_MINUTE = 120;
@@ -180,7 +180,7 @@ async function handleMessage(message: unknown, ctx: CallerContext): Promise<obje
       if (!allowed(ctx.access, tool)) {
         const need = tool.access === "full" ? "full system access" : "access to change WordPress sites";
         return reply({
-          content: [{ type: "text", text: `${tool.name} needs ${need}, and this connection does not have it. An admin can change the access in Quasar → External MCP (or, for an access key, Settings → MCP access). Nothing was changed.` }],
+          content: [{ type: "text", text: `${tool.name} needs ${need}, and this connection does not have it. An admin can change the access in Quasar → MCP for Clients Portal (or, for an access key, Settings → MCP access). Nothing was changed.` }],
           isError: true,
         });
       }
@@ -229,7 +229,7 @@ mcpServerRouter.post("/", async (request: Request, response: Response) => {
       .json({
         jsonrpc: "2.0",
         id: null,
-        error: { code: -32001, message: "Sign in to connect, or use an access key. An admin connects apps in Quasar under External MCP." },
+        error: { code: -32001, message: "Sign in to connect, or use an access key. An admin connects apps in Quasar under MCP for Clients Portal." },
       });
     return;
   }
