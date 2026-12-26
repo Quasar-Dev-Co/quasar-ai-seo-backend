@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { Router, type Response } from "express";
 import { z } from "zod";
 
+import { logger } from "../../config/logger.js";
 import { requireAuth } from "../auth/auth.middleware.js";
 import { authRepository } from "../auth/auth.repository.js";
 import { AuthError } from "../auth/auth.service.js";
@@ -124,6 +125,19 @@ clientMessagesRouter.patch("/:id", async (request, response) => {
     response.json({ ok: true });
   } catch (error) {
     fail(response, error, "Could not change the status.");
+  }
+});
+
+/** Deletes a conversation with all its messages, for the team and the customer. It cannot be undone. */
+clientMessagesRouter.delete("/:id", async (request, response) => {
+  try {
+    const thread = await threadOf(String(request.params.id));
+    await run(`DELETE FROM "PortalThread" WHERE "id" = $1`, thread.id); // its messages go with it
+    logger.info({ threadId: thread.id, siteId: thread.siteId, userId: request.user!.sub }, "Client conversation deleted");
+    announce(thread.siteId, thread.id, "deleted");
+    response.json({ ok: true });
+  } catch (error) {
+    fail(response, error, "Could not delete the conversation.");
   }
 });
 

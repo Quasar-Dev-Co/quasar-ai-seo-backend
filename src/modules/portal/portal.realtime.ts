@@ -102,7 +102,7 @@ export function attachRealtime(server: HttpServer): Server {
 }
 
 /** Tells everyone who can see this website that a question changed. */
-export function announce(siteId: string, threadId: string, kind: "new" | "message" | "status" | "read"): void {
+export function announce(siteId: string, threadId: string, kind: "new" | "message" | "status" | "read" | "deleted"): void {
   const event = { siteId, threadId, kind };
   portalNs?.to(`site:${siteId}`).emit("thread", event);
   teamNs?.emit("thread", event);
