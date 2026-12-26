@@ -50,6 +50,20 @@ clientMessagesRouter.get("/", async (_request, response) => {
   }
 });
 
+/** The numbers in the dashboard menu: customer messages the team has not read, and enquiries not marked done. */
+clientMessagesRouter.get("/counts", async (_request, response) => {
+  try {
+    const [counts] = await rows<{ messages: number; enquiries: number }>(
+      `SELECT
+         (SELECT COUNT(*)::int FROM "PortalMessage" m JOIN "PortalThread" t ON t."id" = m."threadId" JOIN "PortalSite" s ON s."id" = t."siteId"
+            WHERE s."active" AND NOT m."fromTeam" AND m."createdAt" > COALESCE(t."teamReadAt", 'epoch'::timestamptz)) AS "messages",
+         (SELECT COUNT(*)::int FROM "PortalEnquiry" WHERE "status" = 'new') AS "enquiries"`);
+    response.json(counts);
+  } catch (error) {
+    fail(response, error, "Could not count the messages.");
+  }
+});
+
 type ThreadRow = { id: string; siteId: string; siteName: string; siteUrl: string; type: string; status: string; title: string; linked: string | null; createdAt: Date; teamReadAt: Date | null; clientReadAt: Date | null };
 
 async function threadOf(id: string): Promise<ThreadRow> {
