@@ -4,6 +4,7 @@ import { prisma } from "../../lib/prisma.js";
 import { runWordPressTool } from "../keyword-research/keyword-mcp.service.js";
 import { looksFailed } from "../keyword-research/mcp-history.js";
 import { saveAudit } from "./mcp-client-tools.js";
+import { clientGuide } from "./client-guide.js";
 import { tool, type McpTool } from "./mcp-tools.js";
 
 // WordPress tools for the admin MCP server: an outside agent (Claude, ChatGPT,
@@ -119,8 +120,13 @@ export const WORDPRESS_TOOLS: McpTool[] = [
     title: "How to use the WordPress tools",
     description:
       "Read this first when you will work on a WordPress site: the rules (read before write, small edits with wp_patch_post_content, dry runs, confirm before deleting) and step-by-step recipes for common tasks (add a sentence or link to a post, SEO titles, menus, alt texts, new posts, backups).",
+    forTracked: {
+      title: "How to add client data and use the WordPress tools",
+      description:
+        "Read this first, before you add anything for a client (geo_add_results, portal_report_upsert, create_fix, measure_speed) or work on a WordPress site. Client portal: the exact form of every field, what a complete AI answers and Improvements page needs, a complete example website to look at, and the checklist to verify it. WordPress: the rules and step-by-step recipes for common tasks.",
+    },
     input: z.object({}),
-    run: async () => ({ guide: GUIDE }),
+    run: async (_args, ctx) => ({ guide: ctx.tracked ? `${await clientGuide()}\n\n${GUIDE}` : GUIDE }),
   }),
   tool({
     name: "wp_list_sites",

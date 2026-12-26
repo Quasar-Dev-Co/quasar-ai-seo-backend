@@ -20,6 +20,8 @@ export type McpToolContext = {
   email: string;
   /** Tools that change something report what they changed, for the External MCP tracker. */
   track?: (change: TrackedChange) => void;
+  /** Connected through MCP for Clients Portal, not with a key from Settings → MCP access. */
+  tracked?: boolean;
   /** Name of the connected app, for example "Claude". */
   appName?: string;
 };
@@ -48,6 +50,8 @@ export interface McpTool {
   trackedOnly?: boolean;
   /** Name of a true/false argument that makes a read tool save something; needs manage access and a tracked connection. */
   writeOption?: string;
+  /** Other words for the same tool on tracked connections. */
+  forTracked?: { title: string; description: string };
   annotations: McpToolAnnotations;
   run(args: unknown, ctx: McpToolContext): Promise<unknown>;
 }
@@ -64,6 +68,7 @@ export function tool<S extends z.ZodType>(def: {
   idempotent?: boolean;
   trackedOnly?: boolean;
   writeOption?: string;
+  forTracked?: { title: string; description: string };
   run: (args: z.output<S>, ctx: McpToolContext) => Promise<unknown>;
 }): McpTool {
   const { $schema: _schema, ...inputSchema } = z.toJSONSchema(def.input) as Record<string, unknown>;
@@ -76,6 +81,7 @@ export function tool<S extends z.ZodType>(def: {
     access: def.access ?? "read",
     trackedOnly: def.trackedOnly,
     writeOption: def.writeOption,
+    forTracked: def.forTracked,
     annotations: {
       readOnlyHint: (def.access ?? "read") === "read" || def.readOnly === true,
       destructiveHint: def.destructive === true,

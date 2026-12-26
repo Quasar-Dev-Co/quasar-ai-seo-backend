@@ -176,6 +176,8 @@ const TABLES = [
   `ALTER TABLE "PortalReport" ADD COLUMN IF NOT EXISTS "source" TEXT NOT NULL DEFAULT 'team'`,
   `ALTER TABLE "PortalReport" ADD COLUMN IF NOT EXISTS "approvedAt" TIMESTAMPTZ`,
   `ALTER TABLE "PortalReport" ADD COLUMN IF NOT EXISTS "approvedBy" TEXT`,
+  // New goals that wait together with the report; approving moves them to "PortalGoal".
+  `ALTER TABLE "PortalReport" ADD COLUMN IF NOT EXISTS "goals" JSONB`,
   // One question asked to one AI platform, and whether it named the client.
   `CREATE TABLE IF NOT EXISTS "GeoResult" (
      "id" TEXT PRIMARY KEY,

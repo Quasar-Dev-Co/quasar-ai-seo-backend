@@ -144,7 +144,7 @@ const taskTools: McpTool[] = [
 const words = (max: number) => z.string().trim().min(1).max(max);
 const fixFields = {
   title: words(300).describe("What was or will be improved, in plain Dutch, as the client reads it."),
-  title_en: words(300).optional().describe("The same title in English."),
+  title_en: words(300).optional().describe("The same title in English. Always send the _en texts too."),
   description: words(3000).optional().describe("Why it matters for the client, in plain Dutch."),
   description_en: words(3000).optional(),
   before: words(3000).optional().describe("How it was, in Dutch. Shown only together with after."),
@@ -192,7 +192,7 @@ const fixTools: McpTool[] = [
   tool({
     name: "create_fix",
     title: "Add an improvement for a client",
-    description: "Adds an improvement to \"Technical fixes\" of a client website in the client portal. It is saved as a draft: the client sees it after the team approved it. Write for the client: plain words, no jargon, only what was really done or found.",
+    description: "Adds an improvement to \"Technical fixes\" of a client website in the client portal. It is saved as a draft: the client sees it after the team approved it. Write for the client: plain words, no jargon, only what was really done or found, always in Dutch and English. Read quasar_guide first and follow its checklist; verify with the read tool after (list_fixes).",
     input: z.object({ site: portalSiteArg, ...fixFields }),
     access: "manage",
     trackedOnly: true,
@@ -208,7 +208,8 @@ const fixTools: McpTool[] = [
         json(text(a.after, a.after_en)), json(text(a.description, a.description_en)), a.found_on ?? today(), a.status === "fixed" ? a.fixed_on ?? today() : null);
       ctx.track?.(added("PortalFix", await snapshot("PortalFix", [id]), `Added draft improvement "${cut(a.title)}" for ${site.name}`));
       announceApproval();
-      return { fix: await fixById(id), note: WAITING_NOTE };
+      const dutchOnly = (["title", "description", "before", "after"] as const).filter((k) => a[k] && !a[`${k}_en`]);
+      return { fix: await fixById(id), note: dutchOnly.length ? `${WAITING_NOTE} Still without English: ${dutchOnly.join(", ")}. Add it with update_fix.` : WAITING_NOTE };
     },
   }),
   tool({
@@ -281,7 +282,7 @@ const speedTools: McpTool[] = [
   tool({
     name: "measure_speed",
     title: "Measure website speed",
-    description: "Tests how fast the homepage of a client website is on a mobile phone, with Google PageSpeed, and saves the result for \"Website speed\" in the client portal. The numbers come from Google; you cannot send your own. It is a draft: the client sees it after the team approved it. Takes up to a minute; once a month per website is enough.",
+    description: "Tests how fast the homepage of a client website is on a mobile phone, with Google PageSpeed, and saves the result for \"Website speed\" in the client portal. The numbers come from Google; you cannot send your own. It is a draft: the client sees it after the team approved it. Takes up to a minute; once a month per website is enough. Read quasar_guide first and follow its checklist; verify with the read tool after (speed_report).",
     input: z.object({ site: portalSiteArg }),
     access: "manage",
     trackedOnly: true,
@@ -317,7 +318,7 @@ const geoTools: McpTool[] = [
   tool({
     name: "geo_add_results",
     title: "Add AI answer checks (GEO)",
-    description: "Saves checks of AI answers for a client website: which question was asked to which AI platform, and whether the answer named the client. Send only checks that were really done; never guess or invent a result. They are drafts: the client sees them in \"AI answers\" after the team approved them. Up to 200 per call; sending the same checks twice adds them twice.",
+    description: "Saves checks of AI answers for a client website: which question was asked to which AI platform, and whether the answer named the client. Send only checks that were really done; never guess or invent a result. They are drafts: the client sees them in \"AI answers\" after the team approved them. Up to 200 per call; sending the same checks twice adds them twice. Read quasar_guide first and follow its checklist; verify with the read tool after (geo_report).",
     input: z.object({
       site: portalSiteArg,
       brand_name: words(200).optional().describe("The name that was looked for in the answers, when it differs from the website's name."),
@@ -395,6 +396,7 @@ const noRepeats = <T>(key: (item: T) => string, message: string) => (list: T[] |
   list?.forEach((item, i) => { if (seen.has(key(item))) ctx.addIssue({ code: "custom", message, path: [i] }); seen.add(key(item)); });
 };
 
+const goal = z.number("Send a number.").int("Send a whole number.").min(1, "Must be 1 or more.").max(2_000_000_000).optional();
 const aiFigures = z.strictObject({
   now: amount.describe("Seen in AI answers: how often in the 28 days up to report_date."),
   prev: amount.nullish().describe("The same for the 28 days before. Leave out when it was not measured."),
@@ -431,10 +433,36 @@ function checkFigures(ai: z.output<typeof aiFigures>, site: PortalSiteRow, repor
   }
 }
 
-const REPORT_SELECT = `r."id", TO_CHAR(r."reportDate", 'YYYY-MM-DD') AS "report_date", r."title", r."note", r."ai", r."fileKey" IS NOT NULL AS "has_pdf",
+const REPORT_SELECT = `r."id", TO_CHAR(r."reportDate", 'YYYY-MM-DD') AS "report_date", r."title", r."note", r."ai", r."goals" AS "waiting_goals", r."fileKey" IS NOT NULL AS "has_pdf",
   CASE WHEN r."approval" = 'draft' THEN 'waiting for approval' WHEN r."pending" IS NOT NULL THEN 'visible, with a change waiting for approval' ELSE 'visible' END AS "client_sees", r."pending" AS "waiting_change"`;
 const findReport = async (siteId: string, date?: string) => (await rows<Row & { id: string }>(
   `SELECT ${REPORT_SELECT} FROM "PortalReport" r WHERE r."siteId" = $1 AND ($2::date IS NULL OR r."reportDate" = $2::date) ORDER BY r."reportDate" DESC LIMIT 1`, siteId, date ?? null))[0];
+
+type Goals = { ai?: number; impr?: number; clicks?: number };
+/** The goals the client sees now. */
+const goalsOf = async (siteId: string) => Object.fromEntries((await rows<{ metric: string; target: number }>(
+  `SELECT "metric", "target" FROM "PortalGoal" WHERE "siteId" = $1 ORDER BY "metric"`, siteId)).map((g) => [g.metric, g.target])) as Goals;
+
+/** What the client's AI answers page still lacks, once everything that waits is approved. */
+async function missingParts(siteId: string, report: Row | undefined): Promise<string[]> {
+  const waiting = (report?.waiting_change ?? {}) as Row;
+  const { ai, note } = { ...report, ...waiting } as { ai?: z.output<typeof aiFigures> | null; note?: unknown };
+  if (!report || !ai) return ["the report with its AI answer figures"];
+  const [[site], now] = await Promise.all([rows<{ ga: boolean }>(`SELECT "gaPropertyId" IS NOT NULL AS "ga" FROM "PortalSite" WHERE "id" = $1`, siteId), goalsOf(siteId)]);
+  const goals = { ...now, ...(report.waiting_goals as Goals | null), ...(waiting.goals as Goals | undefined) };
+  const parts: Array<[boolean, string]> = [
+    [!note, "note: where the numbers come from and which period"],
+    [ai.prev == null, "ai.prev: no comparison with the period before"],
+    [!ai.chatgpt && !site?.ga, "ai.chatgpt: visitors via ChatGPT"],
+    [(ai.weekly ?? []).slice(-4).filter((w) => w.value !== null).length < 4, "ai.weekly: the last 4 weeks, for the chart"],
+    [!ai.pages?.length, "ai.pages: homepage and pages AI shows most"],
+    [Boolean(ai.pages?.some((p) => p.prev == null)), "ai.pages: prev of some pages, the client sees a dash"],
+    [!ai.checks?.length, "ai.checks: checked questions"],
+    [!goals.ai, "goals.ai: the goal line; ask the user for this client's own target"],
+  ];
+  return parts.filter(([lacks]) => lacks).map(([, text]) => text);
+}
+const MISSING_NOTE = "Add what is in \"missing\" only when it was really measured or the user gave it; otherwise tell the user it is missing.";
 
 const reportTools: McpTool[] = [
   tool({
@@ -453,22 +481,25 @@ const reportTools: McpTool[] = [
     title: "Read a monthly report of a client",
     description: "One monthly report of a client website with the figures under Results → AI answers in the client portal: seen in AI answers, visitors via ChatGPT, weeks, pages and checked questions. Without report_date the newest one, drafts included; client_sees says whether the client sees it. title, note and ai have the form portal_report_upsert takes.",
     input: z.object({ site: portalSiteArg, report_date: day.optional().describe("YYYY-MM-DD, see portal_report_list.") }),
-    run: async (a) => {
+    run: async (a, ctx) => {
       const site = await portalSite(a.site), report = await findReport(site.id, a.report_date);
       if (!report && a.report_date) throw new Error(`${site.name} has no report of ${a.report_date}. See portal_report_list.`);
-      return { site: site.url, report: report ?? null };
+      if (!ctx.tracked) return { site: site.url, report: report ? clean({ ...report, waiting_goals: undefined }) : null };
+      return { site: site.url, report: report ?? null, goals: await goalsOf(site.id), missing: await missingParts(site.id, report) };
     },
   }),
   tool({
     name: "portal_report_upsert",
     title: "Save a monthly report for a client",
-    description: "Saves the monthly report of a client website: the figures under Results → AI answers in the client portal. Send only numbers that were really measured, for example from Search Console, Analytics or checks done by hand. Never guess, estimate or invent a number; leave out what you do not have. One report per website and date: the same date again changes that report, and ai replaces all its figures, so send them complete. It is a draft: the client sees it after the team approved it, and until then keeps seeing the old version.",
+    description: "Saves the monthly report of a client website: the figures under Results → AI answers in the client portal. Send only numbers that were really measured, for example from Search Console, Analytics or checks done by hand. Never guess, estimate or invent a number; leave out what you do not have. One report per website and date: the same date again changes that report, and ai replaces all its figures, so send them complete. It is a draft: the client sees it after the team approved it, and until then keeps seeing the old version. Read quasar_guide first and follow its checklist; verify with the read tool after (portal_report_get).",
     input: z.object({
       site: portalSiteArg,
       report_date: day.describe("Last day the figures are about, YYYY-MM-DD."),
       title: both(300).describe("Title of the report, in plain words for the client."),
       note: both(2000).optional().describe("Explanation for the client under the charts, for example about a busy season. When left out, an existing note stays."),
       ai: aiFigures,
+      goals: z.strictObject({ ai: goal.describe("AI answers per month."), impr: goal.describe("Seen in Google per month."), clicks: goal.describe("Visitors from Google per month.") }).optional()
+        .describe("Monthly goals of this client, only as the user gave them. Never choose them yourself or copy another client's. Goals you leave out stay as they are."),
     }),
     access: "manage",
     trackedOnly: true,
@@ -476,20 +507,26 @@ const reportTools: McpTool[] = [
     run: async (a, ctx) => {
       const site = await portalSite(a.site), date = a.report_date;
       checkFigures(a.ai, site, date);
-      const sent: Row = clean({ title: a.title, note: a.note, ai: a.ai });
+      // Only goals that differ from what the client sees now have to be approved.
+      const goalsNow = await goalsOf(site.id), newGoals = Object.entries(a.goals ?? {}).filter(([k, v]) => goalsNow[k as keyof Goals] !== v);
+      const sent: Row = clean({ title: a.title, note: a.note, ai: a.ai, goals: a.goals && (newGoals.length ? Object.fromEntries(newGoals) : null) });
       const json = (v: unknown) => (v ? JSON.stringify(v) : null);
       const done = async (id: string, change: (after: Row[]) => TrackedChange, note: string) => {
         ctx.track?.(change(await snapshot("PortalReport", [id])));
         announceApproval();
-        return { site: site.url, report: await findReport(site.id, date), note };
+        return answer(note);
+      };
+      const answer = async (note: string) => {
+        const report = await findReport(site.id, date), missing = await missingParts(site.id, report);
+        return { site: site.url, report, goals: goalsNow, missing, note: missing.length ? `${note} ${MISSING_NOTE}` : note };
       };
 
       const id = randomUUID();
       // The table allows one report per website and date, so nothing is added when there already is one.
       if (await execute(
-        `INSERT INTO "PortalReport" ("id", "siteId", "reportDate", "title", "note", "ai", "approval", "source")
-         VALUES ($1, $2, $3::date, $4::jsonb, $5::jsonb, $6::jsonb, 'draft', 'mcp') ON CONFLICT ("siteId", "reportDate") DO NOTHING`,
-        id, site.id, date, json(sent.title), json(sent.note), json(sent.ai))) {
+        `INSERT INTO "PortalReport" ("id", "siteId", "reportDate", "title", "note", "ai", "goals", "approval", "source")
+         VALUES ($1, $2, $3::date, $4::jsonb, $5::jsonb, $6::jsonb, $7::jsonb, 'draft', 'mcp') ON CONFLICT ("siteId", "reportDate") DO NOTHING`,
+        id, site.id, date, json(sent.title), json(sent.note), json(sent.ai), json(sent.goals))) {
         return done(id, (after) => added("PortalReport", after, `Added the draft report of ${date} for ${site.name}`), WAITING_NOTE);
       }
 
@@ -502,11 +539,11 @@ const reportTools: McpTool[] = [
       const different = Object.fromEntries(Object.entries(wanted).filter(([k, v]) => !isDeepStrictEqual(v, row[k])));
       const pending = !draft && Object.keys(different).length ? different : null;
       if (draft ? !Object.keys(different).length : isDeepStrictEqual(pending, row.pending)) {
-        return { site: site.url, report: old, note: draft ? `Nothing changed. ${WAITING_NOTE}` : "Nothing changed: the report already has these figures." };
+        return answer(draft ? `Nothing changed. ${WAITING_NOTE}` : "Nothing changed: the report already has these figures.");
       }
       const next = { ...row, ...different };
       const saved = draft
-        ? await execute(`UPDATE "PortalReport" SET "title" = $2::jsonb, "note" = $3::jsonb, "ai" = $4::jsonb WHERE "id" = $1 AND "approval" = 'draft'`, old.id, json(next.title), json(next.note), json(next.ai))
+        ? await execute(`UPDATE "PortalReport" SET "title" = $2::jsonb, "note" = $3::jsonb, "ai" = $4::jsonb, "goals" = $5::jsonb WHERE "id" = $1 AND "approval" = 'draft'`, old.id, json(next.title), json(next.note), json(next.ai), json(next.goals))
         : await execute(`UPDATE "PortalReport" SET "pending" = $2::jsonb WHERE "id" = $1 AND "approval" = 'approved'`, old.id, json(pending));
       if (!saved) throw new Error("The report was changed at the same moment. Try again.");
       return done(old.id, (after) => changed("PortalReport", before, after, `${draft ? "Changed the draft report" : "Proposed a change to the report"} of ${date} for ${site.name}`),

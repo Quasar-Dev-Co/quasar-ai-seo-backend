@@ -106,7 +106,7 @@ function instructions(access: McpAccess, canSave: boolean): string {
     "team_activity shows who works the most; list_scheduled_posts shows what will be published. Dates are YYYY-MM-DD; reports default to the last 28 days.\n";
   const clients =
     "Clients: list_tasks is the team's own task list. list_fixes (the Improvements page: technical fixes), speed_report (website speed), geo_report (how often AI answers name the client) and portal_report_get (the monthly report with the AI answer figures) are what a client sees in the client portal." +
-    (canSave ? " After you improved something on a client's website, add it with create_fix so the client can see the work. portal_report_upsert saves the monthly AI answer figures; send only numbers that were really measured. create_fix, update_fix, measure_speed, geo_add_results and portal_report_upsert save drafts: a client sees them only after the team approved them in Quasar → Client approvals, so never tell the user a client can already see them." : "") + "\n";
+    (canSave ? " Before you add anything for a client, call quasar_guide and follow its checklist: it says what a complete page needs and in which form. After you improved something on a client's website, add it with create_fix so the client can see the work. portal_report_upsert saves the monthly AI answer figures; send only numbers that were really measured. create_fix, update_fix, measure_speed, geo_add_results and portal_report_upsert save drafts: a client sees them only after the team approved them in Quasar → Client approvals, so never tell the user a client can already see them." : "") + "\n";
   const wp =
     "WordPress: call quasar_guide first for the rules and step-by-step recipes. Every wp_ tool takes \"site\" (an address from wp_list_sites). " +
     "Read before you write. For small edits to an existing post use wp_patch_post_content (dry_run first), never wp_update_post with the whole body. " +
@@ -183,13 +183,13 @@ async function handleMessage(message: unknown, ctx: CallerContext): Promise<obje
     case "tools/list":
       return reply({
         tools: toolsFor(ctx.access, tracked).map((t) => {
-          const { inputSchema, annotations } = describeTool(t, maySave(ctx.access, tracked));
+          const { inputSchema, annotations } = describeTool(t, maySave(ctx.access, tracked)), words = (tracked && t.forTracked) || t;
           return {
             name: t.name,
-            title: t.title,
-            description: t.description,
+            title: words.title,
+            description: words.description,
             inputSchema,
-            annotations: { title: t.title, ...annotations, openWorldHint: t.name.startsWith("wp_") || t.name.startsWith("seo_") },
+            annotations: { title: words.title, ...annotations, openWorldHint: t.name.startsWith("wp_") || t.name.startsWith("seo_") },
           };
         }),
       });
@@ -229,7 +229,7 @@ async function handleMessage(message: unknown, ctx: CallerContext): Promise<obje
       try {
         // Attribute any AI or API cost to the admin who made the key.
         const data = await runWithUsageContext({ userId: ctx.userId, feature: "MCP server" }, () =>
-          tool.run(params.arguments ?? {}, { userId: ctx.userId, email: ctx.email, appName: ctx.connectionKind === "oauth" ? ctx.connectionName : undefined, track: (c) => changes.push(c) }));
+          tool.run(params.arguments ?? {}, { userId: ctx.userId, email: ctx.email, tracked, appName: ctx.connectionKind === "oauth" ? ctx.connectionName : undefined, track: (c) => changes.push(c) }));
         logger.info({ key: ctx.keyPrefix, tool: tool.name, access: tool.access, ms: Date.now() - started }, "MCP tool call");
         await track("ok");
         const text = JSON.stringify(data, (_k, v) => (typeof v === "bigint" ? Number(v) : v));

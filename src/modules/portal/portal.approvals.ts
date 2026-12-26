@@ -26,9 +26,10 @@ const FIX_ROW = `f."id", f."siteId", s."name" AS "siteName", s."url" AS "siteUrl
 const GEO_ROW = `g."id", g."siteId", s."name" AS "siteName", s."url" AS "siteUrl", g."query", g."platform", g."mentioned", g."position", g."citedUrl", g."answerExcerpt", g."checkedAt", g."createdAt", g."approvedAt", g."approvedBy"`;
 const SPEED_ROW = `p."id", p."siteId", s."name" AS "siteName", s."url" AS "siteUrl", p."score", p."lcpMs", p."tbtMs", p."cls", p."checkedAt", p."createdAt", p."approvedAt", p."approvedBy"`;
 
-const REPORT = `'reportDate', r."reportDate", 'title', r."title", 'note', r."note", 'ai', r."ai"`;
+const REPORT = `'reportDate', r."reportDate", 'title', r."title", 'note', r."note", 'ai', r."ai", 'goals', r."goals"`;
 const REPORT_VERSION = `md5(jsonb_build_object(${REPORT}, 'pending', r."pending")::text)`;
-const REPORT_ROW = `r."id", r."siteId", s."name" AS "siteName", s."url" AS "siteUrl", jsonb_build_object(${REPORT}) AS "report", r."pending", r."createdAt", r."approvedAt", r."approvedBy", ${REPORT_VERSION} AS "version"`;
+const REPORT_ROW = `r."id", r."siteId", s."name" AS "siteName", s."url" AS "siteUrl", jsonb_build_object(${REPORT}) AS "report", r."pending", r."createdAt", r."approvedAt", r."approvedBy", ${REPORT_VERSION} AS "version",
+  (SELECT COALESCE(jsonb_object_agg(o."metric", o."target"), '{}'::jsonb) FROM "PortalGoal" o WHERE o."siteId" = r."siteId") AS "goalsNow"`;
 
 export const WAITING = `
   (SELECT COUNT(*)::int FROM "PortalFix" f JOIN "PortalSite" s ON s."id" = f."siteId" WHERE s."active" AND (f."approval" = 'draft' OR f."pending" IS NOT NULL))
@@ -89,9 +90,16 @@ clientApprovalsRouter.post("/approve", async (request, response) => {
   }
   for (const { id, version } of reports) {
     const set = ["title", "note", "ai"].map((k) => `"${k}" = CASE WHEN r."pending" ? '${k}' THEN NULLIF(r."pending"->'${k}', 'null'::jsonb) ELSE r."${k}" END`).join(", ");
-    done += await run(
-      `UPDATE "PortalReport" r SET ${set}, "pending" = NULL, "approval" = 'approved', "approvedAt" = NOW(), "approvedBy" = $3
-       WHERE r."id" = $1 AND (r."approval" = 'draft' OR r."pending" IS NOT NULL) AND ${REPORT_VERSION} = $2`, id, version, by);
+    // One statement, so the report and its new goals become visible together.
+    const [saved] = await rows<{ n: number }>(
+      `WITH "old" AS (SELECT r."id", r."siteId", COALESCE(NULLIF(r."pending"->'goals', 'null'::jsonb), r."goals", '{}'::jsonb) AS "goals" FROM "PortalReport" r
+         WHERE r."id" = $1 AND (r."approval" = 'draft' OR r."pending" IS NOT NULL) AND ${REPORT_VERSION} = $2 FOR UPDATE),
+       "shown" AS (UPDATE "PortalReport" r SET ${set}, "goals" = NULL, "pending" = NULL, "approval" = 'approved', "approvedAt" = NOW(), "approvedBy" = $3
+         FROM "old" WHERE r."id" = "old"."id" RETURNING r."id"),
+       "goal" AS (INSERT INTO "PortalGoal" ("siteId", "metric", "target") SELECT "old"."siteId", g."key", g."value"::int FROM "old" JOIN "shown" USING ("id"), jsonb_each_text("old"."goals") g
+         ON CONFLICT ("siteId", "metric") DO UPDATE SET "target" = EXCLUDED."target")
+       SELECT COUNT(*)::int AS "n" FROM "shown"`, id, version, by);
+    done += saved.n;
   }
   for (const [table, list] of [["GeoResult", geo], ["PortalSpeed", speed]] as const) {
     if (list.length) done += await run(`UPDATE "${table}" SET "approval" = 'approved', "approvedAt" = NOW(), "approvedBy" = $2 WHERE "id" = ANY($1::text[]) AND "approval" = 'draft'`, list, by);
