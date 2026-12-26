@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 import { prisma } from "../../lib/prisma.js";
+import { aiAnswerFigures } from "../portal/portal.ai.js";
 import { announceApproval } from "../portal/portal.realtime.js";
 import { GEO_PLATFORMS, geoSummary, type Approval } from "../portal/portal.geo.js";
 import { measureSpeed } from "../portal/portal.speed.js";
@@ -452,19 +453,27 @@ async function missingParts(siteId: string, report: Row | undefined): Promise<st
   const goals = { ...now, ...(report.waiting_goals as Goals | null), ...(waiting.goals as Goals | undefined) };
   const parts: Array<[boolean, string]> = [
     [!note, "note: where the numbers come from and which period"],
-    [ai.prev == null, "ai.prev: no comparison with the period before"],
-    [!ai.chatgpt && !site?.ga, "ai.chatgpt: visitors via ChatGPT"],
-    [(ai.weekly ?? []).slice(-4).filter((w) => w.value !== null).length < 4, "ai.weekly: the last 4 weeks, for the chart"],
-    [!ai.pages?.length, "ai.pages: homepage and pages AI shows most"],
-    [Boolean(ai.pages?.some((p) => p.prev == null)), "ai.pages: prev of some pages, the client sees a dash"],
-    [!ai.checks?.length, "ai.checks: checked questions"],
-    [!goals.ai, "goals.ai: the goal line; ask the user for this client's own target"],
+    [ai.prev == null, "ai.prev: the 28 days before, from ai_answers_report"],
+    [!ai.chatgpt && !site?.ga, "ai.chatgpt: visitors via ChatGPT; no Analytics is connected, so no tool can measure it"],
+    [(ai.weekly ?? []).slice(-4).filter((w) => w.value !== null).length < 4, "ai.weekly: the last 4 weeks, for the chart, from ai_answers_report"],
+    [!ai.pages?.length, "ai.pages: homepage and pages AI shows most, from ai_answers_report"],
+    [Boolean(ai.pages?.some((p) => p.prev == null)), "ai.pages: prev of some pages, the client sees a dash, from ai_answers_report"],
+    [!ai.checks?.length, "ai.checks: questions you checked"],
+    [!goals.ai, "goals.ai: the goal line, from suggested_goals in ai_answers_report"],
   ];
   return parts.filter(([lacks]) => lacks).map(([, text]) => text);
 }
-const MISSING_NOTE = "Add what is in \"missing\" only when it was really measured or the user gave it; otherwise tell the user it is missing.";
+const MISSING_NOTE = "Fill what is in \"missing\" from the tools now and send the complete report again. What no tool can measure stays out: never make it up, and name it when you report back.";
 
 const reportTools: McpTool[] = [
+  tool({
+    name: "ai_answers_report",
+    title: "Measure how often AI answers show a client",
+    description: "Measures the AI answer figures of a client website, ready for portal_report_upsert: how often Google's AI answers (AI Overviews and AI Mode) showed the website in the last 28 days and the 28 days before, per week, the homepage and the pages shown most, and visitors via ChatGPT when Analytics is connected. From Search Console and Analytics. Also returns a source_note in Dutch and English, suggested_goals for goals this client does not have yet, and not_measured. Saves nothing.",
+    input: z.object({ site: portalSiteArg, report_date: day.optional().describe("Last day to count, YYYY-MM-DD. Default: the last day Search Console has measured.") }),
+    trackedOnly: true,
+    run: async (a) => aiAnswerFigures((await portalSite(a.site)).id, a.report_date),
+  }),
   tool({
     name: "portal_report_list",
     title: "Monthly reports of a client",
@@ -491,7 +500,7 @@ const reportTools: McpTool[] = [
   tool({
     name: "portal_report_upsert",
     title: "Save a monthly report for a client",
-    description: "Saves the monthly report of a client website: the figures under Results → AI answers in the client portal. Send only numbers that were really measured, for example from Search Console, Analytics or checks done by hand. Never guess, estimate or invent a number; leave out what you do not have. One report per website and date: the same date again changes that report, and ai replaces all its figures, so send them complete. It is a draft: the client sees it after the team approved it, and until then keeps seeing the old version. Read quasar_guide first and follow its checklist; verify with the read tool after (portal_report_get).",
+    description: "Saves the monthly report of a client website: the figures under Results → AI answers in the client portal. Take ai, report_date and the note's source from ai_answers_report, and add the questions you checked. Send only numbers that were really measured. Never guess, estimate or invent a number; leave out what you do not have. One report per website and date: the same date again changes that report, and ai replaces all its figures, so send them complete. It is a draft: the client sees it after the team approved it, and until then keeps seeing the old version. Read quasar_guide first and follow its checklist; verify with the read tool after (portal_report_get).",
     input: z.object({
       site: portalSiteArg,
       report_date: day.describe("Last day the figures are about, YYYY-MM-DD."),
@@ -499,7 +508,7 @@ const reportTools: McpTool[] = [
       note: both(2000).optional().describe("Explanation for the client under the charts, for example about a busy season. When left out, an existing note stays."),
       ai: aiFigures,
       goals: z.strictObject({ ai: goal.describe("AI answers per month."), impr: goal.describe("Seen in Google per month."), clicks: goal.describe("Visitors from Google per month.") }).optional()
-        .describe("Monthly goals of this client, only as the user gave them. Never choose them yourself or copy another client's. Goals you leave out stay as they are."),
+        .describe("Monthly goals of this client: as the user gave them, otherwise suggested_goals from ai_answers_report. Never copy another client's. Goals you leave out stay as they are."),
     }),
     access: "manage",
     trackedOnly: true,

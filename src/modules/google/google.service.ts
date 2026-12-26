@@ -653,6 +653,8 @@ export const googleService = {
     endDate: string,
     searchType?: string,
     accountId?: string,
+    /** "generativeAi": only AI Overviews and AI Mode, from 2026-05-18. Its rows have no position. */
+    scope?: "generativeAi",
   ) {
     const accessToken = await tokenForSite(siteUrl, accountId);
     const body: Record<string, unknown> = {
@@ -661,6 +663,7 @@ export const googleService = {
       dimensions: ["date"],
       rowLimit: 1000,
     };
+    if (scope) body.scope = scope;
     // Date rows are complete daily totals. Headline clicks, impressions, CTR,
     // and impression-weighted position must be aggregated from these, not from query rows.
     if (searchType) body.type = searchType;
@@ -721,6 +724,8 @@ export const googleService = {
         expression: string;
       }>;
       rowLimit?: number;
+      /** "generativeAi": only AI Overviews and AI Mode, by page, country, device or date. */
+      scope?: "generativeAi";
     },
     accountId?: string,
   ) {
@@ -731,6 +736,7 @@ export const googleService = {
       dimensions: options.dimensions,
       rowLimit: options.rowLimit ?? 1000,
     };
+    if (options.scope) body.scope = options.scope;
 
     if (options.searchType && options.searchType !== "web") {
       body.type = options.searchType;
