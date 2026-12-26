@@ -192,6 +192,23 @@ const TABLES = [
    )`,
   `CREATE INDEX IF NOT EXISTS "GeoResult_site_idx" ON "GeoResult" ("siteId", "checkedAt" DESC)`,
   `CREATE INDEX IF NOT EXISTS "GeoResult_url_idx" ON "GeoResult" ("siteUrl", "checkedAt" DESC)`,
+  // One speed test of the homepage on a mobile phone, done by Google PageSpeed (portal.speed.ts).
+  `CREATE TABLE IF NOT EXISTS "PortalSpeed" (
+     "id" TEXT PRIMARY KEY,
+     "siteId" TEXT NOT NULL REFERENCES "PortalSite" ON DELETE CASCADE,
+     "url" TEXT NOT NULL,
+     "score" INTEGER NOT NULL CHECK ("score" BETWEEN 0 AND 100),
+     "lcpMs" INTEGER NOT NULL,
+     "tbtMs" INTEGER NOT NULL,
+     "cls" DOUBLE PRECISION NOT NULL,
+     "checkedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     "createdBy" TEXT,
+     "approval" TEXT NOT NULL DEFAULT 'draft' CHECK ("approval" IN ('draft', 'approved')),
+     "approvedAt" TIMESTAMPTZ,
+     "approvedBy" TEXT,
+     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS "PortalSpeed_site_idx" ON "PortalSpeed" ("siteId", "checkedAt" DESC)`,
 ];
 
 let ready: Promise<void> | null = null;

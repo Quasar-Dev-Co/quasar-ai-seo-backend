@@ -19,7 +19,8 @@ const envSchema = z.object({
   DATAFORSEO_LOGIN: z.string().optional(),
   DATAFORSEO_PASSWORD: z.string().optional(),
   DATAFORSEO_BASE_URL: z.string().url().default("https://api.dataforseo.com"),
-  PAGESPEED_API_KEY: z.string().optional(),
+  /** Free key for Google PageSpeed Insights: website speed in the client portal. */
+  GOOGLE_PAGESPEED_API_KEY: z.string().optional(),
   CRAWLER_TIMEOUT_MS: z.coerce.number().int().positive().default(30000),
   CRAWLER_USER_AGENT: z.string().default("QuasarAISEO Audit Bot/1.0"),
   CRAWLER_MAX_PAGES: z.coerce.number().int().positive().default(500),

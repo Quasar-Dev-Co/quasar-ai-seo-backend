@@ -6,6 +6,7 @@ import type { PortalPerson } from "./portal.auth.js";
 import { portalKey } from "./portal.config.js";
 import { geoForPortal } from "./portal.geo.js";
 import { hostOf, isoDay, liveData, matchGoogle, type LiveSite } from "./portal.live.js";
+import { speedForPortal } from "./portal.speed.js";
 import { rows, run } from "./portal.tables.js";
 
 export type Text = { nl: string; en?: string };
@@ -130,7 +131,7 @@ export async function listThreads(siteId: string) {
 
 /** Everything the portal shows for one website. */
 export async function sitePage(site: SiteRow) {
-  const [live, reports, fixes, goals, content, threads, geo] = await Promise.all([
+  const [live, reports, fixes, goals, content, threads, geo, speed] = await Promise.all([
     liveData(site),
     listReports(site.id),
     listFixes(site.id),
@@ -138,6 +139,7 @@ export async function sitePage(site: SiteRow) {
     listContent(site.id),
     listThreads(site.id),
     geoForPortal(site.id),
+    speedForPortal(site.id),
   ]);
 
   const online = new Set(live.posts?.published.map((p) => p.id));
@@ -167,6 +169,7 @@ export async function sitePage(site: SiteRow) {
     reports: reports.map(({ ai: _ai, ...report }) => report),
     goals: Object.fromEntries(goals.map((g) => [g.metric, g.target])),
     fixes,
+    speed,
     scheduled,
     published: live.posts
       ? live.posts.published.map((p) => ({ ...p, kind: planned.get(p.id)?.kind ?? "article" }))

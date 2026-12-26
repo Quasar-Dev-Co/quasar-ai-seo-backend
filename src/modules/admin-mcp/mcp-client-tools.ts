@@ -5,12 +5,14 @@ import { z } from "zod";
 import { prisma } from "../../lib/prisma.js";
 import { announceApproval } from "../portal/portal.realtime.js";
 import { GEO_PLATFORMS, geoSummary, type Approval } from "../portal/portal.geo.js";
+import { measureSpeed } from "../portal/portal.speed.js";
 import { rows, run as execute } from "../portal/portal.tables.js";
 import { taskService } from "../tasks/task.service.js";
 import { tool, type McpTool, type McpToolContext, type TrackedChange } from "./mcp-tools.js";
 
 // Tools for the team's task list and for what clients see in the client portal: improvements
-// ("Technical fixes", table PortalFix) and AI answer checks (GEO, table GeoResult).
+// ("Technical fixes", table PortalFix), AI answer checks (GEO, table GeoResult) and speed tests
+// (table PortalSpeed).
 //
 // What an AI app writes for the portal is a draft: the client sees it only after someone approved it
 // under Client approvals in the dashboard. Every write reports the full rows to the tracker, in the
@@ -25,7 +27,7 @@ const WAITING_NOTE = "Saved as a draft. The client does not see it yet: someone 
 type Row = Record<string, unknown>;
 
 /** Rows as the tracker stores them. The table name comes from this file only. */
-async function snapshot(table: "SeoTask" | "TaskComment" | "PortalFix" | "GeoResult", ids: string[]): Promise<Row[]> {
+async function snapshot(table: "SeoTask" | "TaskComment" | "PortalFix" | "GeoResult" | "PortalSpeed", ids: string[]): Promise<Row[]> {
   const found = await rows<{ row: Row }>(`SELECT to_jsonb(t.*) AS "row" FROM "${table}" t WHERE t."id" = ANY($1::text[])`, ids);
   return found.map((r) => r.row);
 }
@@ -248,6 +250,63 @@ const fixTools: McpTool[] = [
   }),
 ];
 
+fixTools.push(tool({
+  name: "delete_fix",
+  title: "Remove a draft improvement",
+  description: "Removes an improvement that still waits for approval, for example one added twice or by mistake. For an improvement the client already sees it only drops a change that waits; the improvement itself stays. Get the fix_id from list_fixes.",
+  input: z.object({ fix_id: z.string().min(1) }),
+  access: "manage",
+  trackedOnly: true,
+  destructive: true,
+  run: async ({ fix_id }, ctx) => {
+    const before = await snapshot("PortalFix", [fix_id]);
+    if (!before.length) throw new Error("Improvement not found. Get the fix_id from list_fixes.");
+    const title = cut(String((before[0].title as FixText)?.nl ?? ""));
+    const removed = await execute(`DELETE FROM "PortalFix" WHERE "id" = $1 AND "approval" = 'draft'`, fix_id);
+    const dropped = removed ? 0 : await execute(`UPDATE "PortalFix" SET "pending" = NULL WHERE "id" = $1 AND "pending" IS NOT NULL`, fix_id);
+    if (!removed && !dropped) throw new Error("The client already sees this improvement, so it cannot be removed here. A person can hide it in Quasar → Client approvals.");
+    ctx.track?.(removed
+      ? { target: `table "PortalFix"`, summary: `Removed draft improvement "${title}"`, before, after: [], undo: { type: "db", table: "PortalFix", op: "delete", before, after: [] } }
+      : changed("PortalFix", before, await snapshot("PortalFix", [fix_id]), `Dropped the waiting change to improvement "${title}"`));
+    announceApproval();
+    return removed ? { removed: true } : { removed: false, note: "Only the waiting change was dropped. The client keeps seeing the current version." };
+  },
+}));
+
+// ─── Website speed ───
+
+const SPEED = `"id", "score", "lcpMs" AS "loading_time_ms", "tbtMs" AS "blocking_time_ms", "cls" AS "layout_shift", "checkedAt" AS "checked_at", "approval"`;
+const speedTools: McpTool[] = [
+  tool({
+    name: "measure_speed",
+    title: "Measure website speed",
+    description: "Tests how fast the homepage of a client website is on a mobile phone, with Google PageSpeed, and saves the result for \"Website speed\" in the client portal. The numbers come from Google; you cannot send your own. It is a draft: the client sees it after the team approved it. Takes up to a minute; once a month per website is enough.",
+    input: z.object({ site: portalSiteArg }),
+    access: "manage",
+    trackedOnly: true,
+    run: async (a, ctx) => {
+      const site = await portalSite(a.site), id = randomUUID();
+      const speed = await measureSpeed(site.url);
+      await execute(`INSERT INTO "PortalSpeed" ("id", "siteId", "url", "score", "lcpMs", "tbtMs", "cls", "createdBy") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        id, site.id, site.url, speed.score, speed.lcpMs, speed.tbtMs, speed.cls, ctx.email);
+      ctx.track?.(added("PortalSpeed", await snapshot("PortalSpeed", [id]), `Measured the speed of ${site.name}: ${speed.score} of 100 (draft)`));
+      announceApproval();
+      const [result] = await rows(`SELECT ${SPEED} FROM "PortalSpeed" WHERE "id" = $1`, id);
+      return { site: site.url, result, note: WAITING_NOTE };
+    },
+  }),
+  tool({
+    name: "speed_report",
+    title: "Website speed tests",
+    description: "Saved speed tests of a client website on a mobile phone, newest first, including drafts. Good is: score 90 or more, loading time up to 2500 ms, blocking time up to 200 ms, layout shift up to 0.1.",
+    input: z.object({ site: portalSiteArg }),
+    run: async (a) => {
+      const site = await portalSite(a.site);
+      return { site: site.url, tests: await rows(`SELECT ${SPEED} FROM "PortalSpeed" WHERE "siteId" = $1 ORDER BY "checkedAt" DESC, "id" LIMIT 24`, site.id) };
+    },
+  }),
+];
+
 // ─── AI answers (GEO) ───
 
 const checkedAt = z.union([day, z.iso.datetime({ offset: true })], "Use a date like 2026-12-31 or a full time like 2026-12-31T10:00:00Z.");
@@ -318,7 +377,7 @@ const geoTools: McpTool[] = [
   }),
 ];
 
-export const CLIENT_TOOLS: McpTool[] = [...taskTools, ...fixTools, ...geoTools];
+export const CLIENT_TOOLS: McpTool[] = [...taskTools, ...fixTools, ...speedTools, ...geoTools];
 
 /** Keeps a page check in Site Audit → History of the admin whose connection this is. */
 export async function saveAudit(url: string, result: string, startedAt: Date, ctx: McpToolContext): Promise<string> {

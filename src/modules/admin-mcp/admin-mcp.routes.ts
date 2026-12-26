@@ -105,8 +105,8 @@ function instructions(access: McpAccess, canSave: boolean): string {
     "Data: start with list_websites (Search Console siteUrl, Analytics propertyId, WordPress sites), then search_console_report or analytics_report. " +
     "team_activity shows who works the most; list_scheduled_posts shows what will be published. Dates are YYYY-MM-DD; reports default to the last 28 days.\n";
   const clients =
-    "Clients: list_tasks is the team's own task list. list_fixes (technical fixes) and geo_report (how often AI answers name the client) are what a client sees in the client portal." +
-    (canSave ? " create_fix, update_fix and geo_add_results save drafts: a client sees them only after the team approved them in Quasar → Client approvals, so never tell the user a client can already see them." : "") + "\n";
+    "Clients: list_tasks is the team's own task list. list_fixes (the Improvements page: technical fixes), speed_report (website speed) and geo_report (how often AI answers name the client) are what a client sees in the client portal." +
+    (canSave ? " After you improved something on a client's website, add it with create_fix so the client can see the work. create_fix, update_fix, measure_speed and geo_add_results save drafts: a client sees them only after the team approved them in Quasar → Client approvals, so never tell the user a client can already see them." : "") + "\n";
   const wp =
     "WordPress: call quasar_guide first for the rules and step-by-step recipes. Every wp_ tool takes \"site\" (an address from wp_list_sites). " +
     "Read before you write. For small edits to an existing post use wp_patch_post_content (dry_run first), never wp_update_post with the whole body. " +
