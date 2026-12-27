@@ -2,13 +2,14 @@ import { Router } from "express";
 import { z } from "zod";
 
 import { logger } from "../../config/logger.js";
-import { requireAuth } from "../auth/auth.middleware.js";
+import { requireAuth, requireSuperUser } from "../auth/auth.middleware.js";
 import { announceApproval } from "./portal.realtime.js";
 import { rows, run } from "./portal.tables.js";
 
 // Client approvals in the main dashboard (/api/client-approvals), for everyone signed in, like Client
 // links: improvements, monthly reports, AI answer checks and speed tests that an AI app added through MCP. They
 // are drafts until someone here approves them; the client portal shows approved rows only.
+// With auto approve on (a choice of the admin) what an AI app adds is approved at once.
 
 export const clientApprovalsRouter = Router();
 clientApprovalsRouter.use(requireAuth);
@@ -37,10 +38,51 @@ export const WAITING = `
   + (SELECT COUNT(*)::int FROM "GeoResult" g JOIN "PortalSite" s ON s."id" = g."siteId" WHERE s."active" AND g."approval" = 'draft')
   + (SELECT COUNT(*)::int FROM "PortalSpeed" p JOIN "PortalSite" s ON s."id" = p."siteId" WHERE s."active" AND p."approval" = 'draft')`;
 
+// ─── Auto approve ───
+
+/** Off until an admin turns it on. */
+async function autoApproveSetting(): Promise<{ on: boolean; by: string | null; at: Date | null }> {
+  const [row] = await rows<{ on: boolean; by: string | null; at: Date }>(
+    `SELECT "value" = 'true'::jsonb AS "on", "changedBy" AS "by", "changedAt" AS "at" FROM "PortalSetting" WHERE "key" = 'auto_approve'`);
+  return row ?? { on: false, by: null, at: null };
+}
+
+export const autoApproveOn = async () => (await autoApproveSetting()).on;
+
+/** Shown as "approved by" when no person approved it. The dashboard looks for this text. */
+const AUTO = "Auto approve";
+
+/**
+ * Approves what an AI app saved just now, when auto approve is on. Says whether the client sees it.
+ * Only for new items and changes to visible ones: what was already waiting, or hidden by a person,
+ * keeps waiting for a person. When approving fails the item stays a draft.
+ */
+export async function autoApprove(saved: { fixes?: string[]; reports?: string[]; geo?: string[]; speed?: string[] }): Promise<boolean> {
+  try {
+    if (!(await autoApproveOn())) return false;
+    const items = { fixes: (saved.fixes ?? []).map((id) => ({ id })), reports: (saved.reports ?? []).map((id) => ({ id })), geo: saved.geo ?? [], speed: saved.speed ?? [] };
+    return (await approveItems(items, AUTO)) === size(items);
+  } catch (error) {
+    logger.error({ err: error }, "Auto approve failed; the item waits for approval");
+    return false;
+  }
+}
+
+clientApprovalsRouter.post("/auto", requireSuperUser, async (request, response) => {
+  const { on } = z.object({ on: z.boolean() }).parse(request.body), by = request.user!.email;
+  await run(`INSERT INTO "PortalSetting" ("key", "value", "changedBy") VALUES ('auto_approve', $1::jsonb, $2)
+             ON CONFLICT ("key") DO UPDATE SET "value" = EXCLUDED."value", "changedBy" = EXCLUDED."changedBy", "changedAt" = NOW()`, JSON.stringify(on), by);
+  logger.info({ by, on }, "Client approvals: auto approve switched");
+  announceApproval();
+  response.json({ ok: true, autoApprove: await autoApproveSetting() });
+});
+
+// ─── The list ───
+
 clientApprovalsRouter.get("/", async (_request, response) => {
   const speedRows = (approval: "draft" | "approved") => rows(`SELECT ${SPEED_ROW} FROM "PortalSpeed" p JOIN "PortalSite" s ON s."id" = p."siteId"
     WHERE s."active" AND p."approval" = $1 ORDER BY p."checkedAt" DESC, p."id" LIMIT 100`, approval);
-  const [fixes, geo, shownFixes, shownGeo, speed, shownSpeed, reports, shownReports, [total]] = await Promise.all([
+  const [fixes, geo, shownFixes, shownGeo, speed, shownSpeed, reports, shownReports, [total], autoApprove] = await Promise.all([
     rows(`SELECT ${FIX_ROW}, f."approval" = 'draft' AS "isNew" FROM "PortalFix" f JOIN "PortalSite" s ON s."id" = f."siteId"
           WHERE s."active" AND (f."approval" = 'draft' OR f."pending" IS NOT NULL) ORDER BY f."createdAt" DESC, f."id" LIMIT 500`),
     rows(`SELECT ${GEO_ROW} FROM "GeoResult" g JOIN "PortalSite" s ON s."id" = g."siteId"
@@ -56,8 +98,9 @@ clientApprovalsRouter.get("/", async (_request, response) => {
     rows(`SELECT ${REPORT_ROW} FROM "PortalReport" r JOIN "PortalSite" s ON s."id" = r."siteId"
           WHERE s."active" AND r."approval" = 'approved' AND r."source" = 'mcp' ORDER BY r."reportDate" DESC, r."id" LIMIT 100`),
     rows<{ waiting: number }>(`SELECT ${WAITING} AS "waiting"`),
+    autoApproveSetting(),
   ]);
-  response.json({ waiting: total?.waiting ?? 0, fixes, reports, geo, speed, approved: { fixes: shownFixes, reports: shownReports, geo: shownGeo, speed: shownSpeed } });
+  response.json({ autoApprove, waiting: total?.waiting ?? 0, fixes, reports, geo, speed, approved: { fixes: shownFixes, reports: shownReports, geo: shownGeo, speed: shownSpeed } });
 });
 
 const size = (c: { fixes: unknown[]; reports: unknown[]; geo: unknown[]; speed: unknown[] }) => c.fixes.length + c.reports.length + c.geo.length + c.speed.length;
@@ -73,9 +116,10 @@ const choice = z.object({
 // "skipped": changed or already handled by someone else since this person loaded the page.
 const answer = (asked: number, done: number) => ({ ok: true, done, skipped: asked - done });
 
-clientApprovalsRouter.post("/approve", async (request, response) => {
-  const input = choice.parse(request.body), { fixes, reports, geo, speed } = input;
-  const by = request.user!.email;
+type Read = { id: string; version?: string };
+
+/** Makes items visible to the client and says how many. With a version only when the text is still what this person read. */
+async function approveItems({ fixes, reports, geo, speed }: { fixes: Read[]; reports: Read[]; geo: string[]; speed: string[] }, by: string): Promise<number> {
   let done = 0;
   for (const { id, version } of fixes) {
     // A proposed change replaces only the fields it contains.
@@ -86,24 +130,30 @@ clientApprovalsRouter.post("/approve", async (request, response) => {
     }).join(", ");
     done += await run(
       `UPDATE "PortalFix" f SET ${set}, "pending" = NULL, "approval" = 'approved', "approvedAt" = NOW(), "approvedBy" = $3
-       WHERE f."id" = $1 AND (f."approval" = 'draft' OR f."pending" IS NOT NULL) AND ${VERSION} = $2`, id, version, by);
+       WHERE f."id" = $1 AND (f."approval" = 'draft' OR f."pending" IS NOT NULL) AND ($2::text IS NULL OR ${VERSION} = $2)`, id, version ?? null, by);
   }
   for (const { id, version } of reports) {
     const set = ["title", "note", "ai"].map((k) => `"${k}" = CASE WHEN r."pending" ? '${k}' THEN NULLIF(r."pending"->'${k}', 'null'::jsonb) ELSE r."${k}" END`).join(", ");
     // One statement, so the report and its new goals become visible together.
     const [saved] = await rows<{ n: number }>(
       `WITH "old" AS (SELECT r."id", r."siteId", COALESCE(NULLIF(r."pending"->'goals', 'null'::jsonb), r."goals", '{}'::jsonb) AS "goals" FROM "PortalReport" r
-         WHERE r."id" = $1 AND (r."approval" = 'draft' OR r."pending" IS NOT NULL) AND ${REPORT_VERSION} = $2 FOR UPDATE),
+         WHERE r."id" = $1 AND (r."approval" = 'draft' OR r."pending" IS NOT NULL) AND ($2::text IS NULL OR ${REPORT_VERSION} = $2) FOR UPDATE),
        "shown" AS (UPDATE "PortalReport" r SET ${set}, "goals" = NULL, "pending" = NULL, "approval" = 'approved', "approvedAt" = NOW(), "approvedBy" = $3
          FROM "old" WHERE r."id" = "old"."id" RETURNING r."id"),
        "goal" AS (INSERT INTO "PortalGoal" ("siteId", "metric", "target") SELECT "old"."siteId", g."key", g."value"::int FROM "old" JOIN "shown" USING ("id"), jsonb_each_text("old"."goals") g
          ON CONFLICT ("siteId", "metric") DO UPDATE SET "target" = EXCLUDED."target")
-       SELECT COUNT(*)::int AS "n" FROM "shown"`, id, version, by);
+       SELECT COUNT(*)::int AS "n" FROM "shown"`, id, version ?? null, by);
     done += saved.n;
   }
   for (const [table, list] of [["GeoResult", geo], ["PortalSpeed", speed]] as const) {
     if (list.length) done += await run(`UPDATE "${table}" SET "approval" = 'approved', "approvedAt" = NOW(), "approvedBy" = $2 WHERE "id" = ANY($1::text[]) AND "approval" = 'draft'`, list, by);
   }
+  return done;
+}
+
+clientApprovalsRouter.post("/approve", async (request, response) => {
+  const input = choice.parse(request.body), by = request.user!.email;
+  const done = await approveItems(input, by);
   logger.info({ by, done }, "Client approvals: approved");
   announceApproval();
   response.json(answer(size(input), done));

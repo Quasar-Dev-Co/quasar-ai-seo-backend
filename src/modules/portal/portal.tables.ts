@@ -217,6 +217,13 @@ const TABLES = [
      "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
   `CREATE INDEX IF NOT EXISTS "PortalSpeed_site_idx" ON "PortalSpeed" ("siteId", "checkedAt" DESC)`,
+  // Choices of the admin for all clients, for example "auto_approve" (portal.approvals.ts).
+  `CREATE TABLE IF NOT EXISTS "PortalSetting" (
+     "key" TEXT PRIMARY KEY,
+     "value" JSONB NOT NULL,
+     "changedBy" TEXT,
+     "changedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
 ];
 
 let ready: Promise<void> | null = null;

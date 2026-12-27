@@ -92,43 +92,52 @@ export class UndoConflict extends Error {}
 
 /** Takes a tracked change back. Refuses (UndoConflict) when the data changed since, unless force. */
 export async function runUndo(undo: Record<string, unknown>, force: boolean): Promise<UndoResult> {
-  if (undo.type === "db") return undoDatabase(undo as { table: string; op: "insert" | "update" | "delete"; before: Row[]; after: Row[] }, force);
+  if (undo.type === "db") return undoDatabase(undo as DbStep & { also?: DbStep[] }, force);
   if (undo.type === "storage") return undoStorage(undo as { key: string; op: "write" | "delete"; backup: string | null }, force);
   throw new Error("This change cannot be undone.");
 }
 
-async function undoDatabase(u: { table: string; op: "insert" | "update" | "delete"; before: Row[]; after: Row[] }, force: boolean): Promise<UndoResult> {
+type DbStep = { table: string; op: "insert" | "update" | "delete"; before: Row[]; after: Row[] };
+
+/** "also" holds rows of other tables that changed in the same call: all are taken back, or none. */
+async function undoDatabase({ also = [], ...first }: DbStep & { also?: DbStep[] }, force: boolean): Promise<UndoResult> {
   return prisma.$transaction(async (tx) => {
-    const info = await tableInfo(tx, u.table);
-    if (!info.primaryKey.length) throw new Error(`"${u.table}" has no primary key; this cannot be undone.`);
-    const expected = u.op === "delete" ? [] : u.after;
-    const now = await currentRows(tx, info, u.op === "delete" ? u.before : u.after);
-    if (!force) {
-      const same = u.op === "delete" ? now.length === 0 : now.length === expected.length && now.every((r) => expected.some((e) => stable(e) === stable(r)));
-      if (!same) throw new UndoConflict(`The ${u.op === "delete" ? "deleted rows exist again" : "rows changed again since"}. Undo anyway to overwrite them with the old values.`);
-    }
-    const writable = info.columns.filter((c) => c.writable).map((c) => c.name);
-    if (u.op === "insert") {
-      const removed = await tx.$queryRawUnsafe<Array<{ row: Row }>>(
-        `DELETE FROM ${qi(info.name)} AS t USING jsonb_populate_recordset(null::${qi(info.name)}, $1::jsonb) s WHERE ${pkWhere(info)} RETURNING to_jsonb(t.*) AS row`,
-        JSON.stringify(u.after));
-      return { summary: `Removed the ${removed.length} added row(s) from ${info.name}`, before: removed.map((r) => r.row), after: [] };
-    }
-    if (u.op === "update") {
-      const restored = await tx.$queryRawUnsafe<Array<{ row: Row }>>(
-        `UPDATE ${qi(info.name)} AS t SET (${writable.map(qi).join(", ")}) = ROW(${writable.map((c) => `s.${qi(c)}`).join(", ")})
-         FROM jsonb_populate_recordset(null::${qi(info.name)}, $1::jsonb) s WHERE ${pkWhere(info)} RETURNING to_jsonb(t.*) AS row`,
-        JSON.stringify(u.before));
-      return { summary: `Put back the old values of ${restored.length} row(s) in ${info.name}`, before: now, after: restored.map((r) => r.row) };
-    }
-    if (force && now.length) {
-      await tx.$executeRawUnsafe(
-        `DELETE FROM ${qi(info.name)} AS t USING jsonb_populate_recordset(null::${qi(info.name)}, $1::jsonb) s WHERE ${pkWhere(info)}`,
-        JSON.stringify(u.before));
-    }
-    const back = await insertRows(tx, info, u.before, writable);
-    return { summary: `Put back ${back.length} deleted row(s) in ${info.name}`, before: [], after: back };
+    const done = [];
+    for (const step of [first, ...also]) done.push(await undoRows(tx, step, force));
+    return { summary: done.map((d) => d.summary).join("; "), before: done.flatMap((d) => d.before), after: done.flatMap((d) => d.after) };
   }, { timeout: 60_000 });
+}
+
+async function undoRows(tx: Tx, u: DbStep, force: boolean): Promise<{ summary: string; before: Row[]; after: Row[] }> {
+  const info = await tableInfo(tx, u.table);
+  if (!info.primaryKey.length) throw new Error(`"${u.table}" has no primary key; this cannot be undone.`);
+  const expected = u.op === "delete" ? [] : u.after;
+  const now = await currentRows(tx, info, u.op === "delete" ? u.before : u.after);
+  if (!force) {
+    const same = u.op === "delete" ? now.length === 0 : now.length === expected.length && now.every((r) => expected.some((e) => stable(e) === stable(r)));
+    if (!same) throw new UndoConflict(`The ${u.op === "delete" ? "deleted rows exist again" : "rows changed again since"}. Undo anyway to overwrite them with the old values.`);
+  }
+  const writable = info.columns.filter((c) => c.writable).map((c) => c.name);
+  if (u.op === "insert") {
+    const removed = await tx.$queryRawUnsafe<Array<{ row: Row }>>(
+      `DELETE FROM ${qi(info.name)} AS t USING jsonb_populate_recordset(null::${qi(info.name)}, $1::jsonb) s WHERE ${pkWhere(info)} RETURNING to_jsonb(t.*) AS row`,
+      JSON.stringify(u.after));
+    return { summary: `Removed the ${removed.length} added row(s) from ${info.name}`, before: removed.map((r) => r.row), after: [] };
+  }
+  if (u.op === "update") {
+    const restored = await tx.$queryRawUnsafe<Array<{ row: Row }>>(
+      `UPDATE ${qi(info.name)} AS t SET (${writable.map(qi).join(", ")}) = ROW(${writable.map((c) => `s.${qi(c)}`).join(", ")})
+       FROM jsonb_populate_recordset(null::${qi(info.name)}, $1::jsonb) s WHERE ${pkWhere(info)} RETURNING to_jsonb(t.*) AS row`,
+      JSON.stringify(u.before));
+    return { summary: `Put back the old values of ${restored.length} row(s) in ${info.name}`, before: now, after: restored.map((r) => r.row) };
+  }
+  if (force && now.length) {
+    await tx.$executeRawUnsafe(
+      `DELETE FROM ${qi(info.name)} AS t USING jsonb_populate_recordset(null::${qi(info.name)}, $1::jsonb) s WHERE ${pkWhere(info)}`,
+      JSON.stringify(u.before));
+  }
+  const back = await insertRows(tx, info, u.before, writable);
+  return { summary: `Put back ${back.length} deleted row(s) in ${info.name}`, before: [], after: back };
 }
 
 const TRASH = "_mcp-trash/";

@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { prisma } from "../../lib/prisma.js";
 import { aiAnswerFigures } from "../portal/portal.ai.js";
+import { autoApprove } from "../portal/portal.approvals.js";
 import { announceApproval } from "../portal/portal.realtime.js";
 import { GEO_PLATFORMS, geoSummary, type Approval } from "../portal/portal.geo.js";
 import { measureSpeed } from "../portal/portal.speed.js";
@@ -17,20 +18,22 @@ import { tool, type McpTool, type McpToolContext, type TrackedChange } from "./m
 // (table PortalSpeed) and the monthly report with the AI answer figures (table PortalReport).
 //
 // What an AI app writes for the portal is a draft: the client sees it only after someone approved it
-// under Client approvals in the dashboard. Every write reports the full rows to the tracker, in the
+// under Client approvals in the dashboard, or at once when the admin turned on auto approve there.
+// Approving comes before the tracker's snapshot, so Undo knows the rows as they are. Every write reports the full rows to the tracker, in the
 // form its Undo button expects, so the tools that write are only for tracked connections.
 
 const host = (url: string) => url.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/^www\./, "").replace(/[/?#].*$/, "").replace(/:\d+$/, "");
 
 const WAITING_NOTE = "Saved as a draft. The client does not see it yet: someone on the team must approve it in Quasar → Client approvals. Tell the user this.";
+const VISIBLE_NOTE = "The client can see this now: auto approve is on in Quasar → Client approvals, so nobody checked it first. Tell the user this. Something wrong? Correct it now; a person can hide it in Client approvals.";
 
 // ─── Helpers ───
 
 type Row = Record<string, unknown>;
 
 /** Rows as the tracker stores them. The table name comes from this file only. */
-async function snapshot(table: "SeoTask" | "TaskComment" | "PortalFix" | "GeoResult" | "PortalSpeed" | "PortalReport", ids: string[]): Promise<Row[]> {
-  const found = await rows<{ row: Row }>(`SELECT to_jsonb(t.*) AS "row" FROM "${table}" t WHERE t."id" = ANY($1::text[])`, ids);
+async function snapshot(table: "SeoTask" | "TaskComment" | "PortalFix" | "GeoResult" | "PortalSpeed" | "PortalReport" | "PortalGoal", ids: string[], key: "id" | "siteId" = "id"): Promise<Row[]> {
+  const found = await rows<{ row: Row }>(`SELECT to_jsonb(t.*) AS "row" FROM "${table}" t WHERE t."${key}" = ANY($1::text[])`, ids);
   return found.map((r) => r.row);
 }
 
@@ -193,7 +196,7 @@ const fixTools: McpTool[] = [
   tool({
     name: "create_fix",
     title: "Add an improvement for a client",
-    description: "Adds an improvement to \"Technical fixes\" of a client website in the client portal. It is saved as a draft: the client sees it after the team approved it. Write for the client: plain words, no jargon, only what was really done or found, always in Dutch and English. Read quasar_guide first and follow its checklist; verify with the read tool after (list_fixes).",
+    description: "Adds an improvement to \"Technical fixes\" of a client website in the client portal. The client sees it after the team approved it, or at once when auto approve is on: the note in the answer says which. Write for the client: plain words, no jargon, only what was really done or found, always in Dutch and English. Read quasar_guide first and follow its checklist; verify with the read tool after (list_fixes).",
     input: z.object({ site: portalSiteArg, ...fixFields }),
     access: "manage",
     trackedOnly: true,
@@ -207,16 +210,17 @@ const fixTools: McpTool[] = [
          VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8::jsonb, $9::date, $10::date, 'draft', 'mcp')`,
         id, site.id, a.category ?? "indexing", a.status ?? "open", json(text(a.title, a.title_en)), json(text(a.before, a.before_en)),
         json(text(a.after, a.after_en)), json(text(a.description, a.description_en)), a.found_on ?? today(), a.status === "fixed" ? a.fixed_on ?? today() : null);
-      ctx.track?.(added("PortalFix", await snapshot("PortalFix", [id]), `Added draft improvement "${cut(a.title)}" for ${site.name}`));
+      const visible = await autoApprove({ fixes: [id] }), note = visible ? VISIBLE_NOTE : WAITING_NOTE;
+      ctx.track?.(added("PortalFix", await snapshot("PortalFix", [id]), `Added ${visible ? "" : "draft "}improvement "${cut(a.title)}" for ${site.name}`));
       announceApproval();
       const dutchOnly = (["title", "description", "before", "after"] as const).filter((k) => a[k] && !a[`${k}_en`]);
-      return { fix: await fixById(id), note: dutchOnly.length ? `${WAITING_NOTE} Still without English: ${dutchOnly.join(", ")}. Add it with update_fix.` : WAITING_NOTE };
+      return { fix: await fixById(id), note: dutchOnly.length ? `${note} Still without English: ${dutchOnly.join(", ")}. Add it with update_fix.` : note };
     },
   }),
   tool({
     name: "update_fix",
     title: "Change an improvement for a client",
-    description: "Changes an improvement in the client portal. Get the fix_id from list_fixes. Only the fields you send change. When the client already sees it, the old version stays visible until the team approved the change.",
+    description: "Changes an improvement in the client portal. Get the fix_id from list_fixes. Only the fields you send change. When the client already sees it, the old version stays visible until the team approved the change; with auto approve on the change is visible at once. The note in the answer says which.",
     input: z.object({ fix_id: z.string().min(1), ...fixFields, title: fixFields.title.optional() }),
     access: "manage",
     trackedOnly: true,
@@ -246,9 +250,11 @@ const fixTools: McpTool[] = [
       } else {
         await execute(`UPDATE "PortalFix" SET "pending" = COALESCE("pending", '{}'::jsonb) || $2::jsonb WHERE "id" = $1`, fix_id, JSON.stringify(change));
       }
-      ctx.track?.(changed("PortalFix", before, await snapshot("PortalFix", [fix_id]), `Proposed a change to improvement "${cut(String((row.title as FixText)?.nl ?? ""))}"`));
+      // Something of this improvement was already waiting, or a person hid it: a person decides.
+      const visible = row.approval === "approved" && !row.pending && await autoApprove({ fixes: [fix_id] });
+      ctx.track?.(changed("PortalFix", before, await snapshot("PortalFix", [fix_id]), `${visible ? "Changed" : "Proposed a change to"} improvement "${cut(String((row.title as FixText)?.nl ?? ""))}"`));
       announceApproval();
-      return { fix: await fixById(fix_id), note: row.approval === "draft" ? WAITING_NOTE : "The change waits for approval in Quasar → Client approvals. Until then the client keeps seeing the old version. Tell the user this." };
+      return { fix: await fixById(fix_id), note: visible ? VISIBLE_NOTE : row.approval === "draft" ? WAITING_NOTE : "The change waits for approval in Quasar → Client approvals. Until then the client keeps seeing the old version. Tell the user this." };
     },
   }),
 ];
@@ -283,7 +289,7 @@ const speedTools: McpTool[] = [
   tool({
     name: "measure_speed",
     title: "Measure website speed",
-    description: "Tests how fast the homepage of a client website is on a mobile phone, with Google PageSpeed, and saves the result for \"Website speed\" in the client portal. The numbers come from Google; you cannot send your own. It is a draft: the client sees it after the team approved it. Takes up to a minute; once a month per website is enough. Read quasar_guide first and follow its checklist; verify with the read tool after (speed_report).",
+    description: "Tests how fast the homepage of a client website is on a mobile phone, with Google PageSpeed, and saves the result for \"Website speed\" in the client portal. The numbers come from Google; you cannot send your own. The client sees it after the team approved it, or at once when auto approve is on: the note in the answer says which. Takes up to a minute; once a month per website is enough. Read quasar_guide first and follow its checklist; verify with the read tool after (speed_report).",
     input: z.object({ site: portalSiteArg }),
     access: "manage",
     trackedOnly: true,
@@ -292,10 +298,11 @@ const speedTools: McpTool[] = [
       const speed = await measureSpeed(site.url);
       await execute(`INSERT INTO "PortalSpeed" ("id", "siteId", "url", "score", "lcpMs", "tbtMs", "cls", "createdBy") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         id, site.id, site.url, speed.score, speed.lcpMs, speed.tbtMs, speed.cls, ctx.email);
-      ctx.track?.(added("PortalSpeed", await snapshot("PortalSpeed", [id]), `Measured the speed of ${site.name}: ${speed.score} of 100 (draft)`));
+      const visible = await autoApprove({ speed: [id] });
+      ctx.track?.(added("PortalSpeed", await snapshot("PortalSpeed", [id]), `Measured the speed of ${site.name}: ${speed.score} of 100${visible ? "" : " (draft)"}`));
       announceApproval();
       const [result] = await rows(`SELECT ${SPEED} FROM "PortalSpeed" WHERE "id" = $1`, id);
-      return { site: site.url, result, note: WAITING_NOTE };
+      return { site: site.url, result, note: visible ? VISIBLE_NOTE : WAITING_NOTE };
     },
   }),
   tool({
@@ -319,7 +326,7 @@ const geoTools: McpTool[] = [
   tool({
     name: "geo_add_results",
     title: "Add AI answer checks (GEO)",
-    description: "Saves checks of AI answers for a client website: which question was asked to which AI platform, and whether the answer named the client. Send only checks that were really done; never guess or invent a result. They are drafts: the client sees them in \"AI answers\" after the team approved them. Up to 200 per call; sending the same checks twice adds them twice. Read quasar_guide first and follow its checklist; verify with the read tool after (geo_report).",
+    description: "Saves checks of AI answers for a client website: which question was asked to which AI platform, and whether the answer named the client. Send only checks that were really done; never guess or invent a result. The client sees them in \"AI answers\" after the team approved them, or at once when auto approve is on: the note in the answer says which. Up to 200 per call; sending the same checks twice adds them twice. Read quasar_guide first and follow its checklist; verify with the read tool after (geo_report).",
     input: z.object({
       site: portalSiteArg,
       brand_name: words(200).optional().describe("The name that was looked for in the answers, when it differs from the website's name."),
@@ -348,9 +355,10 @@ const geoTools: McpTool[] = [
       await execute(
         `INSERT INTO "GeoResult" (${columns}, "source", "approval") SELECT ${columns}, 'mcp', 'draft' FROM jsonb_populate_recordset(null::"GeoResult", $1::jsonb)`, JSON.stringify(list));
       const ids = list.map((r) => r.id);
-      ctx.track?.(added("GeoResult", await snapshot("GeoResult", ids), `Added ${ids.length} draft AI answer check(s) for ${site.name}`));
+      const visible = await autoApprove({ geo: ids });
+      ctx.track?.(added("GeoResult", await snapshot("GeoResult", ids), `Added ${ids.length} ${visible ? "" : "draft "}AI answer check(s) for ${site.name}`));
       announceApproval();
-      return { site: site.url, count: ids.length, ids, note: WAITING_NOTE };
+      return { site: site.url, count: ids.length, ids, note: visible ? VISIBLE_NOTE : WAITING_NOTE };
     },
   }),
   tool({
@@ -500,7 +508,7 @@ const reportTools: McpTool[] = [
   tool({
     name: "portal_report_upsert",
     title: "Save a monthly report for a client",
-    description: "Saves the monthly report of a client website: the figures under Results → AI answers in the client portal. Take ai, report_date and the note's source from ai_answers_report, and add the questions you checked. Send only numbers that were really measured. Never guess, estimate or invent a number; leave out what you do not have. One report per website and date: the same date again changes that report, and ai replaces all its figures, so send them complete. It is a draft: the client sees it after the team approved it, and until then keeps seeing the old version. Read quasar_guide first and follow its checklist; verify with the read tool after (portal_report_get).",
+    description: "Saves the monthly report of a client website: the figures under Results → AI answers in the client portal. Take ai, report_date and the note's source from ai_answers_report, and add the questions you checked. Send only numbers that were really measured. Never guess, estimate or invent a number; leave out what you do not have. One report per website and date: the same date again changes that report, and ai replaces all its figures, so send them complete. The client sees it after the team approved it, and until then keeps seeing the old version; with auto approve on the client sees it at once. The note in the answer says which. Read quasar_guide first and follow its checklist; verify with the read tool after (portal_report_get).",
     input: z.object({
       site: portalSiteArg,
       report_date: day.describe("Last day the figures are about, YYYY-MM-DD."),
@@ -520,14 +528,26 @@ const reportTools: McpTool[] = [
       const goalsNow = await goalsOf(site.id), newGoals = Object.entries(a.goals ?? {}).filter(([k, v]) => goalsNow[k as keyof Goals] !== v);
       const sent: Row = clean({ title: a.title, note: a.note, ai: a.ai, goals: a.goals && (newGoals.length ? Object.fromEntries(newGoals) : null) });
       const json = (v: unknown) => (v ? JSON.stringify(v) : null);
-      const done = async (id: string, change: (after: Row[]) => TrackedChange, note: string) => {
-        ctx.track?.(change(await snapshot("PortalReport", [id])));
+      const oldGoals = await snapshot("PortalGoal", [site.id], "siteId");
+      const done = async (id: string, approve: boolean, change: (after: Row[], visible: boolean) => TrackedChange, note: string) => {
+        const visible = approve && await autoApprove({ reports: [id] });
+        const tracked = change(await snapshot("PortalReport", [id]), visible);
+        // Approving also set the new goals: Undo takes them back together with the report.
+        if (visible && newGoals.length) {
+          const isNew = (g: Row) => !oldGoals.some((o) => o.metric === g.metric), mine = (g: Row) => newGoals.some(([metric]) => metric === g.metric);
+          const goals = (await snapshot("PortalGoal", [site.id], "siteId")).filter(mine), set = goals.filter((g) => !isNew(g)), extra = goals.filter(isNew);
+          tracked.undo = { ...tracked.undo, also: [
+            ...(set.length ? [{ table: "PortalGoal", op: "update", before: oldGoals.filter(mine), after: set }] : []),
+            ...(extra.length ? [{ table: "PortalGoal", op: "insert", before: [], after: extra }] : []),
+          ] };
+        }
+        ctx.track?.(tracked);
         announceApproval();
-        return answer(note);
+        return answer(visible ? VISIBLE_NOTE : note);
       };
       const answer = async (note: string) => {
         const report = await findReport(site.id, date), missing = await missingParts(site.id, report);
-        return { site: site.url, report, goals: goalsNow, missing, note: missing.length ? `${note} ${MISSING_NOTE}` : note };
+        return { site: site.url, report, goals: await goalsOf(site.id), missing, note: missing.length ? `${note} ${MISSING_NOTE}` : note };
       };
 
       const id = randomUUID();
@@ -536,7 +556,7 @@ const reportTools: McpTool[] = [
         `INSERT INTO "PortalReport" ("id", "siteId", "reportDate", "title", "note", "ai", "goals", "approval", "source")
          VALUES ($1, $2, $3::date, $4::jsonb, $5::jsonb, $6::jsonb, $7::jsonb, 'draft', 'mcp') ON CONFLICT ("siteId", "reportDate") DO NOTHING`,
         id, site.id, date, json(sent.title), json(sent.note), json(sent.ai), json(sent.goals))) {
-        return done(id, (after) => added("PortalReport", after, `Added the draft report of ${date} for ${site.name}`), WAITING_NOTE);
+        return done(id, true, (after, visible) => added("PortalReport", after, `Added the ${visible ? "" : "draft "}report of ${date} for ${site.name}`), WAITING_NOTE);
       }
 
       const old = await findReport(site.id, date);
@@ -555,7 +575,8 @@ const reportTools: McpTool[] = [
         ? await execute(`UPDATE "PortalReport" SET "title" = $2::jsonb, "note" = $3::jsonb, "ai" = $4::jsonb, "goals" = $5::jsonb WHERE "id" = $1 AND "approval" = 'draft'`, old.id, json(next.title), json(next.note), json(next.ai), json(next.goals))
         : await execute(`UPDATE "PortalReport" SET "pending" = $2::jsonb WHERE "id" = $1 AND "approval" = 'approved'`, old.id, json(pending));
       if (!saved) throw new Error("The report was changed at the same moment. Try again.");
-      return done(old.id, (after) => changed("PortalReport", before, after, `${draft ? "Changed the draft report" : "Proposed a change to the report"} of ${date} for ${site.name}`),
+      // Something of this report was already waiting, or a person hid it: a person decides.
+      return done(old.id, !draft && !row.pending && pending !== null, (after, visible) => changed("PortalReport", before, after, `${draft ? "Changed the draft report" : visible ? "Changed the report" : "Proposed a change to the report"} of ${date} for ${site.name}`),
         draft ? WAITING_NOTE : pending ? "The change waits for approval in Quasar → Client approvals. Until then the client keeps seeing the old report. Tell the user this." : "This is what the client already sees, so the change that was waiting is dropped.");
     },
   }),
