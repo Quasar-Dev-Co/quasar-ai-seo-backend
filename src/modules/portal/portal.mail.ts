@@ -50,6 +50,20 @@ export function sendLink(to: { email: string; name: string; lang: string; siteNa
     : send(to.email, `De resultaten van ${to.siteName}`, [`Beste ${to.name},`, `Bekijk hoe ${to.siteName} gevonden wordt in Google en in AI-antwoorden, wat wij hebben gedaan en wat eraan komt. U hoeft niet in te loggen.`, `${until ? `De link werkt tot en met ${until}. ` : ""}Hij is persoonlijk: iedereen die de link heeft, kan de pagina openen.`], { label: "Bekijk de resultaten", url });
 }
 
+/** One email about several websites that all open with the same link. */
+export function sendClientLinks(to: { email: string; name: string; lang: string; siteNames: string[]; expiresAt: Date | null }, url: string): Promise<boolean> {
+  const { siteNames: names, ...rest } = to;
+  if (names.length === 1) return sendLink({ ...rest, siteName: names[0] }, url);
+  const en = to.lang === "en";
+  const until = to.expiresAt?.toLocaleDateString(en ? "en-GB" : "nl-NL", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Amsterdam" });
+  // The email itself names every website; a subject with more than three is cut off by mail apps.
+  const subject = new Intl.ListFormat(en ? "en-GB" : "nl-NL").format(names.length > 3 ? [...names.slice(0, 2), en ? `${names.length - 2} more websites` : `nog ${names.length - 2} websites`] : names);
+  const list = names.map((name) => `• ${name}`).join("\n");
+  return en
+    ? send(to.email, `The results of ${subject}`, [`Hello ${to.name},`, "See how your websites are found in Google and in AI answers, what we have done and what is coming up:", list, "One link opens them all. You do not need to sign in.", `${until ? `The link works until ${until}. ` : ""}It is personal: anyone who has it can open the page.`], { label: "View the results", url })
+    : send(to.email, `De resultaten van ${subject}`, [`Beste ${to.name},`, "Bekijk hoe uw websites gevonden worden in Google en in AI-antwoorden, wat wij hebben gedaan en wat eraan komt:", list, "Met één link opent u ze allemaal. U hoeft niet in te loggen.", `${until ? `De link werkt tot en met ${until}. ` : ""}Hij is persoonlijk: iedereen die de link heeft, kan de pagina openen.`], { label: "Bekijk de resultaten", url });
+}
+
 /** Our own mailbox: PORTAL_TEAM_EMAIL, else the address the mail is sent from. */
 export const teamMailbox = () =>
   PORTAL_TEAM_EMAIL || env.SMTP_FROM_EMAIL || /<([^>]+)>/.exec(env.SMTP_FROM ?? "")?.[1] || env.SMTP_FROM || env.SMTP_USER || "";

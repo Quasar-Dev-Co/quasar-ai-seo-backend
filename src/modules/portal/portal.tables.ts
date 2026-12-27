@@ -217,6 +217,18 @@ const TABLES = [
      "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
   `CREATE INDEX IF NOT EXISTS "PortalSpeed_site_idx" ON "PortalSpeed" ("siteId", "checkedAt" DESC)`,
+  // A customer, made once in the main dashboard; their links point to it. "email" is lowercase.
+  `CREATE TABLE IF NOT EXISTS "PortalClient" (
+     "id" TEXT PRIMARY KEY,
+     "name" TEXT NOT NULL,
+     "email" TEXT NOT NULL UNIQUE,
+     "lang" TEXT NOT NULL DEFAULT 'nl' CHECK ("lang" IN ('nl', 'en')),
+     "createdBy" TEXT NOT NULL,
+     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `ALTER TABLE "PortalLink" ADD COLUMN IF NOT EXISTS "clientId" TEXT REFERENCES "PortalClient"`,
+  `CREATE INDEX IF NOT EXISTS "PortalLink_client_idx" ON "PortalLink" ("clientId")`,
   // Choices of the admin for all clients, for example "auto_approve" (portal.approvals.ts).
   `CREATE TABLE IF NOT EXISTS "PortalSetting" (
      "key" TEXT PRIMARY KEY,
@@ -226,11 +238,23 @@ const TABLES = [
    )`,
 ];
 
+/**
+ * Gives every link without a client profile one, by email address; name and language come from the
+ * newest link. Safe to run again: links that have a profile and existing profiles are left alone.
+ */
+export const LINK_CLIENTS = [
+  `INSERT INTO "PortalClient" ("id", "name", "email", "lang", "createdBy", "createdAt")
+   SELECT DISTINCT ON (LOWER(TRIM("email"))) gen_random_uuid()::text, "name", LOWER(TRIM("email")), "lang", "createdBy", "createdAt"
+   FROM "PortalLink" WHERE "clientId" IS NULL ORDER BY LOWER(TRIM("email")), "createdAt" DESC
+   ON CONFLICT ("email") DO NOTHING`,
+  `UPDATE "PortalLink" l SET "clientId" = c."id" FROM "PortalClient" c WHERE l."clientId" IS NULL AND c."email" = LOWER(TRIM(l."email"))`,
+];
+
 let ready: Promise<void> | null = null;
 
 export function ensurePortalTables(): Promise<void> {
   ready ??= prisma
-    .$transaction(TABLES.map((sql) => prisma.$executeRawUnsafe(sql)))
+    .$transaction([...TABLES, ...LINK_CLIENTS].map((sql) => prisma.$executeRawUnsafe(sql)))
     .then(() => undefined)
     .catch((error) => { ready = null; throw error; });
   return ready;
