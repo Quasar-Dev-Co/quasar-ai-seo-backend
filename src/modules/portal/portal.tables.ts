@@ -229,6 +229,33 @@ const TABLES = [
    )`,
   `ALTER TABLE "PortalLink" ADD COLUMN IF NOT EXISTS "clientId" TEXT REFERENCES "PortalClient"`,
   `CREATE INDEX IF NOT EXISTS "PortalLink_client_idx" ON "PortalLink" ("clientId")`,
+  // A greeting card for one website of one client (portal.greetings.ts). "generatingAt" and "emailingAt" are set
+  // while the image is made or the email is sent, so neither happens twice.
+  `CREATE TABLE IF NOT EXISTS "PortalGreeting" (
+     "id" TEXT PRIMARY KEY,
+     "clientId" TEXT NOT NULL REFERENCES "PortalClient" ON DELETE CASCADE,
+     "siteId" TEXT REFERENCES "PortalSite" ON DELETE CASCADE,
+     "occasion" TEXT NOT NULL,
+     "lang" TEXT NOT NULL DEFAULT 'nl' CHECK ("lang" IN ('nl', 'en')),
+     "imageUrl" TEXT,
+     "imagePath" TEXT,
+     "siteFacts" JSONB,
+     "message" TEXT NOT NULL,
+     "status" TEXT NOT NULL DEFAULT 'draft' CHECK ("status" IN ('draft', 'generated', 'sent')),
+     "showOnPortal" BOOLEAN NOT NULL DEFAULT FALSE,
+     "showFrom" DATE NOT NULL,
+     "showUntil" DATE NOT NULL,
+     "emailSentAt" TIMESTAMPTZ,
+     "emailSentTo" TEXT,
+     "generatingAt" TIMESTAMPTZ,
+     "emailingAt" TIMESTAMPTZ,
+     "error" TEXT,
+     "createdBy" TEXT NOT NULL,
+     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     UNIQUE ("clientId", "siteId", "occasion")
+   )`,
+  `CREATE INDEX IF NOT EXISTS "PortalGreeting_site_idx" ON "PortalGreeting" ("siteId")`,
   // Choices of the admin for all clients, for example "auto_approve" (portal.approvals.ts).
   `CREATE TABLE IF NOT EXISTS "PortalSetting" (
      "key" TEXT PRIMARY KEY,

@@ -12,18 +12,26 @@ export const canSendMail = () => !!env.SMTP_HOST && !!env.SMTP_USER && !/^https?
 const escape = (text: string) =>
   text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-async function send(to: string, subject: string, paragraphs: string[], button: { label: string; url: string }, replyTo?: string): Promise<boolean> {
+async function send(to: string, subject: string, paragraphs: string[], button: { label: string; url: string }, replyTo?: string, picture?: { image: Buffer; alt: string }): Promise<boolean> {
   if (!env.SMTP_HOST || !env.SMTP_USER) return false;
   const address = env.SMTP_FROM_EMAIL || /<([^>]+)>/.exec(env.SMTP_FROM ?? "")?.[1] || env.SMTP_FROM || env.SMTP_USER;
-  const html = `<div style="font-family:system-ui,'Segoe UI',Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#0F172A">
+  const line = (p: string) => `<p style="font-size:15px;line-height:1.6;margin:0 0 14px;white-space:pre-line">${escape(p)}</p>`;
+  const [first, ...rest] = paragraphs;
+  // Inside the email itself (cid), so it also shows when a mail app blocks pictures from the internet.
+  const body = picture
+    ? `${line(first)}<img src="cid:card" alt="${escape(picture.alt)}" width="592" style="display:block;width:100%;height:auto;border:0;border-radius:12px;margin:0 0 18px">${rest.map(line).join("")}`
+    : paragraphs.map(line).join("");
+  const html = `<div style="font-family:system-ui,'Segoe UI',Arial,sans-serif;max-width:${picture ? 592 : 520}px;margin:0 auto;padding:24px;color:#0F172A">
     <p style="font-size:18px;font-weight:700;margin:0 0 16px">QuasarAISEO</p>
-    ${paragraphs.map((p) => `<p style="font-size:15px;line-height:1.6;margin:0 0 14px;white-space:pre-line">${escape(p)}</p>`).join("")}
+    ${body}
     <p style="margin:22px 0"><a href="${escape(button.url)}" style="background:#D11F76;color:#fff;text-decoration:none;padding:12px 22px;border-radius:12px;font-weight:600;display:inline-block">${escape(button.label)}</a></p>
     <p style="font-size:12px;color:#64748B;word-break:break-all">${escape(button.url)}</p></div>`;
   try {
     await nodemailer
       .createTransport({ host: env.SMTP_HOST, port: env.SMTP_PORT, secure: env.SMTP_SECURE, auth: { user: env.SMTP_USER, pass: env.SMTP_PASS } })
-      .sendMail({ from: { name: "QuasarAISEO", address }, to, subject, html, ...(replyTo && { replyTo }), text: `${paragraphs.join("\n\n")}\n\n${button.url}` });
+      .sendMail({ from: { name: "QuasarAISEO", address }, to, subject, html, ...(replyTo && { replyTo }),
+        ...(picture && { attachments: [{ filename: "card.jpg", content: picture.image, contentType: "image/jpeg", cid: "card" }] }),
+        text: `${(picture ? [first, picture.alt, ...rest] : paragraphs).join("\n\n")}\n\n${button.url}` });
     return true;
   } catch (error) {
     logger.error({ error: error instanceof Error ? error.message : error }, "Could not send a portal email");
@@ -62,6 +70,14 @@ export function sendClientLinks(to: { email: string; name: string; lang: string;
   return en
     ? send(to.email, `The results of ${subject}`, [`Hello ${to.name},`, "See how your websites are found in Google and in AI answers, what we have done and what is coming up:", list, "One link opens them all. You do not need to sign in.", `${until ? `The link works until ${until}. ` : ""}It is personal: anyone who has it can open the page.`], { label: "View the results", url })
     : send(to.email, `De resultaten van ${subject}`, [`Beste ${to.name},`, "Bekijk hoe uw websites gevonden worden in Google en in AI-antwoorden, wat wij hebben gedaan en wat eraan komt:", list, "Met één link opent u ze allemaal. U hoeft niet in te loggen.", `${until ? `De link werkt tot en met ${until}. ` : ""}Hij is persoonlijk: iedereen die de link heeft, kan de pagina openen.`], { label: "Bekijk de resultaten", url });
+}
+
+/** A greeting card (portal.greetings.ts). The texts of an occasion are in portal.occasions.ts. */
+export function sendGreeting(to: { email: string; name: string; lang: string }, card: { subject: string; title: string; message: string; image: Buffer }, url: string): Promise<boolean> {
+  const picture = { image: card.image, alt: card.title };
+  return to.lang === "en"
+    ? send(to.email, card.subject, [`Hello ${to.name},`, card.message, "Kind regards,\nTeam QuasarAISEO"], { label: "Open your portal", url }, undefined, picture)
+    : send(to.email, card.subject, [`Beste ${to.name},`, card.message, "Met vriendelijke groet,\nTeam QuasarAISEO"], { label: "Open uw portaal", url }, undefined, picture);
 }
 
 /** Our own mailbox: PORTAL_TEAM_EMAIL, else the address the mail is sent from. */

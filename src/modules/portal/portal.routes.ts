@@ -9,6 +9,7 @@ import { AuthError } from "../auth/auth.service.js";
 import { changePassword, forgotPassword, requirePortalLogin, requireTeam, setPassword, signIn, visitorIp } from "./portal.auth.js";
 import { PORTAL_ORIGINS } from "./portal.config.js";
 import { saveEnquiry } from "./portal.enquiries.js";
+import { greetingFor, sendCardImage } from "./portal.greetings.js";
 import { openLink } from "./portal.links.js";
 import { notifyTeam } from "./portal.mail.js";
 import { fileLinkValid, listThreads, siteFor, sitePage, sitesFor } from "./portal.sites.js";
@@ -72,6 +73,8 @@ portalRouter.get("/reports/:id/file", async (request, response) => {
   response.send(file.body);
 });
 
+portalRouter.get("/greetings/:file", sendCardImage);
+
 // ─── With login ───
 
 portalRouter.use(requirePortalLogin);
@@ -101,7 +104,9 @@ portalRouter.post("/auth/change-password", async (request, response) => {
 });
 
 portalRouter.get("/sites/:slug", async (request, response) => {
-  response.json(await sitePage(await siteFor(request.portal!, request.params.slug)));
+  const site = await siteFor(request.portal!, request.params.slug);
+  const [page, greeting] = await Promise.all([sitePage(site), greetingFor(request.portal!, site.id)]);
+  response.json({ ...page, greeting });
 });
 
 portalRouter.post("/sites/:slug/content/:id/approve", async (request, response) => {

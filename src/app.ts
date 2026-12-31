@@ -33,6 +33,7 @@ import { oauthPublicRouter } from "./modules/external-mcp/oauth.js";
 import { clientApprovalsRouter } from "./modules/portal/portal.approvals.js";
 import { enquiriesRouter } from "./modules/portal/portal.enquiries.js";
 import { clientMessagesRouter } from "./modules/portal/portal.inbox.js";
+import { greetingsRouter } from "./modules/portal/portal.greetings.js";
 import { clientLinksRouter } from "./modules/portal/portal.links.js";
 import { portalRouter } from "./modules/portal/portal.routes.js";
 import { featureForPath, runWithUsageContext } from "./lib/ai-usage.js";
@@ -133,6 +134,7 @@ export function createApp() {
   app.use("/api/insights", insightsRouter);
   app.use("/api/admin-mcp", adminMcpRouter);
   app.use("/api/external-mcp", externalMcpRouter);
+  app.use("/api/client-links/greetings", greetingsRouter);
   app.use("/api/client-links", clientLinksRouter);
   app.use("/api/enquiries", enquiriesRouter);
   app.use("/api/client-messages", clientMessagesRouter);

@@ -38,6 +38,13 @@ export const linkUrl = (id: string, page: string, thread?: string, siteId?: stri
 const usable = (link: LinkRow | undefined): link is LinkRow =>
   !!link?.active && (!link.expiresAt || link.expiresAt.getTime() > Date.now());
 
+/** The address that opens this website for this client, or null when none of their links for it works. */
+export async function clientAddress(clientId: string, siteId: string): Promise<string | null> {
+  const [link] = (await rows<LinkRow>(
+    `SELECT ${LINK} FROM "PortalLink" WHERE "clientId" = $1 AND "siteId" = $2 ORDER BY "expiresAt" DESC NULLS FIRST, "createdAt" DESC`, clientId, siteId)).filter(usable);
+  return link ? address(link.id) : null;
+}
+
 const person = (link: LinkRow): PortalPerson =>
   ({ id: link.id, name: link.name, email: link.email, lang: link.lang, role: "client", siteId: link.siteId });
 
@@ -118,7 +125,7 @@ async function mail(link: LinkRow, siteName: string): Promise<boolean> {
   return sent;
 }
 
-const CANNOT_SEND = "Emails cannot be sent from here: the client portal is not online yet, or email is not set up. You can still copy the link.";
+export const CANNOT_SEND = "Emails cannot be sent from here: the client portal is not online yet, or email is not set up. You can still copy the link.";
 
 const websiteInput = z.object({
   name: z.string().trim().min(1).max(120),

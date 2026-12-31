@@ -32,6 +32,7 @@ const FEATURE_BY_PREFIX: Array<[string, string]> = [
   ["/api/ai-provider", "Settings"],
   ["/api/cron", "Scheduled jobs"],
   ["/api/google", "Google"],
+  ["/api/client-links/greetings", "Client greetings"],
 ];
 
 export function featureForPath(path: string): string {
